@@ -435,34 +435,15 @@ export default async function handler(
             try {
               console.log(`   🔍 Processando aprendizado para produto ${item.produtoId}, ref: ${item.referenciaNFe}`);
 
-              // Buscar código da marca do produto
-              let codMarcaProduto = item.codMarca;
-
-              // Se a marca veio como nome (ex: "BALDWIN") ao invés de código, buscar o código
-              if (codMarcaProduto && codMarcaProduto.length > 5) {
-                const marcaResult = await client.query(
-                  'SELECT codmarca FROM dbmarcas WHERE UPPER(descr) = UPPER($1) LIMIT 1',
-                  [codMarcaProduto]
-                );
-                if (marcaResult.rows.length > 0) {
-                  codMarcaProduto = marcaResult.rows[0].codmarca;
-                  console.log(`   🔄 Converteu marca "${item.codMarca}" -> código "${codMarcaProduto}"`);
-                } else {
-                  // Marca não existe na tabela dbmarcas - pular aprendizado para este item
-                  console.log(`   ⚠️ Marca "${item.codMarca}" não existe na tabela dbmarcas - pulando aprendizado`);
-                  continue;
-                }
-              }
-
-              // Se não foi informada, buscar do produto
-              if (!codMarcaProduto) {
+              // Marca vem SEMPRE do cadastro do produto: a tela manda o nome da marca
+              // (ou um valor fixo), que não serve como código e fazia o aprendizado ser pulado.
+              let codMarcaProduto: string | undefined;
+              {
                 const prodResult = await client.query(
                   'SELECT codmarca FROM dbprod WHERE codprod = $1',
                   [item.produtoId]
                 );
-                if (prodResult.rows.length > 0) {
-                  codMarcaProduto = prodResult.rows[0].codmarca;
-                }
+                codMarcaProduto = prodResult.rows[0]?.codmarca || undefined;
               }
 
               // Verificar se a marca existe na tabela dbmarcas antes de inserir

@@ -144,16 +144,15 @@ export default async function handler(
             const codCredorTruncado = codCredor.substring(0, 5);
             const referenciaTruncada = item.referenciaNFe.substring(0, 30);
 
-            // Buscar marca do produto se não foi informada
-            let marcaProduto = item.codMarca;
-            if (!marcaProduto) {
+            // Marca vem SEMPRE do cadastro do produto: a tela manda o nome da marca
+            // (ou um valor fixo), que não serve como código e fazia o aprendizado ser pulado.
+            let marcaProduto: string | undefined;
+            {
               const prodResult = await client.query(
                 'SELECT codmarca FROM dbprod WHERE codprod = $1',
                 [item.produtoId]
               );
-              if (prodResult.rows.length > 0) {
-                marcaProduto = prodResult.rows[0].codmarca;
-              }
+              marcaProduto = prodResult.rows[0]?.codmarca || undefined;
             }
             // Truncar marca também
             const marcaTruncada = (marcaProduto || '').substring(0, 5);

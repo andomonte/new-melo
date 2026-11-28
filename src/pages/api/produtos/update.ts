@@ -92,8 +92,14 @@ export default async function handle(
 
     // ✅ SALVAR REFERÊNCIAS DE FÁBRICA (se houver)
     if (produto.referenciasFabrica && Array.isArray(produto.referenciasFabrica)) {
-      // Remove vínculos antigos
-      await client.query('DELETE FROM dbprod_ref_fabrica WHERE codprod = $1', [produto.codprod]);
+      // Remove vínculos antigos — só os que a aba mostra (com referência cadastrada). Vínculos
+      // vindos do Oracle cuja referência ainda não foi migrada não aparecem na aba e ficam.
+      await client.query(
+        `DELETE FROM dbprod_ref_fabrica pr
+          WHERE pr.codprod = $1
+            AND EXISTS (SELECT 1 FROM dbref_fabrica r WHERE r.cod_id = pr.cod_id)`,
+        [produto.codprod],
+      );
 
       // Insere novos
       for (const ref of produto.referenciasFabrica) {

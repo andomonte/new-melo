@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useContext, useMemo } from 'react';
 import SelectPadrao from '@/components/common/SelectPadrao';
-import { Upload, Package, CircleChevronDown, Eye, Settings, Trash2, DollarSign, Play, Filter, History, Unlock, RotateCcw } from 'lucide-react';
+import { Upload, Package, CircleChevronDown, Eye, Settings, Trash2, DollarSign, Play, Filter, History, Unlock, RotateCcw, Undo2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -88,6 +88,9 @@ export const NFeMain: React.FC = () => {
   const [itemToReset, setItemToReset] = useState<NFeDTO | null>(null);
   // NFe aguardando confirmação de "Liberar NFe" (null = nenhuma).
   const [itemToLiberar, setItemToLiberar] = useState<NFeDTO | null>(null);
+  // NFe associada aguardando confirmação de "Reabrir Associação" (null = nenhuma).
+  const [itemToReabrir, setItemToReabrir] = useState<NFeDTO | null>(null);
+  const [isReabrindo, setIsReabrindo] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [showMessage, setShowMessage] = useState(false);
   const [messageData, setMessageData] = useState({ title: '', message: '', type: 'info' as any });
@@ -627,6 +630,37 @@ export const NFeMain: React.FC = () => {
     setItemToDelete(null);
   };
 
+  // Reabrir associação concluída (antes de gerar entrada e cobrança): volta para Em Andamento
+  // e abre direto a tela de associação, com o que já estava associado.
+  const handleConfirmReabrir = async () => {
+    if (!itemToReabrir) return;
+    const nfe = itemToReabrir;
+    setIsReabrindo(true);
+    try {
+      const response = await fetch('/api/entrada-xml/reabrir-associacao', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nfeId: nfe.id, userId: user?.codusr, userName: user?.usuario }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setMessageData({ title: 'Não foi possível reabrir', message: data.message || 'Erro ao reabrir a associação', type: 'error' });
+        setShowMessage(true);
+        return;
+      }
+      toast.success(data.message);
+      setItemToReabrir(null);
+      await refetch();
+      await handleContinuar({ ...nfe, status: 'EM_ANDAMENTO' } as NFeDTO);
+    } catch (error) {
+      console.error('Erro ao reabrir associação:', error);
+      toast.error('Erro ao reabrir a associação');
+    } finally {
+      setIsReabrindo(false);
+      setItemToReabrir(null);
+    }
+  };
+
   // Handler para resetar NFe (TESTE)
   const handleResetNfe = (item: NFeDTO) => {
     setItemToReset(item);
@@ -793,6 +827,7 @@ export const NFeMain: React.FC = () => {
     showDeleteConfirmation ||
     showResetConfirmation ||
     !!itemToLiberar ||
+    !!itemToReabrir ||
     showMessage ||
     showGerarCobranca ||
     showSelecionarAntecipados ||
@@ -838,6 +873,12 @@ export const NFeMain: React.FC = () => {
           if (!row || !canEdit) return;
           if (row.status === 'RECEBIDA') handleProcess(row);
           else if (row.status === 'EM_ANDAMENTO') handleContinuar(row);
+        },
+      },
+      {
+        key: 'r',
+        handler: (row) => {
+          if (row && canEdit && row.status === 'ASSOCIACAO_CONCLUIDA') setItemToReabrir(row);
         },
       },
       {
@@ -1136,6 +1177,19 @@ export const NFeMain: React.FC = () => {
                     <DollarSign className="mr-2 text-green-500 dark:text-green-400" size={16} />
                     Gerar Cobrança
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">G</kbd>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setItemToReabrir(nfe);
+                      setDropdownStates(prev => ({ ...prev, [nfe.id]: false }));
+                    }}
+                    className="flex items-center px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-slate-700 focus:outline-none focus:bg-gray-100 dark:focus:bg-slate-700 focus:text-gray-900 dark:focus:text-gray-100 w-full"
+                    role="menuitem"
+                    title="Volta a NFe para Em Andamento para corrigir produto ou ordem (antes de gerar a entrada)"
+                  >
+                    <Undo2 className="mr-2 text-orange-500 dark:text-orange-400" size={16} />
+                    Reabrir Associação
+                    <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">R</kbd>
                   </button>
                   <button
                     onClick={() => {
@@ -1602,6 +1656,22 @@ export const NFeMain: React.FC = () => {
         type="warning"
         confirmText="Sim, Liberar"
         cancelText="Cancelar"
+      />
+
+      <ConfirmationModal
+        isOpen={!!itemToReabrir}
+        onClose={() => !isReabrindo && setItemToReabrir(null)}
+        onConfirm={handleConfirmReabrir}
+        title="Reabrir Associação"
+        message={itemToReabrir ? `A NFe ${itemToReabrir.numeroNF} volta para "Em Andamento" e a tela de associação abre com os itens como estão.
+
+Corrija o produto ou a ordem (lixeira no item e Associar de novo) e conclua outra vez.
+
+Só é possível antes de gerar a entrada e a cobrança.` : ''}
+        type="warning"
+        confirmText="Sim, Reabrir"
+        cancelText="Cancelar"
+        loading={isReabrindo}
       />
 
       <ConfirmationModal

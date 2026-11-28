@@ -225,6 +225,9 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
   const [showConfirmation, setShowConfirmation] = useState(false);
   // Item aguardando confirmação de "Desassociar" (null = nenhum).
   const [itemParaDesassociar, setItemParaDesassociar] = useState<NFeItem | null>(null);
+  // Itens que o usuário desassociou/trocou: a sugestão automática (ordem casada ou referência
+  // aprendida) os levaria de volta ao produto errado, então o "Associar" abre a busca de produto.
+  const [itensSemSugestao, setItensSemSugestao] = useState<Set<string>>(new Set());
   const [showMessage, setShowMessage] = useState(false);
   const [messageData, setMessageData] = useState({ title: '', message: '', type: 'info' as any });
   const [produtos, setProdutos] = useState<Produto[]>([]);
@@ -539,6 +542,12 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
       return;
     }
 
+    // Item desassociado/trocado pelo usuário: escolhe o produto na busca, sem sugestão automática
+    if (itensSemSugestao.has(item.id)) {
+      setShowProductSearch(true);
+      return;
+    }
+
     // 🎯 PRIORIDADE 0: Se o match automático encontrou uma OC para ESTE item,
     // associa o produto e abre DIRETO o modal de ordens (mesmo caminho do botão
     // "Associar" da tabela de correspondência) — sem mensagem guiada.
@@ -811,6 +820,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
   // A remoção fica no estado; é persistida ao clicar em "Salvar Progresso"
   // ou "Concluir Associações".
   const handleDesassociarItem = (item: NFeItem) => {
+    setItensSemSugestao((prev) => new Set(prev).add(item.id));
     setItems((prev) =>
       prev.map((i) =>
         i.id === item.id
@@ -2075,6 +2085,20 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
       {showPedidosModal && selectedItem && (
         <PedidosDisponiveisModal
           isOpen={showPedidosModal}
+          onTrocarProduto={() => {
+            // Sai do produto sugerido e abre a busca para escolher outro (outra ordem vem junto)
+            const limpo: NFeItem = { ...selectedItem, produtoAssociado: undefined, associacoes: [], status: 'pending' };
+            setItems((prev) => prev.map((i) => (i.id === selectedItem.id ? limpo : i)));
+            setTempRateioData((prev) => {
+              const m = new Map(prev);
+              m.delete(selectedItem.id);
+              return m;
+            });
+            setItensSemSugestao((prev) => new Set(prev).add(selectedItem.id));
+            setSelectedItem(limpo);
+            setShowPedidosModal(false);
+            setShowProductSearch(true);
+          }}
           onClose={() => {
             // Se for modo edição (já tem associações), não limpar o produto associado
             if (selectedItem && selectedItem.status !== 'associated') {
@@ -2471,6 +2495,8 @@ interface PedidosDisponiveisModalInternalProps {
   ordemIdSelecionada?: string; // ID da ordem selecionada no dropdown (quando vem da correspondência)
   associacoesExistentes?: ItemAssociation[]; // Para modo edição
   configExtraExistente?: { meiaNota?: boolean; precoUnitarioNF?: number } | null; // Reeditar: recarrega meia nota
+  /** Escolher outro produto Melo para o item (o atual foi sugerido/associado errado). */
+  onTrocarProduto?: () => void;
 }
 
 const PedidosDisponiveisModal: React.FC<PedidosDisponiveisModalInternalProps> = ({
@@ -2481,7 +2507,8 @@ const PedidosDisponiveisModal: React.FC<PedidosDisponiveisModalInternalProps> = 
   fornecedorCnpj,
   ordemIdSelecionada,
   associacoesExistentes,
-  configExtraExistente
+  configExtraExistente,
+  onTrocarProduto
 }) => {
   const [pedidos, setPedidos] = useState<OrdemCompra[]>([]);
   const [loading, setLoading] = useState(false);
@@ -2736,6 +2763,16 @@ const PedidosDisponiveisModal: React.FC<PedidosDisponiveisModalInternalProps> = 
             <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">Ordens de Compra Disponíveis</h3>
             <p className="text-sm font-medium text-blue-700 dark:text-blue-300" title={`Código Melo: ${item.codprod || item.produtoId || ''}`}>
               {item.referencia || item.codprod} - {item.produtoDescricao}
+              {onTrocarProduto && (
+                <button
+                  type="button"
+                  onClick={onTrocarProduto}
+                  className="ml-3 px-2 py-0.5 text-xs rounded border border-amber-500 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-900/30 font-medium align-middle"
+                  title="Este não é o produto certo: escolher outro produto Melo (e a ordem dele)"
+                >
+                  Trocar produto
+                </button>
+              )}
             </p>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               Quantidade da nota: {item.quantidade} | 
