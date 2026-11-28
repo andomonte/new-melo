@@ -19,6 +19,26 @@ async function createTransporter() {
   });
 }
 
+/** Envio com destinatários múltiplos, cópia e anexos em memória (ex.: XML e PDF do embarque). */
+export async function enviarEmail(p: {
+  to: string[];
+  cc?: string[];
+  subject: string;
+  text: string;
+  attachments?: { filename: string; content: Buffer | string; contentType?: string }[];
+}) {
+  const transporter = await createTransporter();
+  const config = await getSmtpConfigWithFallback();
+  return transporter.sendMail({
+    from: `"${config.fromName}" <${config.fromEmail}>`,
+    to: p.to.join(', '),
+    cc: p.cc?.length ? p.cc.join(', ') : undefined,
+    subject: p.subject,
+    text: p.text,
+    attachments: p.attachments,
+  });
+}
+
 // Função para enviar e-mail
 export async function enviarEmailComAnexos(
   destinatario: string,

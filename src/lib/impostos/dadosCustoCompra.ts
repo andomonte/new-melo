@@ -1,11 +1,13 @@
 import { PoolClient } from 'pg';
 import {
   orquestrarCustoCompra,
+  calcularComponentesCompra,
   ncmDerivadoPetroleo,
   calcularMvaAjustado,
   mvaDerivadoPetroleo,
   mvaProdutoLegislacao,
   type EstadoCompraCompleto,
+  type ComponentesCompra,
 } from './motorCustoCompra';
 import type { ParamsCusto, ResultadoCusto } from './calcularCustoMercadoria';
 
@@ -162,9 +164,42 @@ export async function calcularCustoCompraPg(
   params: ParamsCusto,
   zerarSt: boolean,
   zerarIpi = false,
-  /** overrides da importação (Informação Opcional). -1/null = usa o do produto. */
   overrides?: { ipi?: number | null; pis?: number | null; cofins?: number | null },
 ): Promise<ResultadoCusto | DadosCustoNaoEncontrado> {
+  const e = await montarEstadoCompraPg(client, codprod, codCredor, prNF, prSNF, params, zerarSt, zerarIpi, overrides);
+  return 'erro' in e ? e : orquestrarCustoCompra(e);
+}
+
+/**
+ * Componentes fiscais da compra (IPI, ICMS-ST, PIS/COFINS, desconto SUFRAMA) por unidade, com as
+ * mesmas regras do custo: usado para gravar os impostos nos itens da entrada (dbitent).
+ */
+export async function calcularComponentesCompraPg(
+  client: PoolClient,
+  codprod: string,
+  codCredor: string,
+  prNF: number,
+  prSNF: number,
+  params: ParamsCusto,
+  zerarSt: boolean,
+  zerarIpi = false,
+): Promise<ComponentesCompra | DadosCustoNaoEncontrado> {
+  const e = await montarEstadoCompraPg(client, codprod, codCredor, prNF, prSNF, params, zerarSt, zerarIpi);
+  return 'erro' in e ? e : calcularComponentesCompra(e);
+}
+
+export async function montarEstadoCompraPg(
+  client: PoolClient,
+  codprod: string,
+  codCredor: string,
+  prNF: number,
+  prSNF: number,
+  params: ParamsCusto,
+  zerarSt: boolean,
+  zerarIpi = false,
+  /** overrides da importação (Informação Opcional). -1/null = usa o do produto. */
+  overrides?: { ipi?: number | null; pis?: number | null; cofins?: number | null },
+): Promise<EstadoCompraCompleto | DadosCustoNaoEncontrado> {
   const prod = (
     await client.query(
       `SELECT isentoipi, strib, COALESCE(ipi,0) ipi, COALESCE(percsubst,0) percsubst,
@@ -295,5 +330,5 @@ export async function calcularCustoCompraPg(
     zerarIpi,
   };
 
-  return orquestrarCustoCompra(estado);
+  return estado;
 }

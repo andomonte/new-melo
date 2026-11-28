@@ -142,6 +142,8 @@ const GerarEntradaImportacaoMain = lazy(() =>
   )
 );
 const DevolucaoMain = lazy(() => import('@/components/corpo/comprador/Devolucao'));
+const EmbarqueXmlMain = lazy(() => import('@/components/corpo/comprador/EmbarqueXml'));
+const EmbarqueOrigemMain = lazy(() => import('@/components/corpo/comprador/EmbarqueOrigem'));
 // Cadastro das unidades de "Entrega em"/"Destinado para" (cad_unidade_melo)
 const UnidadesMeloMain = lazy(() => import('@/components/corpo/comprador/UnidadesMelo'));
 
@@ -638,6 +640,18 @@ export const menus = [
             corpo: EntradaXmlMain,
           },
           {
+            name: 'Entrada por XML de Embarque',
+            icon: FileText,
+            href: '/compras/entrada-xml/embarque',
+            corpo: EmbarqueXmlMain,
+          },
+          {
+            name: 'Embarque',
+            icon: FileText,
+            href: '/compras/embarque',
+            corpo: EmbarqueOrigemMain,
+          },
+          {
             name: 'Importação',
             icon: CircleDollarSignIcon,
             href: '/compras/importacao',
@@ -923,11 +937,12 @@ function encontrarCorpoPorTela(
   if (tela === '/compras/importacao/gerar-entrada') return GerarEntradaImportacaoMain;
   if (tela === '/compras/importacao') return ImportacaoMain;
   if (tela === '/compras/devolucao') return DevolucaoMain;
+  if (tela === '/compras/entrada-xml/embarque') return EmbarqueXmlMain;
+  if (tela === '/compras/embarque') return EmbarqueOrigemMain;
   if (tela === '/compras/ordens-compra') return ComprasTabManagerOrdens;
   if (
     tela === '/compras/entrada-xml/gerar-nfe' ||
-    tela === '/compras/entrada-xml/importar-nfe' ||
-    tela === '/compras/entrada-xml/embarque'
+    tela === '/compras/entrada-xml/importar-nfe'
   ) {
     return EntradaXmlMain;
   }

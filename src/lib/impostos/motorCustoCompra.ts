@@ -450,7 +450,35 @@ export interface EstadoCompraCompleto {
   zerarIpi?: boolean;
 }
 
+/** Componentes fiscais por unidade (valores em R$ sobre vPrUnitNF), na ordem do Calcular_Impostos. */
+export interface ComponentesCompra {
+  aliquotaIPI: number;
+  valorIPI: number;
+  aliquotaICMS: number;
+  valorICMSSubst: number;
+  valorPIS: number;
+  valorCofins: number;
+  descontoICMSSuframa: number;
+  mva: number;
+}
+
 export function orquestrarCustoCompra(e: EstadoCompraCompleto): ResultadoCusto {
+  const c = calcularComponentesCompra(e);
+  // Aritmética final
+  return calcularCustoMercadoria(e.prNF, e.prSNF, e.params, {
+    valorIPI: c.valorIPI,
+    valorICMSSubst: c.valorICMSSubst,
+    valorPIS: c.valorPIS,
+    valorCofins: c.valorCofins,
+    descontoICMSSuframa: c.descontoICMSSuframa,
+    zonaNaoIncentivada: e.zonaEmpresa === 'N',
+    isentoIpi: e.isentoipi === 'S',
+    ipiAliquota: e.ipiAliquota,
+  });
+}
+
+/** Mesmas peças do orquestrarCustoCompra, devolvidas separadas (para gravar nos itens da entrada). */
+export function calcularComponentesCompra(e: EstadoCompraCompleto): ComponentesCompra {
   const importado = ['1', '2', '3'].includes(String(e.strib).charAt(0));
 
   // IPI (base = vPrUnitNF). ZERAR IPI zera o valor (mas a alíquota do produto
@@ -524,15 +552,14 @@ export function orquestrarCustoCompra(e: EstadoCompraCompleto): ResultadoCusto {
     });
   }
 
-  // Aritmética final
-  return calcularCustoMercadoria(e.prNF, e.prSNF, e.params, {
+  return {
+    aliquotaIPI: ipi.aliquota,
     valorIPI: ipi.valor,
+    aliquotaICMS: aliqICMS,
     valorICMSSubst,
     valorPIS: pc.valorPis,
     valorCofins: pc.valorCofins,
     descontoICMSSuframa: descontoSuframa,
-    zonaNaoIncentivada: e.zonaEmpresa === 'N',
-    isentoIpi: e.isentoipi === 'S',
-    ipiAliquota: e.ipiAliquota,
-  });
+    mva: e.mva,
+  };
 }
