@@ -199,3 +199,19 @@ O teste é sempre em homologação. As etapas 1 a 4 não mudam nada para quem co
   - **Teste:** rodei por jiti, com conexão em transação e foto do banco igual antes e depois. ANTONIO (VENDEDOR INTERNO) e BRENDA (CAIXA) deram o esperado; ADRIANE, no modelo atual, ficou igual.
   - **Ativação, até a tela existir:** `node scripts/acessos/ativar_usuario.cjs <login> on|off <quem>`; `--listar` mostra quem está ligado.
   - **Na homologação, só passa a valer depois do deploy.** Ligar a chave antes não muda nada.
+  - **Teste local, 28/11:** ANTONIO e BRENDA foram ligados.
+    - Correções feitas: Locações do Produto passou a conferir editar/incluir/excluir, e Clientes ganhou "Ver cadastro", só leitura.
+    - Tudo entrou no commit d3a540d1.
+- **Etapa 4, tela feita em 29/11/2026 (sem commit):** "Acessos › Perfis e Usuários (novo)", em `/admin/acessos`.
+  - **Migration 109**, já aplicada:
+    - cadastra a tela, visível no modelo atual para quem já vê "Perfis";
+    - cria as ações ver, editar-perfis, editar-usuarios, ativar-acesso-novo e catalogo;
+    - dá a tela a TI e DESENVOLVIMENTO (tudo), DIRETORIA (tudo menos o catálogo) e SUPORTE (ver, editar usuários, ligar/desligar).
+  - **Servidor:** `src/lib/acessos/admin.ts`. Cada gravação roda numa transação e vai para a auditoria.
+  - **APIs:** `/api/acessos/{catalogo,perfis,usuarios,auditoria}`. Todas conferem a permissão: no modelo novo, pela ação; no atual, pela tela.
+  - **Interface:** `components/corpo/admin/acessosNovo`, com 4 abas.
+    - **Usuários:** filtros; ficha com perfil por filial ("aplicar a todas"); exceções com motivo e validade; botão ligar/desligar (não vale para si mesmo); acesso efetivo colorido com o "ver como".
+    - **Perfis:** criar, duplicar, desativar (bloqueado se houver usuário ligado), matriz editável e comparação com outro perfil.
+    - **Auditoria.**
+    - **Catálogo:** só TI.
+  - **Teste dos fluxos:** feito por jiti, em transação desfeita; a foto do banco ficou igual.

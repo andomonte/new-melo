@@ -1,0 +1,418 @@
+/**
+ * Administração do modelo novo de acessos (tela /admin/acessos). Plano:
+ * documentacao/PLANO_ACESSOS_NOVO.md, etapa 4.
+ *
+ * Toda gravação é numa transação e registrada em acs_auditoria (quem, o quê, antes/depois).
+ */
+import type { NextApiRequest, NextApiResponse } from 'next';
+import type { PoolClient } from 'pg';
+import { getPgPool } from '@/lib/pg';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { acessoNovoPossuiAcao, usaAcessoNovo } from '@/lib/acessos/acessoNovo';
+import { usuarioPossuiTela } from '@/lib/permissoes';
+
+export const TELA_ACESSOS = '/admin/acessos';
+export type AcaoAdmin = 'ver' | 'editar-perfis' | 'editar-usuarios' | 'ativar-acesso-novo' | 'catalogo';
+
+export class ErroAcesso extends Error {
+  constructor(msg: string, public status = 400) { super(msg); }
+}
+
+export function loginDaRequisicao(req: NextApiRequest): string {
+  return getUserFromRequest(req)?.login_user_login?.trim() || '';
+}
+
+/**
+ * Quem está no modelo novo precisa da ação; quem está no atual precisa da tela
+ * /admin/acessos (grupos que já administram perfis, migration 109).
+ */
+export async function exigirAdmin(req: NextApiRequest, acao: AcaoAdmin): Promise<string> {
+  const login = loginDaRequisicao(req);
+  if (!login) throw new ErroAcesso('Sessão não identificada. Entre de novo.', 401);
+  const ok = (await usaAcessoNovo(login))
+    ? await acessoNovoPossuiAcao(login, TELA_ACESSOS, acao)
+    : await usuarioPossuiTela(req, TELA_ACESSOS);
+  if (!ok) throw new ErroAcesso('Sem permissão para esta operação em Perfis e Usuários.', 403);
+  return login;
+}
+
+export function responderErro(res: NextApiResponse, e: any) {
+  if (e instanceof ErroAcesso) return res.status(e.status).json({ error: e.message });
+  console.error('[acessos]', e?.message);
+  return res.status(500).json({ error: 'Erro ao processar a operação de acessos', details: e?.message });
+}
+
+export async function emTransacao<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const c = await getPgPool().connect();
+  try {
+    await c.query('BEGIN');
+    const r = await fn(c);
+    await c.query('COMMIT');
+    return r;
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+export async function auditar(c: PoolClient, usuario: string, entidade: string, entidadeId: string | number,
+  operacao: string, antes: unknown, depois: unknown) {
+  await c.query(
+    `INSERT INTO db_manaus.acs_auditoria (usuario, entidade, entidade_id, operacao, antes, depois)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [usuario, entidade, String(entidadeId), operacao,
+      antes == null ? null : JSON.stringify(antes), depois == null ? null : JSON.stringify(depois)]);
+}
+
+// ------------------------------------------------------------------ catálogo
+export async function listarCatalogo(incluirInativas = false) {
+  const { rows } = await getPgPool().query(
+    `SELECT id, tela_path, tela_nome, modulo, chave, nome, tipo, descricao, ordem, existe_na_tela, ativo
+       FROM db_manaus.acs_acao ${incluirInativas ? '' : 'WHERE ativo'}
+      ORDER BY modulo, tela_nome, tela_path, tipo DESC, ordem`);
+  return rows;
+}
+
+export async function salvarAcao(usuario: string, a: {
+  id?: number; tela_path: string; tela_nome: string; modulo: string; chave: string; nome: string;
+  tipo: 'PADRAO' | 'ESPECIFICA'; descricao?: string | null; existe_na_tela?: boolean; ativo?: boolean;
+}) {
+  const chave = String(a.chave || '').trim().toLowerCase();
+  if (!a.tela_path?.startsWith('/') || !a.tela_nome?.trim() || !a.modulo?.trim() || !/^[a-z0-9-]+$/.test(chave) || !a.nome?.trim()) {
+    throw new ErroAcesso('Preencha tela (caminho começando por /), nome da tela, módulo, chave (a-z, 0-9, -) e nome.');
+  }
+  return emTransacao(async (c) => {
+    if (a.id) {
+      const antes = (await c.query(`SELECT * FROM db_manaus.acs_acao WHERE id = $1 FOR UPDATE`, [a.id])).rows[0];
+      if (!antes) throw new ErroAcesso('Ação não encontrada.', 404);
+      const { rows } = await c.query(
+        `UPDATE db_manaus.acs_acao SET tela_nome=$2, modulo=$3, nome=$4, tipo=$5, descricao=$6,
+                existe_na_tela=$7, ativo=$8, atualizado_em=now()
+          WHERE id=$1 RETURNING *`,
+        [a.id, a.tela_nome.trim(), a.modulo.trim(), a.nome.trim(), a.tipo, a.descricao ?? null,
+          a.existe_na_tela ?? true, a.ativo ?? true]);
+      await auditar(c, usuario, 'ACAO', a.id, 'ALTERAR', antes, rows[0]);
+      return rows[0];
+    }
+    const ordem = (await c.query(`SELECT COALESCE(max(ordem),0)+1 o FROM db_manaus.acs_acao`)).rows[0].o;
+    const { rows } = await c.query(
+      `INSERT INTO db_manaus.acs_acao (tela_path, tela_nome, modulo, chave, nome, tipo, descricao, ordem, existe_na_tela)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [a.tela_path.trim(), a.tela_nome.trim(), a.modulo.trim(), chave, a.nome.trim(), a.tipo, a.descricao ?? null,
+        ordem, a.existe_na_tela ?? true]).catch((e) => {
+      if (e.code === '23505') throw new ErroAcesso('Já existe essa chave nessa tela.');
+      throw e;
+    });
+    await auditar(c, usuario, 'ACAO', rows[0].id, 'INCLUIR', null, rows[0]);
+    return rows[0];
+  });
+}
+
+// ------------------------------------------------------------------ perfis
+export async function listarPerfis() {
+  const { rows } = await getPgPool().query(
+    `SELECT p.id, p.nome, p.setor, p.cod_perfil_delphi, p.ativo,
+            (SELECT count(*) FROM db_manaus.acs_perfil_acao pa WHERE pa.perfil_id = p.id)::int AS acoes,
+            (SELECT count(DISTINCT up.login) FROM db_manaus.acs_usuario_perfil up WHERE up.perfil_id = p.id)::int AS usuarios,
+            (SELECT count(DISTINCT up.login) FROM db_manaus.acs_usuario_perfil up
+               JOIN db_manaus.acs_usuario u ON u.login = up.login AND u.usa_acesso_novo
+              WHERE up.perfil_id = p.id)::int AS usuarios_ativos
+       FROM db_manaus.acs_perfil p
+      ORDER BY p.ativo DESC, p.nome`);
+  return rows;
+}
+
+export async function detalhePerfil(id: number) {
+  const pool = getPgPool();
+  const p = (await pool.query(`SELECT id, nome, setor, cod_perfil_delphi, ativo FROM db_manaus.acs_perfil WHERE id = $1`, [id])).rows[0];
+  if (!p) throw new ErroAcesso('Perfil não encontrado.', 404);
+  const acoes = (await pool.query(`SELECT acao_id FROM db_manaus.acs_perfil_acao WHERE perfil_id = $1`, [id])).rows.map((r) => r.acao_id);
+  const usuarios = (await pool.query(
+    `SELECT up.login, up.codigo_filial, u.usa_acesso_novo, l.login_user_name AS nome
+       FROM db_manaus.acs_usuario_perfil up
+       JOIN db_manaus.acs_usuario u ON u.login = up.login
+       LEFT JOIN db_manaus.tb_login_user l ON l.login_user_login = up.login
+      WHERE up.perfil_id = $1 ORDER BY up.login, up.codigo_filial`, [id])).rows;
+  return { ...p, acoes, usuarios };
+}
+
+/** Cria perfil (vazio ou cópia de outro). */
+export async function criarPerfil(usuario: string, nome: string, setor: string | null, copiarDe?: number | null) {
+  const n = String(nome || '').trim().toUpperCase();
+  if (n.length < 3) throw new ErroAcesso('Informe o nome do perfil (mínimo 3 letras).');
+  return emTransacao(async (c) => {
+    const { rows } = await c.query(
+      `INSERT INTO db_manaus.acs_perfil (nome, setor) VALUES ($1,$2) RETURNING id, nome, setor`,
+      [n, setor?.trim() || null]).catch((e) => {
+      if (e.code === '23505') throw new ErroAcesso('Já existe um perfil com esse nome.');
+      throw e;
+    });
+    const id = rows[0].id;
+    let copiadas = 0;
+    if (copiarDe) {
+      const r = await c.query(
+        `INSERT INTO db_manaus.acs_perfil_acao (perfil_id, acao_id)
+         SELECT $1, acao_id FROM db_manaus.acs_perfil_acao WHERE perfil_id = $2`, [id, copiarDe]);
+      copiadas = r.rowCount ?? 0;
+    }
+    await auditar(c, usuario, 'PERFIL', id, 'INCLUIR', null, { ...rows[0], copiado_de: copiarDe ?? null, acoes: copiadas });
+    return { id, acoes: copiadas };
+  });
+}
+
+/** Atualiza dados e (se vier) o conjunto completo de ações do perfil. */
+export async function atualizarPerfil(usuario: string, id: number, dados: {
+  nome?: string; setor?: string | null; ativo?: boolean; acoes?: number[];
+}) {
+  return emTransacao(async (c) => {
+    const antes = (await c.query(`SELECT id, nome, setor, ativo FROM db_manaus.acs_perfil WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!antes) throw new ErroAcesso('Perfil não encontrado.', 404);
+    const nome = dados.nome != null ? String(dados.nome).trim().toUpperCase() : antes.nome;
+    if (nome.length < 3) throw new ErroAcesso('Nome do perfil muito curto.');
+    if (dados.ativo === false && antes.ativo) {
+      const n = (await c.query(
+        `SELECT count(*)::int n FROM db_manaus.acs_usuario_perfil up JOIN db_manaus.acs_usuario u ON u.login = up.login
+          WHERE up.perfil_id = $1 AND u.usa_acesso_novo`, [id])).rows[0].n;
+      if (n > 0) throw new ErroAcesso(`Há ${n} usuário(s) com acesso novo ligado neste perfil. Troque o perfil deles antes de desativar.`);
+    }
+    await c.query(
+      `UPDATE db_manaus.acs_perfil SET nome=$2, setor=$3, ativo=$4, atualizado_em=now() WHERE id=$1`,
+      [id, nome, dados.setor !== undefined ? (dados.setor?.trim() || null) : antes.setor, dados.ativo ?? antes.ativo])
+      .catch((e) => {
+        if (e.code === '23505') throw new ErroAcesso('Já existe um perfil com esse nome.');
+        throw e;
+      });
+    let mudancas: { incluidas: number[]; retiradas: number[] } | null = null;
+    if (Array.isArray(dados.acoes)) {
+      const novas = [...new Set(dados.acoes.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+      const atuais: number[] = (await c.query(`SELECT acao_id FROM db_manaus.acs_perfil_acao WHERE perfil_id = $1`, [id]))
+        .rows.map((r) => r.acao_id);
+      const incluidas = novas.filter((x) => !atuais.includes(x));
+      const retiradas = atuais.filter((x) => !novas.includes(x));
+      if (retiradas.length) {
+        await c.query(`DELETE FROM db_manaus.acs_perfil_acao WHERE perfil_id = $1 AND acao_id = ANY($2::int[])`, [id, retiradas]);
+      }
+      if (incluidas.length) {
+        await c.query(
+          `INSERT INTO db_manaus.acs_perfil_acao (perfil_id, acao_id)
+           SELECT $1, a.id FROM db_manaus.acs_acao a WHERE a.id = ANY($2::int[]) ON CONFLICT DO NOTHING`, [id, incluidas]);
+      }
+      mudancas = { incluidas, retiradas };
+    }
+    const depois = { nome, setor: dados.setor !== undefined ? dados.setor : antes.setor, ativo: dados.ativo ?? antes.ativo };
+    await auditar(c, usuario, 'PERFIL', id, 'ALTERAR', antes,
+      mudancas ? { ...depois, acoes_incluidas: mudancas.incluidas, acoes_retiradas: mudancas.retiradas } : depois);
+    return { ok: true, ...(mudancas ? { incluidas: mudancas.incluidas.length, retiradas: mudancas.retiradas.length } : {}) };
+  });
+}
+
+// ------------------------------------------------------------------ usuários
+export async function listarUsuarios() {
+  const { rows } = await getPgPool().query(
+    `SELECT l.login_user_login AS login, l.login_user_name AS nome,
+            u.login IS NOT NULL AS no_modelo_novo, COALESCE(u.usa_acesso_novo, false) AS usa_acesso_novo,
+            u.codusr_delphi,
+            (SELECT string_agg(DISTINCT p.nome, ', ') FROM db_manaus.acs_usuario_perfil up
+               JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id WHERE up.login = l.login_user_login) AS perfis_novos,
+            (SELECT string_agg(DISTINCT t.perfil_name, ', ') FROM db_manaus.tb_user_perfil t
+              WHERE t.user_login_id = l.login_user_login) AS perfis_atuais,
+            (SELECT string_agg(DISTINCT t.nome_filial, ', ') FROM db_manaus.tb_user_perfil t
+              WHERE t.user_login_id = l.login_user_login) AS filiais,
+            (SELECT count(*)::int FROM db_manaus.acs_usuario_excecao e WHERE e.login = l.login_user_login) AS excecoes
+       FROM db_manaus.tb_login_user l
+       LEFT JOIN db_manaus.acs_usuario u ON u.login = l.login_user_login
+      ORDER BY l.login_user_login`);
+  return rows;
+}
+
+/** Filiais do usuário: as do modelo atual (tb_user_perfil / tb_login_filiais) e as do novo. */
+async function filiaisDoUsuario(login: string) {
+  const { rows } = await getPgPool().query(
+    `SELECT codigo_filial, max(nome_filial) AS nome_filial FROM (
+        SELECT codigo_filial, nome_filial FROM db_manaus.tb_user_perfil WHERE user_login_id = $1
+        UNION ALL SELECT codigo_filial, nome_filial FROM db_manaus.tb_login_filiais WHERE login_user_login = $1
+        UNION ALL SELECT codigo_filial, NULL FROM db_manaus.acs_usuario_perfil WHERE login = $1
+      ) f WHERE codigo_filial IS NOT NULL GROUP BY codigo_filial ORDER BY codigo_filial`, [login]);
+  return rows.map((r) => ({ codigo_filial: Number(r.codigo_filial), nome_filial: r.nome_filial }));
+}
+
+export async function detalheUsuario(login: string) {
+  const pool = getPgPool();
+  const l = (await pool.query(
+    `SELECT l.login_user_login AS login, l.login_user_name AS nome, u.login IS NOT NULL AS no_modelo_novo,
+            COALESCE(u.usa_acesso_novo,false) AS usa_acesso_novo, u.codusr_delphi, u.ativado_em, u.ativado_por
+       FROM db_manaus.tb_login_user l LEFT JOIN db_manaus.acs_usuario u ON u.login = l.login_user_login
+      WHERE l.login_user_login = $1`, [login])).rows[0];
+  if (!l) throw new ErroAcesso('Usuário não encontrado.', 404);
+  const filiais = await filiaisDoUsuario(login);
+  const perfis = (await pool.query(
+    `SELECT up.codigo_filial, up.perfil_id, p.nome AS perfil FROM db_manaus.acs_usuario_perfil up
+       JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id WHERE up.login = $1`, [login])).rows;
+  const perfisAtuais = (await pool.query(
+    `SELECT codigo_filial, perfil_name FROM db_manaus.tb_user_perfil WHERE user_login_id = $1`, [login])).rows;
+  const excecoes = (await pool.query(
+    `SELECT e.id, e.acao_id, e.codigo_filial, e.efeito, e.motivo, e.valido_ate, e.criado_por, e.criado_em,
+            a.modulo, a.tela_nome, a.nome AS acao_nome,
+            (e.valido_ate IS NOT NULL AND e.valido_ate < (now() AT TIME ZONE 'America/Manaus')::date) AS vencida
+       FROM db_manaus.acs_usuario_excecao e JOIN db_manaus.acs_acao a ON a.id = e.acao_id
+      WHERE e.login = $1 ORDER BY a.modulo, a.tela_nome, a.ordem`, [login])).rows;
+  return {
+    ...l,
+    filiais: filiais.map((f) => ({
+      ...f,
+      perfil_id: perfis.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_id ?? null,
+      perfil_atual: perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_name ?? null,
+    })),
+    excecoes,
+  };
+}
+
+/**
+ * Acesso efetivo numa filial, ação por ação, com a origem: PERFIL, PERMITIR (exceção),
+ * NEGADA (o perfil dá, a exceção tira). Para a matriz colorida e o "ver como".
+ */
+export async function efetivoDetalhado(login: string, filial: number) {
+  const { rows } = await getPgPool().query(
+    `WITH perfil AS (
+        SELECT pa.acao_id FROM db_manaus.acs_usuario_perfil up
+          JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id AND p.ativo
+          JOIN db_manaus.acs_perfil_acao pa ON pa.perfil_id = p.id
+         WHERE up.login = $1 AND up.codigo_filial = $2
+      ), exc AS (
+        SELECT acao_id, efeito FROM db_manaus.acs_usuario_excecao
+         WHERE login = $1 AND (codigo_filial IS NULL OR codigo_filial = $2)
+           AND (valido_ate IS NULL OR valido_ate >= (now() AT TIME ZONE 'America/Manaus')::date)
+      )
+      SELECT a.id AS acao_id,
+             CASE WHEN EXISTS (SELECT 1 FROM exc WHERE exc.acao_id = a.id AND efeito = 'NEGAR') THEN 'NEGADA'
+                  WHEN EXISTS (SELECT 1 FROM perfil WHERE perfil.acao_id = a.id) THEN 'PERFIL'
+                  ELSE 'PERMITIR' END AS origem
+        FROM db_manaus.acs_acao a
+       WHERE a.ativo AND (a.id IN (SELECT acao_id FROM perfil) OR a.id IN (SELECT acao_id FROM exc))`,
+    [login, filial]);
+  return rows;
+}
+
+export async function incluirNoModeloNovo(usuario: string, login: string, perfilId: number, codusrDelphi?: string | null) {
+  const filiais = await filiaisDoUsuario(login);
+  if (!filiais.length) throw new ErroAcesso('O usuário não tem filial cadastrada.');
+  return emTransacao(async (c) => {
+    const ok = (await c.query(`SELECT 1 FROM db_manaus.tb_login_user WHERE login_user_login = $1`, [login])).rowCount;
+    if (!ok) throw new ErroAcesso('Usuário não encontrado.', 404);
+    await c.query(
+      `INSERT INTO db_manaus.acs_usuario (login, codusr_delphi) VALUES ($1,$2)
+       ON CONFLICT (login) DO UPDATE SET codusr_delphi = COALESCE(EXCLUDED.codusr_delphi, db_manaus.acs_usuario.codusr_delphi),
+         atualizado_em = now()`, [login, codusrDelphi?.trim() || null]);
+    for (const f of filiais) {
+      await c.query(
+        `INSERT INTO db_manaus.acs_usuario_perfil (login, codigo_filial, perfil_id) VALUES ($1,$2,$3)
+         ON CONFLICT (login, codigo_filial) DO NOTHING`, [login, f.codigo_filial, perfilId]);
+    }
+    await auditar(c, usuario, 'USUARIO', login, 'INCLUIR', null, { perfil_id: perfilId, filiais: filiais.map((f) => f.codigo_filial) });
+    return { ok: true };
+  });
+}
+
+/** Perfil por filial: [{codigo_filial, perfil_id|null}] (null = sem perfil nessa filial). */
+export async function salvarPerfisFilial(usuario: string, login: string, itens: { codigo_filial: number; perfil_id: number | null }[]) {
+  return emTransacao(async (c) => {
+    const u = (await c.query(`SELECT usa_acesso_novo FROM db_manaus.acs_usuario WHERE login = $1 FOR UPDATE`, [login])).rows[0];
+    if (!u) throw new ErroAcesso('Usuário ainda não está no modelo novo.');
+    const antes = (await c.query(`SELECT codigo_filial, perfil_id FROM db_manaus.acs_usuario_perfil WHERE login = $1 ORDER BY 1`, [login])).rows;
+    const validos = itens.filter((i) => Number.isInteger(Number(i.codigo_filial)));
+    if (u.usa_acesso_novo && !validos.some((i) => i.perfil_id)) {
+      throw new ErroAcesso('Com o acesso novo ligado, o usuário precisa de perfil em pelo menos uma filial.');
+    }
+    for (const i of validos) {
+      if (i.perfil_id) {
+        const ativo = (await c.query(`SELECT ativo FROM db_manaus.acs_perfil WHERE id = $1`, [i.perfil_id])).rows[0];
+        if (!ativo?.ativo) throw new ErroAcesso('Perfil inexistente ou desativado.');
+        await c.query(
+          `INSERT INTO db_manaus.acs_usuario_perfil (login, codigo_filial, perfil_id) VALUES ($1,$2,$3)
+           ON CONFLICT (login, codigo_filial) DO UPDATE SET perfil_id = EXCLUDED.perfil_id`,
+          [login, Number(i.codigo_filial), i.perfil_id]);
+      } else {
+        await c.query(`DELETE FROM db_manaus.acs_usuario_perfil WHERE login = $1 AND codigo_filial = $2`, [login, Number(i.codigo_filial)]);
+      }
+    }
+    const depois = (await c.query(`SELECT codigo_filial, perfil_id FROM db_manaus.acs_usuario_perfil WHERE login = $1 ORDER BY 1`, [login])).rows;
+    await auditar(c, usuario, 'USUARIO_PERFIL', login, 'ALTERAR', antes, depois);
+    await c.query(`UPDATE db_manaus.acs_usuario SET atualizado_em = now() WHERE login = $1`, [login]);
+    return { ok: true };
+  });
+}
+
+export async function incluirExcecao(usuario: string, login: string, e: {
+  acao_id: number; efeito: 'PERMITIR' | 'NEGAR'; codigo_filial?: number | null; motivo: string; valido_ate?: string | null;
+}) {
+  if (!['PERMITIR', 'NEGAR'].includes(e.efeito)) throw new ErroAcesso('Efeito inválido.');
+  if (!String(e.motivo || '').trim()) throw new ErroAcesso('Informe o motivo da exceção.');
+  if (e.valido_ate && !/^\d{4}-\d{2}-\d{2}$/.test(e.valido_ate)) throw new ErroAcesso('Data de validade inválida.');
+  return emTransacao(async (c) => {
+    if (!(await c.query(`SELECT 1 FROM db_manaus.acs_usuario WHERE login = $1`, [login])).rowCount) {
+      throw new ErroAcesso('Usuário ainda não está no modelo novo.');
+    }
+    const { rows } = await c.query(
+      `INSERT INTO db_manaus.acs_usuario_excecao (login, acao_id, codigo_filial, efeito, motivo, valido_ate, criado_por)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [login, e.acao_id, e.codigo_filial ?? null, e.efeito, String(e.motivo).trim(), e.valido_ate || null, usuario])
+      .catch((x) => {
+        if (x.code === '23505') throw new ErroAcesso('Já existe exceção para essa ação nessa filial. Remova a anterior antes.');
+        if (x.code === '23503') throw new ErroAcesso('Ação inexistente.');
+        throw x;
+      });
+    await auditar(c, usuario, 'EXCECAO', `${login}:${rows[0].id}`, 'INCLUIR', null, { login, ...rows[0] });
+    return rows[0];
+  });
+}
+
+export async function removerExcecao(usuario: string, login: string, id: number) {
+  return emTransacao(async (c) => {
+    const { rows } = await c.query(`DELETE FROM db_manaus.acs_usuario_excecao WHERE id = $1 AND login = $2 RETURNING *`, [id, login]);
+    if (!rows[0]) throw new ErroAcesso('Exceção não encontrada.', 404);
+    await auditar(c, usuario, 'EXCECAO', `${login}:${id}`, 'EXCLUIR', rows[0], null);
+    return { ok: true };
+  });
+}
+
+export async function ativarAcessoNovo(usuario: string, login: string, ligar: boolean) {
+  return emTransacao(async (c) => {
+    const u = (await c.query(`SELECT usa_acesso_novo FROM db_manaus.acs_usuario WHERE login = $1 FOR UPDATE`, [login])).rows[0];
+    if (!u) throw new ErroAcesso('Usuário ainda não está no modelo novo.');
+    if (ligar) {
+      const n = (await c.query(`SELECT count(*)::int n FROM db_manaus.acs_usuario_perfil WHERE login = $1`, [login])).rows[0].n;
+      if (!n) throw new ErroAcesso('Defina o perfil em pelo menos uma filial antes de ligar o acesso novo.');
+      if (login === usuario) throw new ErroAcesso('Você não pode ligar o acesso novo para você mesmo por aqui.');
+    }
+    await c.query(
+      `UPDATE db_manaus.acs_usuario SET usa_acesso_novo = $2,
+              ativado_em = CASE WHEN $2 THEN now() ELSE ativado_em END,
+              ativado_por = CASE WHEN $2 THEN $3 ELSE ativado_por END, atualizado_em = now()
+        WHERE login = $1`, [login, ligar, usuario]);
+    await auditar(c, usuario, 'USUARIO', login, ligar ? 'ATIVAR' : 'DESATIVAR',
+      { usa_acesso_novo: u.usa_acesso_novo }, { usa_acesso_novo: ligar });
+    return { ok: true };
+  });
+}
+
+// ------------------------------------------------------------------ auditoria
+export async function listarAuditoria(f: { usuario?: string; entidade?: string; alvo?: string; de?: string; ate?: string; limite?: number }) {
+  const cond: string[] = [];
+  const p: unknown[] = [];
+  if (f.usuario) { p.push(f.usuario); cond.push(`usuario ILIKE '%' || $${p.length} || '%'`); }
+  if (f.entidade) { p.push(f.entidade); cond.push(`entidade = $${p.length}`); }
+  if (f.alvo) { p.push(f.alvo); cond.push(`entidade_id ILIKE '%' || $${p.length} || '%'`); }
+  if (f.de) { p.push(f.de); cond.push(`quem_data >= $${p.length}::date`); }
+  if (f.ate) { p.push(f.ate); cond.push(`quem_data <= $${p.length}::date`); }
+  p.push(Math.min(Math.max(Number(f.limite) || 200, 1), 1000));
+  const { rows } = await getPgPool().query(
+    `SELECT * FROM (
+        SELECT id, quando, (quando AT TIME ZONE 'America/Manaus')::date AS quem_data, usuario, entidade, entidade_id,
+               operacao, antes, depois
+          FROM db_manaus.acs_auditoria) a
+      ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''}
+      ORDER BY id DESC LIMIT $${p.length}`, p);
+  return rows;
+}

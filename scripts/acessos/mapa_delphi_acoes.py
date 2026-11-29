@@ -248,5 +248,10 @@ REGRAS_PERFIL = {
     'GERENTE LOGISTICA': LOGISTICA_SUP,
 }
 
+# Tela /admin/acessos (migration 109): administração do modelo novo. TI recebe por @tudo.
+ACESSOS_ADM = ['/admin/acessos:ver,editar-perfis,editar-usuarios,ativar-acesso-novo']
+REGRAS_PERFIL['DIRETORIA'] = REGRAS_PERFIL['DIRETORIA'] + ACESSOS_ADM
+REGRAS_PERFIL['SUPORTE'] = REGRAS_PERFIL['SUPORTE'] + ['/admin/acessos:ver,editar-usuarios,ativar-acesso-novo']
+
 for _p, _ops in OPERACOES.items():
     REGRAS_PERFIL[_p] = REGRAS_PERFIL.get(_p, []) + _ops

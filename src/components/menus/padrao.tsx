@@ -144,6 +144,7 @@ const GerarEntradaImportacaoMain = lazy(() =>
 const DevolucaoMain = lazy(() => import('@/components/corpo/comprador/Devolucao'));
 const EmbarqueXmlMain = lazy(() => import('@/components/corpo/comprador/EmbarqueXml'));
 const EmbarqueOrigemMain = lazy(() => import('@/components/corpo/comprador/EmbarqueOrigem'));
+const AcessosNovo = lazy(() => import('@/components/corpo/admin/acessosNovo'));
 // Cadastro das unidades de "Entrega em"/"Destinado para" (cad_unidade_melo)
 const UnidadesMeloMain = lazy(() => import('@/components/corpo/comprador/UnidadesMelo'));
 
@@ -815,6 +816,12 @@ export const menus = [
             icon: UserCheckIcon,
             href: '/admin/controleAcesso/usuarios',
             corpo: Usuarios,
+          },
+          {
+            name: 'Perfis e Usuários (novo)',
+            icon: ShieldIcon,
+            href: '/admin/acessos',
+            corpo: AcessosNovo,
           },
         ],
       },

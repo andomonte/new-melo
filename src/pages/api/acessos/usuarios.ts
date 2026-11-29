@@ -1,0 +1,67 @@
+// /api/acessos/usuarios — usuários no modelo novo (tela /admin/acessos).
+//   GET                          lista (ver)
+//   GET ?login=                  ficha: filiais, perfil por filial, exceções (ver)
+//   GET ?login=&filial=          acesso efetivo na filial, com a origem de cada ação (ver)
+//   POST {acao, login, ...}:
+//     incluir         {perfil_id, codusr_delphi?}           (editar-usuarios)
+//     perfis          {itens:[{codigo_filial, perfil_id}]}   (editar-usuarios)
+//     excecao         {acao_id, efeito, codigo_filial?, motivo, valido_ate?} (editar-usuarios)
+//     remover-excecao {id}                                   (editar-usuarios)
+//     ativar          {ligar: boolean}                       (ativar-acesso-novo)
+import type { NextApiRequest, NextApiResponse } from 'next';
+import {
+  ativarAcessoNovo, detalheUsuario, efetivoDetalhado, exigirAdmin, incluirExcecao, incluirNoModeloNovo,
+  listarUsuarios, removerExcecao, responderErro, salvarPerfisFilial,
+} from '@/lib/acessos/admin';
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  try {
+    if (req.method === 'GET') {
+      await exigirAdmin(req, 'ver');
+      const login = req.query.login ? String(req.query.login) : '';
+      if (login && req.query.filial) {
+        return res.status(200).json({ data: await efetivoDetalhado(login, Number(req.query.filial)) });
+      }
+      if (login) return res.status(200).json({ data: await detalheUsuario(login) });
+      return res.status(200).json({ data: await listarUsuarios() });
+    }
+    if (req.method === 'POST') {
+      const b = req.body || {};
+      const login = String(b.login || '').trim();
+      if (!login) return res.status(400).json({ error: 'Informe o usuário.' });
+      switch (b.acao) {
+        case 'incluir': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          if (!b.perfil_id) return res.status(400).json({ error: 'Escolha o perfil.' });
+          return res.status(200).json({ data: await incluirNoModeloNovo(quem, login, Number(b.perfil_id), b.codusr_delphi) });
+        }
+        case 'perfis': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          return res.status(200).json({ data: await salvarPerfisFilial(quem, login, Array.isArray(b.itens) ? b.itens : []) });
+        }
+        case 'excecao': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          return res.status(200).json({
+            data: await incluirExcecao(quem, login, {
+              acao_id: Number(b.acao_id), efeito: b.efeito, codigo_filial: b.codigo_filial ? Number(b.codigo_filial) : null,
+              motivo: b.motivo, valido_ate: b.valido_ate || null,
+            }),
+          });
+        }
+        case 'remover-excecao': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          return res.status(200).json({ data: await removerExcecao(quem, login, Number(b.id)) });
+        }
+        case 'ativar': {
+          const quem = await exigirAdmin(req, 'ativar-acesso-novo');
+          return res.status(200).json({ data: await ativarAcessoNovo(quem, login, b.ligar === true) });
+        }
+        default:
+          return res.status(400).json({ error: 'Ação inválida.' });
+      }
+    }
+    return res.status(405).json({ error: 'Método não permitido' });
+  } catch (e) {
+    return responderErro(res, e);
+  }
+}
