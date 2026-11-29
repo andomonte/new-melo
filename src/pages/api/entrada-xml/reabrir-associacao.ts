@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { registrarHistoricoNfe } from '@/lib/nfe/historicoNfeHelper';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Reabre a associação de uma NFe já concluída (exec 'C' → 'A'), para corrigir item, produto
@@ -14,6 +15,9 @@ import { registrarHistoricoNfe } from '@/lib/nfe/historicoNfeHelper';
  *  - outro usuário está com a NFe.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/entrada-xml/importar-nfe', 'reabrir-associacao'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ success: false, message: 'Método não permitido' });

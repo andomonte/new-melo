@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { gerarEstorno } from '@/lib/faturamento/gerarEstorno';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 // ESTORNO DE NF-e — FASE 1: cria o Documento Interno (DI = fatura de devolução) que
 // reverte a NF-e original, SEM emitir à SEFAZ. A emissão da devolução é um 2º passo.
 // Regras (espelham o Delphi, opção A — vale NF-e e NFC-e):
@@ -13,6 +14,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'estorno-de-nf-e'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido' });
   }

@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { parseDda, formatarCpfCnpj, type DdaTitulo } from '@/lib/dda/parseDda';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export const config = { api: { bodyParser: { sizeLimit: '20mb' } } };
 
@@ -14,6 +15,9 @@ export const config = { api: { bodyParser: { sizeLimit: '20mb' } } };
  * conta a pagar — isso é o passo "Importar/Confirmar" (fase seguinte).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAPagar', 'importar-dda'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { arquivoBase64 } = req.body || {};
   if (!arquivoBase64) return res.status(400).json({ erro: 'Envie o arquivo (arquivoBase64).' });

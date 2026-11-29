@@ -18,6 +18,7 @@ import DataTable from '@/components/common/DataTablePadrao';
 import type { Meta } from '@/data/common/meta';
 import ConfirmationModal from '@/components/common/ConfirmationModal';
 import api from '@/components/services/api';
+import { usePode } from '@/hooks/usePode';
 import { GerarEntradaDetalhe } from './GerarEntradaDetalhe';
 import { StatusEntradaBadge } from './StatusEntradaBadge';
 
@@ -96,6 +97,8 @@ export const ImportacaoList: React.FC<ImportacaoListProps> = ({
   const [meta, setMeta] = useState<Meta>({ total: 0, lastPage: 1, currentPage: 1, perPage: 25 });
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
+  // Modelo novo de acessos: "Excluir (somente teste)" só para quem tem a ação (TI).
+  const pode = usePode('/compras/importacao');
   const [perPage, setPerPage] = useState(25);
   const [buscaCommit, setBuscaCommit] = useState(''); // busca aplicada (Enter/blur)
   const [search, setSearch] = useState(''); // valor digitado
@@ -215,7 +218,7 @@ export const ImportacaoList: React.FC<ImportacaoListProps> = ({
             </DropdownMenuItem>
             {/* Gerar Entrada: só com a nota de nacionalização autorizada (fluxo web:
                 nota → entrada). Depois de gerada, o mesmo painel confirma o preço. */}
-            {row.nota_emitida && (row.status === 'N' || row.status === 'E') && (
+            {row.nota_emitida && (row.status === 'N' || row.status === 'E') && pode('gerar-entrada-confirmar-preco') && (
               <DropdownMenuItem onClick={() => setEntradaDiId(row.id)}>
                 <PackagePlus className="mr-2 h-4 w-4" />
                 {row.status === 'E' ? 'Entradas / Confirmar Preço' : 'Gerar Entrada'}
@@ -227,12 +230,14 @@ export const ImportacaoList: React.FC<ImportacaoListProps> = ({
                 {abrindoNota === row.id ? 'Gerando nota...' : `Ver nota${row.nfe_numero ? ` ${row.nfe_numero}` : ''}`}
               </DropdownMenuItem>
             )}
+            {pode('excluir') && (
             <DropdownMenuItem
               onClick={() => setConfirmDelete(row)}
               className="text-red-600 dark:text-red-400 focus:text-red-600"
             >
               <Trash2 className="mr-2 h-4 w-4" /> Excluir (somente teste)
             </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

@@ -15,6 +15,7 @@ import { ConfirmarEstoqueModal } from './ConfirmarEstoqueModal';
 import { ConsultaEntradaModal, ConsultaTipo } from './ConsultaEntradaModal';
 import ExportarItensEntradaModal from './ExportarItensEntradaModal';
 import ImprimirEntradaModal from './ImprimirEntradaModal';
+import { usePode } from '@/hooks/usePode';
 import { Truck, ShoppingCart, FileText, FileSpreadsheet, FileDown, Printer } from 'lucide-react';
 
 /** Badge de atalho de teclado exibido à direita do item do menu. */
@@ -53,6 +54,8 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
   selecionada = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/entradas');
   const [showConfirmReabrir, setShowConfirmReabrir] = useState(false);
   const [showRomaneio, setShowRomaneio] = useState(false);
   const [showConfirmarPreco, setShowConfirmarPreco] = useState(false);
@@ -85,7 +88,9 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
   // Pode confirmar preco se ainda nao foi confirmado
   // (independe do recebimento desde 22/11/2026: pode confirmar com a entrada já em
   // recebimento ou alocação)
-  const canConfirmarPreco = !entrada.precoConfirmado && entrada.status !== 'CANCELADA';
+  const podeConfirmarPrecoStatus = !entrada.precoConfirmado && entrada.status !== 'CANCELADA';
+  const canConfirmarPreco = podeConfirmarPrecoStatus && pode('confirmar-preco');
+  const canConfirmarSemCusto = podeConfirmarPrecoStatus && pode('confirmar-sem-custo');
 
   // Confirmar Preço — não depende do romaneio (o romaneio é opcional; se não
   // houver, a alocação por armazém segue no padrão).
@@ -143,7 +148,7 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
   // "Confirmar Estoque" (liberar para recebimento) deixou de ser necessário em
   // 22/11/2026: entrada gerada já aparece no Recebimento, com ou sem preço, e o
   // romaneio padrão é criado ao iniciar o recebimento. Mantido oculto.
-  const canConfirmarEstoque = false;
+  const canConfirmarEstoque = false && pode('confirmar-estoque');
 
   const handleReabrirEntrada = () => {
     setShowConfirmReabrir(true);
@@ -342,8 +347,8 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
 
   // Regras de disponibilidade das ações que dependem de status (espelham a
   // renderização condicional do menu abaixo) — reaproveitadas pelos atalhos.
-  const canReabrir = entrada.status !== 'PENDENTE' && entrada.status !== 'PROCESSANDO';
-  const canCancelar = entrada.status !== 'CANCELADA';
+  const canReabrir = entrada.status !== 'PENDENTE' && entrada.status !== 'PROCESSANDO' && pode('reabrir-entrada');
+  const canCancelar = entrada.status !== 'CANCELADA' && pode('cancelar-entrada');
 
   // ⌨️ Atalhos de teclado das ações — ativos só quando esta é a linha
   // selecionada e não há modal deste menu aberto. Cada tecla respeita a mesma
@@ -381,7 +386,7 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
           if (canConfirmarPreco) return disparar(() => handleAbrirConfirmarPreco());
           return;
         case 'u':
-          if (canConfirmarPreco) return disparar(() => handleAbrirConfirmarSemCusto());
+          if (canConfirmarSemCusto) return disparar(() => handleAbrirConfirmarSemCusto());
           return;
         case 'e':
           if (canConfirmarEstoque) return disparar(() => setShowConfirmarEstoque(true));
@@ -406,6 +411,7 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
     algumModalOperacaoAberto,
     canFazerRomaneio,
     canConfirmarPreco,
+    canConfirmarSemCusto,
     canConfirmarEstoque,
     canReabrir,
     canCancelar,
@@ -501,7 +507,7 @@ export const EntradaOperacoesMenu: React.FC<EntradaOperacoesMenuProps> = ({
             )}
 
             {/* Confirmar sem Custo (Delphi): confirma sem recalcular custo médio */}
-            {canConfirmarPreco && (
+            {canConfirmarSemCusto && (
               <DropdownMenuItem onClick={handleAbrirConfirmarSemCusto}>
                 <DollarSign className="mr-2 h-4 w-4 text-amber-600" />
                 Confirmar sem Custo

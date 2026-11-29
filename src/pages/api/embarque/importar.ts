@@ -8,6 +8,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { gunzipSync } from 'zlib';
 import { getPgPoolFilial } from '@/lib/pg';
 import { decodificarXml, EmbarqueErro, importarEmbarque, lerEmbarqueXml } from '@/lib/compras/embarque';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export const config = { api: { bodyParser: false } };
 
@@ -26,6 +27,9 @@ async function lerCorpo(req: NextApiRequest): Promise<Buffer> {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/entrada-xml/embarque', 'importar-xml'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ success: false, message: 'Método não permitido' });

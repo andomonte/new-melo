@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/transferencia/registrar
@@ -10,6 +11,9 @@ import { getPgPool } from '@/lib/pg';
  * Chamado pelo orquestrador APÓS faturar+emitir com sucesso.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/transferencia', 'gerar-transferencia'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
   const b = req.body || {};
   const codent = String(b.codent || '').trim();

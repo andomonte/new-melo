@@ -6,8 +6,12 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { emitirNfeDevolucaoCompra } from '@/lib/fiscal/emitirNfeDevolucaoCompra';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/devolucao', 'transmitir-nf'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ message: 'Método não permitido' });
   const devId = String(req.body?.devId ?? '');
   if (!/^\d+$/.test(devId)) return res.status(400).json({ message: 'Devolução inválida' });

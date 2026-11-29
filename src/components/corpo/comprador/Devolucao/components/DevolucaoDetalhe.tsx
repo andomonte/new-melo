@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import api from '@/components/services/api';
 import { ModalEmitirDevolucao } from './ModalEmitirDevolucao';
 import { MOTIVO_LABEL } from './ModalNovaDevolucao';
+import { usePode } from '@/hooks/usePode';
 
 interface DevolucaoDetalheProps {
   isOpen: boolean;
@@ -82,6 +83,8 @@ const fmtMoeda = (v: number | null) =>
 export const DevolucaoDetalhe: React.FC<DevolucaoDetalheProps> = ({ isOpen, devolucaoId, abrirEmissao, onClose }) => {
   const { user } = useContext(AuthContext);
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/devolucao');
   const [data, setData] = useState<DevolucaoData | null>(null);
   const [loading, setLoading] = useState(false);
   const [executando, setExecutando] = useState(false);
@@ -259,7 +262,7 @@ export const DevolucaoDetalhe: React.FC<DevolucaoDetalheProps> = ({ isOpen, devo
                     placeholder="Cód. cliente"
                     className="w-32 px-2 py-1 border rounded dark:bg-zinc-700 dark:border-zinc-600"
                   />
-                  <DefaultButton text="Gerar pré-pedido" size="sm" disabled={executando} onClick={() => executar('gerar-prepedido')} />
+                  <DefaultButton text="Gerar pré-pedido" size="sm" disabled={executando || !pode('gerar-pre-pedido')} onClick={() => executar('gerar-prepedido')} />
                 </div>
               )}
 
@@ -312,7 +315,7 @@ export const DevolucaoDetalhe: React.FC<DevolucaoDetalheProps> = ({ isOpen, devo
                   com o mesmo número de NF, ou cancelar). Use só quando a NF foi <strong>rejeitada ou não transmitida</strong>; se houve
                   erro de comunicação com a SEFAZ, tente &ldquo;Transmitir NF&rdquo; antes.
                   <div className="mt-2 flex gap-2">
-                    <DefaultButton text="Sim, estornar faturamento" size="sm" variant="destructive" disabled={executando} onClick={() => executar('estornar-faturamento')} />
+                    <DefaultButton text="Sim, estornar faturamento" size="sm" variant="destructive" disabled={executando || !pode('estornar-faturamento')} onClick={() => executar('estornar-faturamento')} />
                     <DefaultButton text="Voltar" size="sm" variant="secondary" disabled={executando} onClick={() => setConfirmarEstorno(false)} />
                   </div>
                 </div>
@@ -327,7 +330,7 @@ export const DevolucaoDetalhe: React.FC<DevolucaoDetalheProps> = ({ isOpen, devo
                     <strong> disponível para venda</strong>; o pré-pedido é cancelado. Use quando o fornecedor completou a entrega ou o item foi aceito.</>
                   )}
                   <div className="mt-2 flex gap-2">
-                    <DefaultButton text="Sim, cancelar devolução" size="sm" variant="destructive" disabled={executando} onClick={() => executar('cancelar')} />
+                    <DefaultButton text="Sim, cancelar devolução" size="sm" variant="destructive" disabled={executando || !pode('cancelar-devolucao')} onClick={() => executar('cancelar')} />
                     <DefaultButton text="Voltar" size="sm" variant="secondary" disabled={executando} onClick={() => setConfirmarCancelar(false)} />
                   </div>
                 </div>
@@ -340,19 +343,19 @@ export const DevolucaoDetalhe: React.FC<DevolucaoDetalheProps> = ({ isOpen, devo
 
         <div className="p-4 border-t border-gray-200 dark:border-zinc-700 flex justify-end gap-2">
           {data && data.itens.length > 0 && data.status !== 'CANCELADA' && (
-            <DefaultButton text="Lista de separação" size="sm" variant="secondary" icon={<Printer className="w-4 h-4" />} onClick={imprimirLista} />
+            <DefaultButton text="Lista de separação" size="sm" variant="secondary" icon={<Printer className="w-4 h-4" />} disabled={!pode('imprimir')} onClick={imprimirLista} />
           )}
           {abertaWeb && prePedido && prePedido.venda_status === 'D' && (
-            <DefaultButton text="Emitir NF de devolução" size="sm" disabled={executando} onClick={() => setEmitirAberto(true)} />
+            <DefaultButton text="Emitir NF de devolução" size="sm" disabled={executando || !pode('emitir-nf-de-devolucao')} onClick={() => setEmitirAberto(true)} />
           )}
           {nfPendente && (
-            <DefaultButton text={executando ? 'Transmitindo...' : 'Transmitir NF'} size="sm" disabled={executando} onClick={transmitir} />
+            <DefaultButton text={executando ? 'Transmitindo...' : 'Transmitir NF'} size="sm" disabled={executando || !pode('transmitir-nf')} onClick={transmitir} />
           )}
           {nfPendente && (
-            <DefaultButton text="Estornar faturamento" size="sm" variant="destructive" disabled={executando} onClick={() => setConfirmarEstorno(true)} />
+            <DefaultButton text="Estornar faturamento" size="sm" variant="destructive" disabled={executando || !pode('estornar-faturamento')} onClick={() => setConfirmarEstorno(true)} />
           )}
           {abertaWeb && (
-            <DefaultButton text="Cancelar devolução" size="sm" variant="destructive" disabled={executando} onClick={() => setConfirmarCancelar(true)} />
+            <DefaultButton text="Cancelar devolução" size="sm" variant="destructive" disabled={executando || !pode('cancelar-devolucao')} onClick={() => setConfirmarCancelar(true)} />
           )}
           <DefaultButton text="Fechar" size="sm" variant="secondary" onClick={onClose} />
         </div>

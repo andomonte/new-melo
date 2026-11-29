@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/conciliacao/estornar-lote { lote_id, usuario }
@@ -8,6 +9,9 @@ import { getPgPool } from '@/lib/pg';
  * numa única transação. Mesma lógica do /estornar por linha, aplicada em massa.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'estornar-conciliacao'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { lote_id, usuario } = req.body || {};
   if (!lote_id) return res.status(400).json({ erro: 'Informe lote_id.' });

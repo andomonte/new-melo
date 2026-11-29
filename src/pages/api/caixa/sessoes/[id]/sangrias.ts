@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { registrarSangria } from '@/lib/caixa/sessaoCaixa';
 import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/caixa/sessoes/[id]/sangrias  (UC-02)
@@ -9,6 +10,9 @@ import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
  *   header opcional: Idempotency-Key
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/caixa', 'sangria'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
   const b = req.body || {};
   if (!b.filial || !b.operador) return res.status(400).json({ erro: 'Obrigatórios: filial, operador.' });

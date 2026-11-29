@@ -12,8 +12,13 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { resolverCodusrDelphi } from '@/lib/usuario/codusrDelphi';
 import { EmbarqueErro } from '@/lib/compras/embarque';
 import { consultarPedido, gerarPedidoEmbarque, salvarDadosPedido, validarCadastro } from '@/lib/compras/embarquePedido';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  // Só o "gerar" exige ação própria; salvar/validar o rascunho seguem como hoje.
+  if (req.method === 'POST' && req.body?.acao === 'gerar' && (await semAcao(req, res, '/compras/entrada-xml/embarque', 'gerar-pedido'))) return;
+
   const pool = await getPgPoolFilial(req);
 
   if (req.method === 'GET') {

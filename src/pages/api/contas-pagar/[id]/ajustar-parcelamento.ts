@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { AjusteParcelamentoError, ajustarParcelamento, grupoDoTitulo } from '@/lib/contasPagar/ajusteParcelamento';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Ajustar parcelamento do título (regras em src/lib/contasPagar/ajusteParcelamento.ts).
@@ -11,6 +12,9 @@ import { AjusteParcelamentoError, ajustarParcelamento, grupoDoTitulo } from '@/l
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAPagar', 'ajustar-parcelamento'))) return;
+
   const bruto = String(req.query.id || '').trim();
   if (!bruto) return res.status(400).json({ erro: 'Título não informado.' });
   // a tela manda o código como número (27893); cod_pgto tem 9 dígitos

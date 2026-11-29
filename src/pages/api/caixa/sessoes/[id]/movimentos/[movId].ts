@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { editarMovimento, excluirMovimento } from '@/lib/caixa/sessaoCaixa';
 import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * PUT    /api/caixa/sessoes/[id]/movimentos/[movId]  → edita valor/motivo de sangria|suprimento
@@ -11,6 +12,9 @@ import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
  * Só enquanto a sessão está ABERTA; os demais tipos (abertura/recebimento) não são editáveis.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/caixa', 'editar-remover-movimento'))) return;
+
   const sessaoId = Number(req.query.id);
   const movId = Number(req.query.movId);
   const b = req.body || {};

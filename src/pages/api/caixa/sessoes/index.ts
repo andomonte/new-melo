@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { abrirCaixa, sessaoAtual, calcularSaldos, schemaDaFilial } from '@/lib/caixa/sessaoCaixa';
 import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/caixa/sessoes            → abrir caixa (UC-01)
@@ -10,6 +11,9 @@ import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
  * GET  /api/caixa/sessoes?filial=&cod_conta=         → sessão aberta da conta (+ saldos)
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/caixa', 'abrir-caixa'))) return;
+
   const pool = await getPgPoolFilial(req);
   const client = await pool.connect();
   try {

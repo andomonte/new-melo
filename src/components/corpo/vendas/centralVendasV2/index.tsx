@@ -18,6 +18,7 @@ import SelectInput from '@/components/common/SelectPadrao'; // NOSSO COMPONENTE 
 import { useToast } from '@/hooks/use-toast';
 import { createPortal } from 'react-dom';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import ModalVerItensVenda from '../centralVendas/ModalVerItensVenda';
 import CompartilharOrcamentoModal from '../centralVendas/CompartilharOrcamentoModal';
 import NovaVendaV2 from '../novaVendaV2';
@@ -152,6 +153,8 @@ const VendasPage = () => {
   });
 
   const { user } = useContext(AuthContext) as AuthContextProps;
+  // Modelo novo de acessos (os demais: como hoje).
+  const pode = usePode('/vendas/centralVendasV2');
 
   const [userPermissions, setUserPermissions] = useState({
     cadastrar: false,
@@ -1785,7 +1788,7 @@ const VendasPage = () => {
                   )}
 
                   {/* Cancelar Venda — só vendas não faturadas (VENDA + status N) */}
-                  {vendaItem.tipoOrigem === 'VENDA' && vendaItem.status === 'N' && (
+                  {vendaItem.tipoOrigem === 'VENDA' && vendaItem.status === 'N' && pode('cancelar-venda') && (
                     <button
                       key={`cancelar-${vendaItem.codvenda}`}
                       onClick={() => {

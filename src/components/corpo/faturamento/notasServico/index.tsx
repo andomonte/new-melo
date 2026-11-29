@@ -9,6 +9,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useState } from 're
 import { toast } from 'sonner';
 import { Ban, CloudDownload, Eye, FileText, Loader2, Plus, Printer, Receipt, RefreshCw, Search } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -54,6 +55,8 @@ const FORMAS_MELO = [
 ];
 
 export default function NotasServico() {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServico');
   const { user } = useContext(AuthContext) as any;
   const usuario = user?.usuario || user?.nome || '';
   const [de, setDe] = useState(primeiroDiaMes());
@@ -99,10 +102,14 @@ export default function NotasServico() {
         <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold">
           <Receipt className="h-5 w-5 text-blue-600" /> Notas de Serviço — Prestadas
         </h1>
+        {pode('importar-adn') && (
         <button className={secundario} onClick={() => setAdnAberto(true)} title="Buscar as NFS-e emitidas no portal nacional (ADN)">
           <CloudDownload className="h-4 w-4" /> Buscar no portal
         </button>
+        )}
+        {(pode('incluir') || pode('emitir-nfs-e')) && (
         <button className={primario} onClick={() => setLancarAberto(true)}><Plus className="h-4 w-4" /> Nova nota</button>
+        )}
       </div>
 
       {/* Filtros */}
@@ -269,6 +276,8 @@ function CamposCobranca({ valor, emissao, cob, setCob }: {
 // ---------------------------------------------------------------- lançar nota
 
 function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (codfat: string) => void }) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServico');
   const [f, setF] = useState({
     codcli: '', nroform: '', verificacao: '', chave_acesso: '', dtemissao: hojeISO(), competencia: `${hojeISO().slice(5, 7)}/${hojeISO().slice(0, 4)}`,
     sen_id: '', descr: '', valor_servico: '', valor_desconto: '', valor_deducoes: '', issqn_aliquota: '', issqn_retido: false,
@@ -479,7 +488,7 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
         <DialogFooter>
           <button className={secundario} onClick={onFechar} disabled={gravando}>Cancelar</button>
           <button className={emitir && producao ? perigo : primario} onClick={salvar}
-            disabled={gravando || v.valor_servico <= 0 || !f.codcli || !f.sen_id || !f.descr.trim() || (!emitir && !f.nroform.trim())}>
+            disabled={gravando || v.valor_servico <= 0 || !f.codcli || !f.sen_id || !f.descr.trim() || (!emitir && !f.nroform.trim()) || !pode(emitir ? 'emitir-nfs-e' : 'incluir')}>
             {gravando && <Loader2 className="h-4 w-4 animate-spin" />}
             {emitir ? (gravando ? 'Transmitindo…' : 'Emitir NFS-e') : 'Lançar nota'}
           </button>
@@ -494,6 +503,8 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
 function ModalDetalhe({ codfat, usuario, onFechar, onAlterado }: {
   codfat: string; usuario: string; onFechar: () => void; onAlterado: () => void;
 }) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServico');
   const [d, setD] = useState<any>(null);
   const [carregando, setCarregando] = useState(true);
   const [modo, setModo] = useState<'ver' | 'cobranca' | 'cancelar'>('ver');
@@ -661,10 +672,10 @@ function ModalDetalhe({ codfat, usuario, onFechar, onAlterado }: {
             <button className={secundario} onClick={() => window.open(`${API}/notas/${codfat}/danfse`, '_blank')}>
               <Printer className="h-4 w-4" /> {n?.chave_acesso ? 'Imprimir DANFSe' : 'Imprimir'}
             </button>
-            {n?.cancel !== 'S' && titulosAtivos.length === 0 && (
+            {n?.cancel !== 'S' && titulosAtivos.length === 0 && pode('gerar-titulos') && (
               <button className={primario} onClick={() => setModo('cobranca')}><RefreshCw className="h-4 w-4" /> Gerar títulos</button>
             )}
-            {n?.cancel !== 'S' && (
+            {n?.cancel !== 'S' && pode('cancelar-nota') && (
               <button className={perigo} onClick={() => setModo('cancelar')}><Ban className="h-4 w-4" /> Cancelar nota</button>
             )}
           </DialogFooter>

@@ -2,7 +2,10 @@
 //   GET                          lista (ver)
 //   GET ?login=                  ficha: filiais, perfil por filial, exceções (ver)
 //   GET ?login=&filial=          acesso efetivo na filial, com a origem de cada ação (ver)
+//   GET ?filiais=1               filiais cadastradas (ver)
 //   POST {acao, login, ...}:
+//     novo            {nome, perfil_id, filiais[], codusr_delphi?, codvend?, ligar?}  login novo
+//                     (editar-usuarios; ligar também exige ativar-acesso-novo)
 //     incluir         {perfil_id, codusr_delphi?}           (editar-usuarios)
 //     perfis          {itens:[{codigo_filial, perfil_id}]}   (editar-usuarios)
 //     excecao         {acao_id, efeito, codigo_filial?, motivo, valido_ate?} (editar-usuarios)
@@ -10,7 +13,7 @@
 //     ativar          {ligar: boolean}                       (ativar-acesso-novo)
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
-  ativarAcessoNovo, detalheUsuario, efetivoDetalhado, exigirAdmin, incluirExcecao, incluirNoModeloNovo,
+  ativarAcessoNovo, criarUsuario, detalheUsuario, listarFiliais, efetivoDetalhado, exigirAdmin, incluirExcecao, incluirNoModeloNovo,
   listarUsuarios, removerExcecao, responderErro, salvarPerfisFilial,
 } from '@/lib/acessos/admin';
 
@@ -18,6 +21,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     if (req.method === 'GET') {
       await exigirAdmin(req, 'ver');
+      if (req.query.filiais) return res.status(200).json({ data: await listarFiliais() });
       const login = req.query.login ? String(req.query.login) : '';
       if (login && req.query.filial) {
         return res.status(200).json({ data: await efetivoDetalhado(login, Number(req.query.filial)) });
@@ -30,6 +34,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const login = String(b.login || '').trim();
       if (!login) return res.status(400).json({ error: 'Informe o usuário.' });
       switch (b.acao) {
+        case 'novo': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          if (b.ligar !== false) await exigirAdmin(req, 'ativar-acesso-novo');
+          return res.status(200).json({ data: await criarUsuario(quem, { ...b, login }) });
+        }
         case 'incluir': {
           const quem = await exigirAdmin(req, 'editar-usuarios');
           if (!b.perfil_id) return res.status(400).json({ error: 'Escolha o perfil.' });

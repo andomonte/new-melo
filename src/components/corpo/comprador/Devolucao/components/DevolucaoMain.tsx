@@ -9,9 +9,12 @@ import { DevolucaoList } from './DevolucaoList';
 import { DevolucaoDetalhe } from './DevolucaoDetalhe';
 import { ModalNovaDevolucao } from './ModalNovaDevolucao';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 
 export const DevolucaoMain: React.FC = () => {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/devolucao');
   const [devolucaoId, setDevolucaoId] = useState<string | undefined>();
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false);
   const [abrirEmissao, setAbrirEmissao] = useState(false);
@@ -52,7 +55,7 @@ export const DevolucaoMain: React.FC = () => {
     <div className="h-full flex flex-col overflow-hidden">
       <DevolucaoList
         onVerDetalhe={handleVerDetalhe}
-        onNova={() => setNovaAberta(true)}
+        onNova={pode('incluir') ? () => setNovaAberta(true) : undefined}
         refreshKey={refreshKey}
       />
       <DevolucaoDetalhe

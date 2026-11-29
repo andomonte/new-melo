@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/contas-receber/comprovantes/cancelar  { aut_id, usuario, motivo? }
@@ -9,6 +10,9 @@ import { getPgPoolFilial } from '@/lib/pg';
  * (mesma reversão do "Retirar Baixa"). Bloqueia se já cancelado.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'cancelar-comprovante-estornar'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
 
   const { aut_id, usuario, motivo } = req.body || {};

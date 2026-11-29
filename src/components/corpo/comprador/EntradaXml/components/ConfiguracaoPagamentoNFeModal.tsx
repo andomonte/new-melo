@@ -5,6 +5,7 @@ import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ptBR } from 'date-fns/locale';
 import { Autocomplete } from '@/components/common/Autocomplete';
+import { usePode } from '@/hooks/usePode';
 
 interface ParcelaSugerida {
   numero_parcela: number;
@@ -57,6 +58,9 @@ const opcoestipoDocumento = [
 export const ConfiguracaoPagamentoNFeModal: React.FC<
   ConfiguracaoPagamentoNFeModalProps
 > = ({ isOpen, onClose, nfeId, onSuccess, userId, userName, ordensAntecipadas, valorAntecipado, valorAntecipadoPago }) => {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/entrada-xml/importar-nfe');
+  const podeGerarParcelas = pode('gerar-parcelas');
   const [loading, setLoading] = useState(false);
   const [loadingParcelas, setLoadingParcelas] = useState(false);
   const [parcelasSugeridas, setParcelasSugeridas] = useState<ParcelaSugerida[]>(
@@ -374,6 +378,7 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
   };
 
   const handleGerarParcelas = () => {
+    if (!podeGerarParcelas) return;
     // Quitado por antecipado PAGO → não gerar parcelas (evita parcela negativa).
     if (ehQuitadoPorAntecipadoPago(valorNFe, valorEntrada)) {
       toast.info('A NFe já está quitada pelo antecipado — não é necessário gerar parcelas.');
@@ -647,7 +652,7 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
                       <button
                         type="button"
                         onClick={handleGerarParcelas}
-                        disabled={loading || pagamentoConfigurado || quitadoPorAntecipado}
+                        disabled={loading || pagamentoConfigurado || quitadoPorAntecipado || !podeGerarParcelas}
                         title={quitadoPorAntecipado ? 'NFe quitada pelo antecipado — não há parcelas a gerar' : undefined}
                         className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >

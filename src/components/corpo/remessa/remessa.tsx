@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { ChevronLeft, Search, Download, Mail, Plus, XCircle, Repeat, DollarSign, AlertTriangle, FileText } from 'lucide-react';
 import { DefaultButton } from '@/components/common/Buttons';
+import { usePode } from '@/hooks/usePode';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 // Hooks modularizados
@@ -10,6 +11,8 @@ import { useRemessa, useHistoricoRemessa, useImportacaoRetorno } from './hooks';
 import { TelaSelecao, MenuRemessa, TabelaHistorico, ModalDetalhesRemessa } from './components';
 
 export default function RemessaEquifax() {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/remessa');
   // Hook principal de remessa
   const {
     telaAtual,
@@ -223,7 +226,7 @@ export default function RemessaEquifax() {
                     variant="secondary"
                   />
 
-                  {consultaRealizada && bancoSelecionado !== 'TODOS' && (
+                  {consultaRealizada && bancoSelecionado !== 'TODOS' && pode(modoEnvio === 'download' ? 'gerar-remessa' : 'enviar-por-email') && (
                     <DefaultButton
                       onClick={modoEnvio === 'download' ? handleGerarRemessa : handleEnviarPorEmail}
                       disabled={loading}
@@ -585,7 +588,7 @@ export default function RemessaEquifax() {
                       <p>Baixa manual: {dadosDDA.cedentesNaoCadastrados} títulos</p>
                     </div>
 
-                    {dadosDDA.titulosAutomaticos && dadosDDA.titulosAutomaticos.length > 0 && (
+                    {dadosDDA.titulosAutomaticos && dadosDDA.titulosAutomaticos.length > 0 && pode('processar-baixas-automaticas') && (
                       <button
                         onClick={handleProcessarBaixaAutomatica}
                         disabled={loadingBaixa}

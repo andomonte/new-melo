@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { infoNacionalizacaoDaFatura } from '@/lib/importacao/travaCancelamentoNacionalizacao';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 /**
  * POST /api/faturamento/cancelar-fatura
  * Body: { codfat, motivo, cancelarVendas: boolean, usuario }
@@ -28,6 +29,9 @@ import { infoNacionalizacaoDaFatura } from '@/lib/importacao/travaCancelamentoNa
  * Guarda de segurança: recusa se ainda houver NF-e autorizada não cancelada.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'cancelar-fatura'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }

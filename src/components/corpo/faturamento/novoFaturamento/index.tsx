@@ -6,6 +6,7 @@ import { ShoppingCart, Plus, Lock, RotateCcw } from 'lucide-react';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { DefaultButton } from '@/components/common/Buttons';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 import DataTableFaturamentoNovo from '@/components/common/DataTableFaturamento';
 
 import { toast } from 'sonner';
@@ -18,6 +19,8 @@ import { set } from 'zod';
 
 export default function NovoFaturamento({ faturasParaFaturar }: { faturasParaFaturar?: any[] }) {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/faturamento/novoFaturamento');
   const RESERVA_TTL_MIN = 3; // reserva expira sozinha em 3 min (renovada por heartbeat)
   const [faturas, setFaturas] = useState<any[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -550,7 +553,7 @@ export default function NovoFaturamento({ faturasParaFaturar }: { faturasParaFat
             opcoesExtraSlot={
               modo === 'fechadas' ? (
                 <DropdownMenuItem
-                  disabled={carrinho.length === 0 || voltandoVendas}
+                  disabled={carrinho.length === 0 || voltandoVendas || !pode('voltar-vendas')}
                   onSelect={() => handleVoltarVendas()}
                   className="cursor-pointer hover:bg-gray-100 dark:hover:bg-zinc-700"
                 >
@@ -561,7 +564,7 @@ export default function NovoFaturamento({ faturasParaFaturar }: { faturasParaFat
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
-                  disabled={carrinho.length === 0 || fechandoVendas}
+                  disabled={carrinho.length === 0 || fechandoVendas || !pode('fechar-vendas')}
                   onSelect={() => handleFecharVendas()}
                   className="cursor-pointer hover:bg-gray-100 dark:hover:bg-zinc-700"
                 >
@@ -673,6 +676,7 @@ export default function NovoFaturamento({ faturasParaFaturar }: { faturasParaFat
                 onClick={confirmarFecharVendas}
                 disabled={
                   fechandoVendas ||
+                  !pode('fechar-vendas') ||
                   !tipoFechamento ||
                   !dataFechamento ||
                   dataFechamento > hojeISO

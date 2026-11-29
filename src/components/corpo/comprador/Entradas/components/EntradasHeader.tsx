@@ -5,6 +5,7 @@
 import React from 'react';
 import { Package, RefreshCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { usePode } from '@/hooks/usePode';
 
 interface EntradasHeaderProps {
   onRefresh: () => void;
@@ -19,6 +20,8 @@ export const EntradasHeader: React.FC<EntradasHeaderProps> = ({
   onGerarEntrada,
   canManageEntradas,
 }) => {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/entradas');
   return (
     <div className="px-6 pt-4 pb-2 flex-shrink-0">
       <div className="flex justify-between items-center">
@@ -36,7 +39,7 @@ export const EntradasHeader: React.FC<EntradasHeaderProps> = ({
             <RefreshCcw size={16} />
           </Button>
 
-          {canManageEntradas && (
+          {canManageEntradas && pode('gerar-entrada') && (
             // Mesmo "Gerar Entrada" da tela Entrada por XML/NFe: gera a entrada
             // a partir de uma NF-e já recebida/associada, sem sair desta tela.
             <Button

@@ -8,6 +8,7 @@ import React from 'react';
 import { X, Save, Calculator, Loader2, AlertCircle, FileText, Eye, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import useConfirmarSalvar from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 import { ModalProgressoEmissao } from './ModalProgressoEmissao';
 import type { PassoEmissao, PassoStatus } from './ModalProgressoEmissao';
 import { NacionalizacaoPreviewModal } from './NacionalizacaoPreviewModal';
@@ -31,6 +32,10 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
   importacaoId,
   onClose,
 }) => {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/importacao');
+  const podeRevisarCustos = pode('revisar-custos');
+  const podeEmitirNota = pode('emitir-nota');
   const {
     isNovo,
     loading,
@@ -125,6 +130,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
   };
 
   const handleCalcularCustos = () => {
+    if (!podeRevisarCustos) return;
     pedirConfirmacao(() => void calcularCustos(), {
       title: 'Revisar / recalcular custos',
       message:
@@ -232,6 +238,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
   };
 
   const handleEmitirNota = () => {
+    if (!podeEmitirNota) return;
     pedirConfirmacao(() => void emitirNacionalizacao(), {
       title: 'Emitir Nota de Nacionalização',
       message:
@@ -295,6 +302,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
           <div className="w-[35%] flex justify-end gap-2">
             {!readOnly && !loading && (
               <>
+                {podeRevisarCustos && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -306,6 +314,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
                   {calculandoCustos ? <Loader2 size={16} className="animate-spin" /> : <Calculator size={16} />}
                   {calculandoCustos ? 'Calculando...' : 'Revisar Custos'}
                 </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -317,6 +326,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
                   {gerandoDanfe ? <Loader2 size={16} className="animate-spin" /> : <Eye size={16} />}
                   {gerandoDanfe ? 'Gerando...' : 'Gerar Preview'}
                 </Button>
+                {podeEmitirNota && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -328,6 +338,7 @@ export const ImportacaoDetalhe: React.FC<ImportacaoDetalheProps> = ({
                   {emitindo ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
                   {emitindo ? 'Emitindo...' : 'Emitir Nota'}
                 </Button>
+                )}
                 <Button
                   size="sm"
                   disabled={saving}

@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, ModuleRegistry, themeQuartz } from 'ag-grid-community';
 import type { CellValueChangedEvent } from 'ag-grid-community';
@@ -107,6 +108,11 @@ const CurrencyEditor = ({ value, onValueChange, stopEditing }: any) => {
 const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   const { toast } = useToast();
   const { user } = useContext(AuthContext) as AuthContextProps;
+  // Modelo novo de acessos: desconto à vista só com a ação (os demais: como hoje).
+  const pode = usePode('/vendas/centralVendasV2');
+  const podeDescVista = pode('desc-a-vista');
+  const podeDescVistaRef = useRef(podeDescVista);
+  podeDescVistaRef.current = podeDescVista;
 
   // ---------- Persistência sessionStorage ----------
   const draftIdRef = useRef<string | null>(null);
@@ -1482,7 +1488,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         );
       },
     },
-    { headerName: 'Desc. à Vista', field: 'desconto_percentual', width: 85, editable: true, sortable: false,
+    { headerName: 'Desc. à Vista', field: 'desconto_percentual', width: 85, editable: podeDescVista, sortable: false,
       cellStyle: { backgroundColor: '#f5f3ff', fontWeight: 600 },
       valueFormatter: (p: any) => fmtPerc(p.value),
     },
@@ -1506,7 +1512,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       cellStyle: { fontWeight: 700, color: '#16a34a' },
       valueFormatter: (p: any) => (Number(p.value) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
     },
-  ], [clienteSelecionado?.tipoPreco, temRIV]);
+  ], [clienteSelecionado?.tipoPreco, temRIV, podeDescVista]);
 
   // ---------- Cálculos ----------
   const totalVenda = itensGrid.reduce((acc, i) => acc + (Number(i.total_item) || 0), 0);
@@ -1812,6 +1818,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       // Ctrl+D desconto à vista em todos
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
         e.preventDefault(); e.stopImmediatePropagation();
+        if (!podeDescVistaRef.current) { toast({ title: 'Sem permissão para desconto à vista' }); return; }
         setItensGrid((prev) => {
           if (prev.length === 0) return prev;
           const todosAtivos = prev.every(i => (Number(i.desconto_percentual) || 0) > 0);
@@ -2163,7 +2170,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md shadow-sm transition-colors">
                   <Plus size={14} /> Adicionar Item
                 </button>
-                <button onClick={() => {
+                {podeDescVista && <button onClick={() => {
                   setItensGrid((prev) => {
                     if (prev.length === 0) return prev;
                     const todosAtivos = prev.every(i => (Number(i.desconto_percentual) || 0) > 0);
@@ -2177,7 +2184,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                   title="Ativar/desativar 2% desc. à vista em todos (Ctrl+D)"
                 >
                   % Desc. à Vista
-                </button>
+                </button>}
                 <span className="text-gray-300 dark:text-zinc-600 mx-0.5">|</span>
                 <span className="text-[11px] font-semibold text-gray-900 dark:text-white">{totalItens} itens</span>
                 <span className="text-[10px] text-gray-500 dark:text-gray-400">Duplo clique edita &middot; Botão direito para mais opções</span>

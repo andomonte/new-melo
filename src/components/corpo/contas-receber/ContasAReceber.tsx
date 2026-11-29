@@ -5,6 +5,7 @@ import { useContasReceber, ContaReceber, FiltrosContasReceber } from '@/hooks/us
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import DataTableContasPagar from '@/components/common/DataTableContasPagar';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import DropdownContasReceber from '@/components/common/DropdownContasReceber';
 import { Autocomplete } from '@/components/common/Autocomplete';
 import { Meta } from '@/data/common/meta';
@@ -71,6 +72,8 @@ const FORMAS_MELO = OPCOES_FORMA_FATURA.filter((o) => ['4', '3', '1'].includes(o
 
 export default function ContasAReceber() {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAReceber');
   const {
     contasReceber,
     paginacao,
@@ -1873,12 +1876,12 @@ export default function ContasAReceber() {
                           setModalRelatorioAberto(true);
                         },
                       },
-                      { icon: <CreditCard className="w-4 h-4" />, label: 'Importar Cartão', onClick: () => setModalImportacaoCartao(true) },
+                      ...(pode('importar-cartao') ? [{ icon: <CreditCard className="w-4 h-4" />, label: 'Importar Cartão', onClick: () => setModalImportacaoCartao(true) }] : []),
                       { icon: <FileText className="w-4 h-4" />, label: 'Comprovantes', onClick: () => abrirComprovantes() },
-                      { icon: <Upload className="w-4 h-4" />, label: 'Conciliação', onClick: () => setModalConciliacaoAberto(true) },
-                      { icon: <FileSearch className="w-4 h-4" />, label: 'A Identificar', onClick: () => setModalAIdentificarAberto(true) },
+                      ...(pode('conciliacao') ? [{ icon: <Upload className="w-4 h-4" />, label: 'Conciliação', onClick: () => setModalConciliacaoAberto(true) }] : []),
+                      ...(pode('a-identificar') ? [{ icon: <FileSearch className="w-4 h-4" />, label: 'A Identificar', onClick: () => setModalAIdentificarAberto(true) }] : []),
                       { icon: <FileBarChart className="w-4 h-4" />, label: 'Consulta Avançada', onClick: () => setModalConsultaAvancadaAberto(true) },
-                      { icon: <DollarSign className="w-4 h-4" />, label: 'Crédito Temporário', onClick: () => setModalCreditoTempAberto(true) },
+                      ...(pode('credito-temporario') ? [{ icon: <DollarSign className="w-4 h-4" />, label: 'Crédito Temporário', onClick: () => setModalCreditoTempAberto(true) }] : []),
                     ].map((item) => (
                       <button
                         key={item.label}
@@ -1893,6 +1896,7 @@ export default function ContasAReceber() {
                 </>
               )}
             </div>
+            {pode('incluir') && (
             <button
               type="button"
               onClick={() => setModalNovaContaAberto(true)}
@@ -1900,6 +1904,7 @@ export default function ContasAReceber() {
             >
               <Plus className="w-4 h-4" /> Novo
             </button>
+            )}
           </div>
         </div>
 
@@ -1928,7 +1933,7 @@ export default function ContasAReceber() {
               <Button
                 type="button"
                 size="sm"
-                disabled={!podeDarBaixaLote}
+                disabled={!podeDarBaixaLote || !pode('dar-baixa')}
                 title={!podeDarBaixaLote ? 'Dar Baixa exige títulos de um único cliente (cartão é recebido isoladamente)' : undefined}
                 onClick={() => setModalRecebLoteAberto(true)}
               >
@@ -1985,17 +1990,17 @@ export default function ContasAReceber() {
             noDataMessage="Nenhum título a receber encontrado."
             onFiltroChange={handleFiltroAvancado}
             totaisFiltro={totaisFiltro}
-            onExportarExcel={handleExportarDireto}
+            onExportarExcel={pode('exportar') ? handleExportarDireto : undefined}
             acoesOpcoes={[
               { label: 'Selecionar tudo', onClick: selecionarTodosRecebiveis },
               { label: 'Desmarcar tudo', onClick: () => setSelecionadosBaixa([]), disabled: selecionadosBaixa.length === 0 },
-              { label: 'Baixar juros em lote', onClick: () => setModalJurosLoteAberto(true), disabled: selecionadosBaixa.length === 0 },
-              {
+              ...(pode('baixar-juros-em-lote') ? [{ label: 'Baixar juros em lote', onClick: () => setModalJurosLoteAberto(true), disabled: selecionadosBaixa.length === 0 }] : []),
+              ...(pode('cancelar-avulso-em-lote') ? [{
                 label: `Cancelar avulso em lote${avulsosSelecionados > 0 ? ` (${avulsosSelecionados})` : ''}`,
                 onClick: () => setModalCancelAvulsoLoteAberto(true),
                 disabled: avulsosSelecionados === 0,
                 danger: true,
-              },
+              }] : []),
             ]}
             nonsortableColumns={['☑️', 'Ações']}
             // Todas as colunas filtráveis server-side (obs não existe em dbreceb; parcela/juros são

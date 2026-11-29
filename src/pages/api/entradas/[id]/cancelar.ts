@@ -1,6 +1,7 @@
 import { liberarReserva, posicionarReserva } from '@/lib/compras/estoqueEntrada';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/entradas/[id]/cancelar
@@ -14,6 +15,9 @@ import { getPgPool } from '@/lib/pgClient';
  *  - reseta a NFe (exec='N') para poder reprocessar.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/entradas', 'cancelar-entrada'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).end(`Method ${req.method} Not Allowed`);

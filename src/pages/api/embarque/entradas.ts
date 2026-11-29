@@ -10,8 +10,12 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codusrDelphi';
 import { EmbarqueErro } from '@/lib/compras/embarque';
 import { buscarConhecimento, gerarEntradasEmbarque } from '@/lib/compras/embarqueEntradas';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/entrada-xml/embarque', 'gerar-entradas'))) return;
+
   const pool = await getPgPoolFilial(req);
   const embId = Number(req.method === 'GET' ? req.query.embId : req.body?.embId);
   const melo = Number(req.method === 'GET' ? req.query.melo : req.body?.melo);

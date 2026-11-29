@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { sincronizarCreditoAposBaixa } from '@/lib/compras/creditoFornecedor';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 const pool = getPgPool();
 
@@ -13,6 +14,9 @@ const pool = getPgPool();
  * Atualiza o status da conta em dbpgto
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/remessa', 'processar-baixas-automaticas'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }

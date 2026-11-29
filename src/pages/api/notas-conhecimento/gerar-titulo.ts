@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { COF_FRETE_NACIONAL, proximoCodPgto } from '@/lib/compras/tituloCompras';
 import { Pool } from 'pg';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 // Pool global compartilhado
 declare global {
@@ -32,6 +33,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse<{ sucesso: boolean; conta?: any; erro?: string }>,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res, '/admin/financeiro/faturar', ['gerar-titulo', 'gerar-conta']))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ sucesso: false, erro: 'Método não permitido' });
   }

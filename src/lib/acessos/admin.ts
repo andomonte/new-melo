@@ -6,6 +6,7 @@
  */
 import type { NextApiRequest, NextApiResponse } from 'next';
 import type { PoolClient } from 'pg';
+import bcrypt from 'bcryptjs';
 import { getPgPool } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { acessoNovoPossuiAcao, usaAcessoNovo } from '@/lib/acessos/acessoNovo';
@@ -394,6 +395,71 @@ export async function ativarAcessoNovo(usuario: string, login: string, ligar: bo
     await auditar(c, usuario, 'USUARIO', login, ligar ? 'ATIVAR' : 'DESATIVAR',
       { usa_acesso_novo: u.usa_acesso_novo }, { usa_acesso_novo: ligar });
     return { ok: true };
+  });
+}
+
+export async function listarFiliais() {
+  const { rows } = await getPgPool().query(
+    `SELECT codigo_filial, nome_filial FROM db_manaus.tb_filial ORDER BY codigo_filial`);
+  return rows.map((r) => ({ codigo_filial: Number(r.codigo_filial), nome_filial: r.nome_filial }));
+}
+
+/**
+ * Novo usuário direto no modelo novo. Grava também no modelo atual (tb_login_user,
+ * tb_user_perfil, tb_login_filiais), que é o que o login usa para senha e filiais:
+ * - senha inicial = o próprio login (mesma regra da tela Acessos › Usuários);
+ * - tb_user_perfil.perfil_name = 'ACESSO NOVO' (migration 110): perfil de reserva sem telas no
+ *   modelo atual; se o acesso novo for desligado, o usuário fica sem acesso (e não com acesso
+ *   indevido).
+ * Armazéns e funções do modelo atual não são gravados (ficam na tela de hoje, se precisar).
+ */
+const PERFIL_RESERVA = 'ACESSO NOVO';
+
+export async function criarUsuario(usuario: string, d: {
+  login: string; nome: string; perfil_id: number; filiais: number[]; codusr_delphi?: string | null;
+  codvend?: string | null; ligar?: boolean;
+}) {
+  const login = String(d.login || '').trim().toUpperCase();
+  const nome = String(d.nome || '').trim().toUpperCase();
+  const filiais = [...new Set((d.filiais || []).map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+  if (!/^[A-Z0-9._-]{3,30}$/.test(login)) throw new ErroAcesso('Login inválido: de 3 a 30 caracteres, só letras, números, ponto, hífen e sublinhado.');
+  if (nome.length < 3) throw new ErroAcesso('Informe o nome do usuário.');
+  if (!filiais.length) throw new ErroAcesso('Escolha pelo menos uma filial.');
+  if (!d.perfil_id) throw new ErroAcesso('Escolha o perfil.');
+  const hash = await bcrypt.hash(login, 10);
+  return emTransacao(async (c) => {
+    if ((await c.query(`SELECT 1 FROM db_manaus.tb_login_user WHERE upper(login_user_login) = $1`, [login])).rowCount) {
+      throw new ErroAcesso('Já existe um usuário com esse login.');
+    }
+    const p = (await c.query(`SELECT nome, ativo FROM db_manaus.acs_perfil WHERE id = $1`, [d.perfil_id])).rows[0];
+    if (!p?.ativo) throw new ErroAcesso('Perfil inexistente ou desativado.');
+    const fil = (await c.query(
+      `SELECT codigo_filial, nome_filial FROM db_manaus.tb_filial WHERE codigo_filial = ANY($1::int[])`, [filiais])).rows;
+    if (fil.length !== filiais.length) throw new ErroAcesso('Filial inválida.');
+    await c.query(
+      `INSERT INTO db_manaus.tb_login_user (login_user_login, login_user_name, login_user_password) VALUES ($1,$2,$3)`,
+      [login, nome, hash]);
+    for (const f of fil) {
+      await c.query(
+        `INSERT INTO db_manaus.tb_user_perfil (user_login_id, perfil_name, codigo_filial, nome_filial, codvend, codusr_delphi)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [login, PERFIL_RESERVA, f.codigo_filial, f.nome_filial, d.codvend?.trim() || null, d.codusr_delphi?.trim() || null]);
+      await c.query(
+        `INSERT INTO db_manaus.tb_login_filiais (login_user_login, codigo_filial, nome_filial) VALUES ($1,$2,$3)`,
+        [login, f.codigo_filial, f.nome_filial]);
+    }
+    const ligar = d.ligar !== false;
+    await c.query(
+      `INSERT INTO db_manaus.acs_usuario (login, usa_acesso_novo, codusr_delphi, ativado_em, ativado_por)
+       VALUES ($1,$2,$3, CASE WHEN $2 THEN now() END, CASE WHEN $2 THEN $4 END)`,
+      [login, ligar, d.codusr_delphi?.trim() || null, usuario]);
+    for (const f of fil) {
+      await c.query(`INSERT INTO db_manaus.acs_usuario_perfil (login, codigo_filial, perfil_id) VALUES ($1,$2,$3)`,
+        [login, f.codigo_filial, d.perfil_id]);
+    }
+    await auditar(c, usuario, 'USUARIO', login, 'INCLUIR', null,
+      { novo_login: true, nome, perfil: p.nome, filiais, codusr_delphi: d.codusr_delphi || null, codvend: d.codvend || null, acesso_novo: ligar });
+    return { login, senha_inicial: 'igual ao login' };
   });
 }
 

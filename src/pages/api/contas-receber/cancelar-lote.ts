@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/contas-receber/cancelar-lote
@@ -13,6 +14,9 @@ import { getPgPoolFilial } from '@/lib/pg';
  * lançamento 'C' em dbfreceb e log em dbacao (quem/quando/motivo).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'cancelar-avulso-em-lote'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
 
   const { cod_receb, motivo, usuario } = req.body || {};

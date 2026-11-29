@@ -11,6 +11,7 @@ import { Autocomplete } from '@/components/common/Autocomplete';
 import { Loader2, Upload, CheckCircle2, HelpCircle, Search } from 'lucide-react';
 import ModalBaixaConciliacao, { type TituloBaixa } from '@/components/corpo/contas-receber/ModalBaixaConciliacao';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 
 interface TituloDetalhe {
   cod_receb: string;
@@ -57,6 +58,8 @@ const badgeConf = (c: string) =>
   c === 'alta' ? 'bg-green-500' : c === 'media' ? 'bg-amber-500' : 'bg-gray-400';
 
 export default function ModalConciliacao({ isOpen, onClose, usuario, filial, codContaPadrao }: Props) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAReceber');
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [importando, setImportando] = useState(false);
   const [linhas, setLinhas] = useState<Linha[]>([]);
@@ -317,7 +320,7 @@ export default function ModalConciliacao({ isOpen, onClose, usuario, filial, cod
               </button>
             ))}
             {loteId && <span className="text-gray-400 ml-1">lote #{loteId}</span>}
-            {loteId && recConciliados.length > 0 && (
+            {loteId && recConciliados.length > 0 && pode('estornar-conciliacao') && (
               <button
                 type="button"
                 onClick={estornarLote}
@@ -447,6 +450,7 @@ export default function ModalConciliacao({ isOpen, onClose, usuario, filial, cod
                               <span className="text-green-600 inline-flex items-center gap-1 text-[11px]">
                                 <CheckCircle2 size={14} /> conciliado
                               </span>
+                              {pode('estornar-conciliacao') && (
                               <button
                                 type="button"
                                 onClick={() => estornar(l)}
@@ -455,6 +459,7 @@ export default function ModalConciliacao({ isOpen, onClose, usuario, filial, cod
                               >
                                 {estornando === l.lin_id ? 'estornando...' : 'estornar'}
                               </button>
+                              )}
                             </div>
                           ) : top ? (
                             <Button

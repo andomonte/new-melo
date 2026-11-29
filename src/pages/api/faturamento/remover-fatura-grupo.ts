@@ -3,6 +3,7 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { inserirCobrancaGP } from '@/lib/faturamento/inserirCobrancaGP';
 import { dropdownDeBancoInterno } from '@/lib/faturamento/bancoCobranca';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 /**
  * POST /api/faturamento/remover-fatura-grupo  { codgp, codfats: string[], usuario }
  *
@@ -14,6 +15,9 @@ import { dropdownDeBancoInterno } from '@/lib/faturamento/bancoCobranca';
  * cobrança não pode ter título recebido/registrado/vencido (VALIDA_COBRANCA_GP).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'remover-fatura-gp'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
   const { codgp, codfats, usuario } = req.body || {};
   const remover: string[] = Array.isArray(codfats)

@@ -20,8 +20,12 @@ import {
 } from '@/lib/compras/devolucaoManual';
 import { MOTIVOS_DEVOLUCAO_MANUAL } from '@/lib/compras/devolucaoEntrada';
 import { resolverCodusrDelphi } from '@/lib/usuario/codusrDelphi';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/devolucao', 'incluir'))) return;
+
   const pool = await getPgPoolFilial(req);
   const cookies = parseCookies({ req });
 

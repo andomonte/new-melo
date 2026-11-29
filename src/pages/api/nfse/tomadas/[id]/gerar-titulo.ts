@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { gerarTituloTomada, TomadaValidacaoError } from '@/lib/nfse/tomadas';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Gera o título a pagar da NFS-e tomada (manual).
@@ -11,6 +12,9 @@ import { gerarTituloTomada, TomadaValidacaoError } from '@/lib/nfse/tomadas';
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServicoTomadas', 'gerar-titulo-a-pagar'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

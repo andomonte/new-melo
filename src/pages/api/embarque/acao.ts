@@ -19,8 +19,16 @@ import {
   excluirEmbarque,
   limparItemEmbarque,
 } from '@/lib/compras/embarque';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  // excluir → excluir-embarque; associar/limpar/automatico (associação de produto) → editar.
+  if (req.method !== 'GET') {
+    const chave = req.body?.acao === 'excluir' ? 'excluir-embarque' : 'editar';
+    if (await semAcao(req, res, '/compras/entrada-xml/embarque', chave)) return;
+  }
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ success: false, message: 'Método não permitido' });

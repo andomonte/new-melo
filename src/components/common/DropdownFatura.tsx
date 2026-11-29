@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { usePode } from '@/hooks/usePode';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -91,6 +92,8 @@ export default function DropdownFatura({
     String(fatura?.descrcfop || '').toUpperCase().includes('DEVOLU');
        
   const [open, setOpen] = useState(false);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/faturamento/consultaFatura');
 
   return (
     <DropdownMenu onOpenChange={setOpen}>
@@ -115,6 +118,7 @@ export default function DropdownFatura({
         collisionPadding={8}
         className="bg-white dark:bg-zinc-800 border rounded-md shadow text-sm z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
       >
+        {pode('emitir-nota-fiscal') && (
         <DropdownMenuItem
           onClick={onEmitirNotaClick}
           disabled={
@@ -137,6 +141,7 @@ export default function DropdownFatura({
           <FileText className="size-4 text-green-700 group-hover:text-white transition group-disabled:text-gray-400" />
           Emitir Nota Fiscal
         </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onClick={onEspelhoClick}
           className="group flex items-center gap-2 px-2 py-2 hover:bg-blue-600 hover:text-white transition"
@@ -186,7 +191,7 @@ export default function DropdownFatura({
           Visualizar Rejeição / Erro da Nota
         </DropdownMenuItem>
 
-        {!restrito && (
+        {!restrito && pode('cancelar-nota-fiscal') && (
         <DropdownMenuItem
           onClick={onCancelarNotaClick}
           className="group flex items-center gap-2 px-2 py-2 hover:bg-red-700 hover:text-white transition"
@@ -196,7 +201,7 @@ export default function DropdownFatura({
         </DropdownMenuItem>
         )}
 
-        {onCancelarFaturaClick && (
+        {onCancelarFaturaClick && pode('cancelar-fatura') && (
           <DropdownMenuItem
             onClick={onCancelarFaturaClick}
             // REGRA: só cancela a fatura quando a NF-e já foi EMITIDA (autorizada, status 100)
@@ -224,7 +229,7 @@ export default function DropdownFatura({
           </DropdownMenuItem>
         )}
 
-        {onCartaCorrecaoClick && (
+        {onCartaCorrecaoClick && pode('carta-de-correcao') && (
           <DropdownMenuItem
             onClick={onCartaCorrecaoClick}
             disabled={
@@ -246,6 +251,7 @@ export default function DropdownFatura({
         )}
 
         {!restrito && (<>
+        {pode('gerar-cobranca') && (
         <DropdownMenuItem
           onClick={onCobrancaClick}
           // REGRA: gerar cobrança (inclui a agrupada) exige a NF-e EMITIDA (autorizada, 100)
@@ -271,7 +277,9 @@ export default function DropdownFatura({
           }`} />
           Gerar Cobrança
         </DropdownMenuItem>
+        )}
 
+        {pode('cancelar-cobranca') && (
         <DropdownMenuItem
           disabled={fatura.cobranca === 'N' || fatura.tem_pagamento === true}
           onClick={onCancelarCobranca}
@@ -295,9 +303,10 @@ export default function DropdownFatura({
           }`} />
           Cancelar Cobrança
         </DropdownMenuItem>
+        )}
         </>)}
 
-        {onAlterarCobranca && (() => {
+        {onAlterarCobranca && pode('alterar-cobranca') && (() => {
           // Fiel ao Delphi + salvaguarda: habilita só com cobrança, sem parcela paga,
           // NÃO agrupada (membro de GP) e não cancelada/denegada.
           const podeAlterar =
@@ -335,6 +344,7 @@ export default function DropdownFatura({
         })()}
 
         {!restrito && (<>
+        {pode('fechar-fatura') && (
         <DropdownMenuItem
           onClick={onFecharFatura}
           disabled={fatura.cancel === 'S'}
@@ -356,7 +366,9 @@ export default function DropdownFatura({
           }`} />
           Fechar Fatura
         </DropdownMenuItem>
+        )}
 
+        {pode('alterar-fatura') && (
         <DropdownMenuItem
           onClick={onEditarClick}
           disabled={fatura.cancel === 'S'}
@@ -369,6 +381,7 @@ export default function DropdownFatura({
           <Edit className="size-4 text-blue-500 group-hover:text-white transition" />
           Alterar Fatura
         </DropdownMenuItem>
+        )}
         </>)}
          <DropdownMenuItem
           onClick={onVisualizarBoletosClick}
@@ -440,7 +453,7 @@ export default function DropdownFatura({
         </DropdownMenuItem>
         )}
 
-        {onEmitirDevolucaoClick && ehDI && (
+        {onEmitirDevolucaoClick && ehDI && pode('emitir-nota-di-devolucao') && (
           <DropdownMenuItem
             onClick={onEmitirDevolucaoClick}
             disabled={fatura.nfe_status === '100'}
@@ -456,7 +469,7 @@ export default function DropdownFatura({
           </DropdownMenuItem>
         )}
 
-        {onEstornoClick && !ehDI && (
+        {onEstornoClick && !ehDI && pode('estorno-de-nf-e') && (
           <DropdownMenuItem
             onClick={onEstornoClick}
             disabled={fatura.nfe_status !== '100'}

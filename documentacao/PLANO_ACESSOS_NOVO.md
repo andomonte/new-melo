@@ -215,3 +215,34 @@ O teste é sempre em homologação. As etapas 1 a 4 não mudam nada para quem co
     - **Auditoria.**
     - **Catálogo:** só TI.
   - **Teste dos fluxos:** feito por jiti, em transação desfeita; a foto do banco ficou igual.
+  - **Commit:** 5b9483ec.
+- **Etapa 5, primeira leva em 29/11/2026 (sem commit):** checagem das ações críticas. Só vale para quem está com o acesso novo ligado.
+  - **Tela:** `usePode(tela)` em `src/hooks/usePode.ts`. A ação some ou fica bloqueada; o 2º argumento é a regra de hoje.
+  - **Servidor:** `semAcao` e `semNenhumaAcao` em `src/lib/acessos/exigirAcao.ts`. Respondem 403 só para métodos diferentes de GET.
+  - **Telas cobertas:**
+    - **Consultar Faturas:** 11 ações do menu e 4 da barra GP. 10 APIs protegidas: cancelar-nfe, cancelar-fatura, carta-correcao, estornar-nfe, emitir-devolucao, cancelar-cobranca, fechar-fatura, alterar-prazo-gp, desagrupar-grupo e remover-fatura-grupo.
+    - **Contas a Pagar:**
+      - na tela: Pagar, Editar, Cancelar título, Exportar, Pagar em lote, Pedágio, Conciliação, Importar DDA, Novo, Ajustar parcelamento, Cancelar pagamento, Pagar esta parcela, e Lançar/Cadastrar fornecedor no DDA;
+      - no servidor, 8 APIs: criar, cancelar-pagamento, conciliacao/importar, dda/importar, marcar-pago, cancelar, editar e ajustar-parcelamento.
+    - **Central de Vendas:** Cancelar venda (menu e API) e o desconto à vista (botão, coluna e Ctrl+D).
+    - **Ações de teste:** Resetar NFe (Teste) e Excluir da Importação (tela e API).
+  - **Ainda sem conferência no servidor**, porque a mesma API serve mais de uma tela: emitir-faturado, salvar-cobranca, [codfat] e grupo-pagamento.
+- **Etapa 5, segunda leva em 29/11/2026 (sem commit):** Compras, Faturamento e Financeiro.
+  - **Telas cobertas:** Requisições (Nova, Duplicar, Budget), Ordem de Compra, Entradas, Entrada por XML de NFe e de Embarque, Embarque, Importação, Gerar Entrada (Importação), Devolução, Novo Faturamento (V2), Contas a Receber, Caixa, Crédito de Fornecedor, Notas de Serviço (Prestadas e Tomadas), Comissão, Nota de Conhecimento, Transferência, Remessa e Operador de Caixa.
+  - **Conferências:**
+    - As 232 combinações de tela e ação usadas no código existem no catálogo.
+    - Os erros de tipo são os mesmos 290 antes e depois, e o lint não tem erros novos.
+    - Uma amostra de 13 rotas respondeu 403 para usuários do acesso novo sem a ação.
+  - **Rotas sem conferência no servidor**, por serem usadas por mais de uma tela:
+    - `caixa/receber`;
+    - `contas-receber/liberar-juros`, já protegida pela sigla LIBERAR_JUROS;
+    - `entradas/[id]/confirmar-preco`, `entradas/gerar-por-chave`, `entrada-xml/configurar-pagamento-nfe` e `entrada-xml/salvar-conhecimento-selo`;
+    - `importacao/[id]/calcular-custos`, `nfse/adn/sincronizar` e as rotas de Crédito Temporário.
+  - **Pendências conhecidas:**
+    - "Ignorar" no portal da NFS-e não tem ação no catálogo.
+    - Em Operador de Caixa, a edição (PUT) ainda pode mudar o bloqueio no servidor.
+- **Novo usuário na tela nova, feito em 29/11/2026 (sem commit):**
+  - **Formulário:** login, nome, perfil, filiais, código Delphi, código de vendedor e "já ligar o acesso novo".
+  - **Senha inicial:** o próprio login, em maiúsculas.
+  - **Migration 110**, já aplicada: cria o perfil de reserva "ACESSO NOVO" no modelo atual, sem nenhuma tela. É o perfil gravado em `tb_user_perfil` para quem é criado pela tela nova; se o acesso novo for desligado, a pessoa fica sem acesso.
+  - **Fica na tela de hoje:** armazéns e vínculos de comprador e operador de caixa.

@@ -9,6 +9,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useState } from 're
 import { toast } from 'sonner';
 import { CloudDownload, ExternalLink, Eye, FileText, Loader2, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -57,6 +58,8 @@ function Situacao({ t }: { t: Tomada }) {
 }
 
 export default function NotasServicoTomadas() {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServicoTomadas');
   const { user } = useContext(AuthContext) as any;
   const usuario = user?.usuario || user?.nome || '';
   const [de, setDe] = useState('');
@@ -186,7 +189,7 @@ export default function NotasServicoTomadas() {
                 <td className={`${td} text-right`}>
                   <div className="flex justify-end gap-1">
                     <button className={secundario} title="Ver nota" onClick={() => setAberta({ id: t.id, gerar: false })}><Eye className="h-4 w-4" /></button>
-                    {!t.cancelada && t.qtd_titulos === 0 && (
+                    {!t.cancelada && t.qtd_titulos === 0 && pode('gerar-titulo-a-pagar') && (
                       <button className={primario} onClick={() => setAberta({ id: t.id, gerar: true })}><FileText className="h-4 w-4" /> Gerar título</button>
                     )}
                   </div>
@@ -210,6 +213,8 @@ export default function NotasServicoTomadas() {
 function ModalTomada({ id, iniciarGerando, usuario, onFechar, onGerado }: {
   id: string; iniciarGerando: boolean; usuario: string; onFechar: () => void; onGerado: () => void;
 }) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServicoTomadas');
   const [d, setD] = useState<any>(null);
   const [gerando, setGerando] = useState(iniciarGerando);
   const [gravando, setGravando] = useState(false);
@@ -392,9 +397,9 @@ function ModalTomada({ id, iniciarGerando, usuario, onFechar, onGerado }: {
 
         <DialogFooter>
           <button className={secundario} onClick={onFechar} disabled={gravando}>Fechar</button>
-          {podeGerar && !gerando && <button className={primario} onClick={() => setGerando(true)}><FileText className="h-4 w-4" /> Gerar título a pagar</button>}
+          {podeGerar && !gerando && pode('gerar-titulo-a-pagar') && <button className={primario} onClick={() => setGerando(true)}><FileText className="h-4 w-4" /> Gerar título a pagar</button>}
           {podeGerar && gerando && (
-            <button className={primario} onClick={gerar} disabled={!valido || gravando}>
+            <button className={primario} onClick={gerar} disabled={!valido || gravando || !pode('gerar-titulo-a-pagar')}>
               {gravando && <Loader2 className="h-4 w-4 animate-spin" />} Confirmar título a pagar
             </button>
           )}

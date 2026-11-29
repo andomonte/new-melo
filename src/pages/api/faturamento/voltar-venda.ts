@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/faturamento/voltar-venda  { codvendas: string[], usuario }
@@ -13,6 +14,9 @@ import { getPgPoolFilial } from '@/lib/pg';
  * (cancel='S'), "Venda Bloqueada" (status='B').
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/novoFaturamento', 'voltar-vendas'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }

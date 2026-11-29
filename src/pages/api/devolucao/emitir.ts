@@ -16,8 +16,13 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { faturarDevolucaoEntrada } from '@/lib/compras/faturarDevolucao';
 import { conferirCertificadoEmissao, emitirNfeDevolucaoCompra } from '@/lib/fiscal/emitirNfeDevolucaoCompra';
 import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codusrDelphi';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  // Também é a emissão do "Salvar e emitir NF" (Nova devolução).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res, '/compras/devolucao', ['emitir-nf-de-devolucao', 'salvar-e-emitir-nf']))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ message: 'Método não permitido' });
   const { devId, cfops, transporte, obs, username } = req.body || {};
   if (!devId || !/^\d+$/.test(String(devId))) return res.status(400).json({ message: 'Devolução inválida' });

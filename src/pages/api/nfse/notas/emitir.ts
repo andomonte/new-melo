@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { NfsValidacaoError } from '@/lib/nfse/notasServico';
 import { emitirNotaServico } from '@/lib/nfse/sefin/emissao';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Emite a NFS-e pela Sefin Nacional. POST { nota, cobranca? }
@@ -13,6 +14,9 @@ const pool = getPgPool();
 export const config = { api: { responseLimit: false } };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServico', 'emitir-nfs-e'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

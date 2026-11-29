@@ -7,6 +7,7 @@ import { parseStringPromise } from 'xml2js';
 import { assinarXMLComCertificados } from '@/components/services/sefazNfe/assinarXml';
 import { decrypt } from '@/utils/crypto';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 // Texto legal OBRIGATÓRIO da Carta de Correção (xCondUso) — padrão nacional (Convênio S/N 1970).
 const XCONDUSO =
   'A Carta de Correcao e disciplinada pelo paragrafo 1o-A do art. 7o do Convenio S/N, ' +
@@ -70,6 +71,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'carta-de-correcao'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido' });
   }

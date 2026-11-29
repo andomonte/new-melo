@@ -16,6 +16,7 @@ import { useRouter } from 'next/router';
 import { toast } from 'sonner';
 import { Loader2, RefreshCw, Search, Wallet, Undo2, Building2 } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -86,6 +87,8 @@ const botaoPrimario = `${botao} bg-blue-600 text-white hover:bg-blue-700`;
 const botaoSec = `${botao} border border-gray-300 dark:border-zinc-600 hover:bg-gray-100 dark:hover:bg-zinc-700`;
 
 export default function CreditoFornecedor() {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/creditoFornecedor');
   const router = useRouter();
   const { user } = useContext(AuthContext) as any;
   const usuario = user?.usuario || user?.nome || '';
@@ -343,7 +346,7 @@ export default function CreditoFornecedor() {
                             </td>
                             <td className={`${td} text-xs text-gray-500`}>{h.uso?.username || ''}</td>
                             <td className={td}>
-                              {h.uso && h.uso.fpg_cof_id && !h.uso.estornado_em && (
+                              {h.uso && h.uso.fpg_cof_id && !h.uso.estornado_em && pode('estornar') && (
                                 <button className={`${botaoSec} px-2 py-1 text-xs`} onClick={() => setEstorno(h.uso!)} title="Estornar esta baixa">
                                   <Undo2 className="h-3.5 w-3.5" /> Estornar
                                 </button>
@@ -393,6 +396,8 @@ export default function CreditoFornecedor() {
 function PainelUsarCredito({ grupo, saldo, usuario, onConcluido }: {
   grupo: string; saldo: number; usuario: string; onConcluido: () => void;
 }) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/creditoFornecedor');
   const [titulos, setTitulos] = useState<Titulo[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [marcados, setMarcados] = useState<Record<string, string>>({}); // cod_pgto → valor digitado
@@ -520,7 +525,7 @@ function PainelUsarCredito({ grupo, saldo, usuario, onConcluido }: {
             <button className={botaoSec} onClick={() => { setMarcados({}); setObs(''); }} disabled={gravando || !Object.keys(marcados).length}>
               Limpar seleção
             </button>
-            <button className={botaoPrimario} onClick={confirmar} disabled={gravando || temErro}>
+            <button className={botaoPrimario} onClick={confirmar} disabled={gravando || temErro || !pode('confirmar-baixa-usar-credito')}>
               {gravando && <Loader2 className="h-4 w-4 animate-spin" />} Confirmar baixa
             </button>
           </div>

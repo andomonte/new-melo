@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { cancelarNotaServico, NfsValidacaoError } from '@/lib/nfse/notasServico';
 import { cancelarNfseNoPortal } from '@/lib/nfse/sefin/emissao';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Cancela a nota e os títulos (bloqueia se algum título já tiver recebimento). POST { motivo, cMotivo?, usuario? }
@@ -12,6 +13,9 @@ import { cancelarNfseNoPortal } from '@/lib/nfse/sefin/emissao';
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServico', 'cancelar-nota'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

@@ -6,6 +6,7 @@ import {
   type ProdutoInfo
 } from '@/lib/compras/historicoHelper';
 import { registrarHistoricoOrdem } from '@/lib/compras/ordemHistoricoHelper';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 interface SubstituirItemRequest {
   req_id: number;
@@ -28,6 +29,9 @@ interface SubstituirItemResponse {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse<SubstituirItemResponse>) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/compras/ordens-compra', 'substituir-item'))) return;
+
   if (req.method !== 'PUT') {
     return res.status(405).json({ 
       success: false, 

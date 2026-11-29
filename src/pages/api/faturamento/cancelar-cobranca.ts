@@ -1,10 +1,14 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'cancelar-cobranca'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido.' });
   }

@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { codigoFormaFatura } from '@/lib/faturamento/formaFatura';
 import { bancoInternoDbreceb } from '@/lib/faturamento/bancoCobranca';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 
 // Regra banco↔forma do Delphi (UniContasR — Novo Título), a MESMA da cobrança GP:
@@ -15,6 +16,9 @@ const MELO_DROPDOWN = '5';
 const FORMAS_MELO = new Set(['4', '3', '1']);
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'incluir'))) return;
+
   const pool = await getPgPoolFilial(req);
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });

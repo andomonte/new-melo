@@ -5,11 +5,16 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import type { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/pg';
 import { lerIdOperador, SELECT_OPERADOR } from '@/lib/financeiro/operadorCaixa';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handle(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  // Só o PATCH (bloquear/desbloquear); PUT/DELETE são editar/excluir, fora deste escopo.
+  if (req.method === 'PATCH' && (await semAcao(req, res, '/financeiro/arquivos/operadorCaixa', 'bloquear-desbloquear'))) return;
+
   const chave = lerIdOperador(String(req.query.id ?? ''));
   if (!chave) return res.status(400).json({ error: 'Operador inválido.' });
 

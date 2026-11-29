@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { usePermissions } from '@/hooks/usePermissions';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import DataTablePadrao from '@/components/common/DataTablePadrao';
 import { useNavegacaoTecladoTabela, CLASSE_LINHA_ATIVA } from '@/hooks/useNavegacaoTecladoTabela';
 import { UploadXmlModal } from './UploadXmlModal';
@@ -129,6 +130,9 @@ export const NFeMain: React.FC = () => {
 
   const { canEdit } = usePermissions();
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: "Resetar NFe (Teste)" só para quem tem a ação (TI).
+  // Demais ações da tela: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/entrada-xml/importar-nfe');
 
   const {
     search,
@@ -488,6 +492,7 @@ export const NFeMain: React.FC = () => {
 
   // Handler para Gerar Cobranca (configurar pagamento sem gerar entrada)
   const handleGerarCobranca = (nfe: NFeDTO) => {
+    if (!pode('gerar-cobranca')) return;
     // Se a NFe já está associada (ASSOCIACAO_CONCLUIDA), vai direto para configuração
     if (nfe.status === 'ASSOCIACAO_CONCLUIDA') {
       setNfeParaCobranca(nfe);
@@ -530,6 +535,7 @@ export const NFeMain: React.FC = () => {
 
   // Handler para Gerar Entrada (carrega associações e abre GerarEntradaModal)
   const handleGerarEntrada = async (nfe: NFeDTO) => {
+    if (!pode('gerar-entrada-linha')) return;
     setCarregandoAssociacoes(true);
 
     try {
@@ -878,7 +884,7 @@ export const NFeMain: React.FC = () => {
       {
         key: 'r',
         handler: (row) => {
-          if (row && canEdit && row.status === 'ASSOCIACAO_CONCLUIDA') setItemToReabrir(row);
+          if (row && canEdit && row.status === 'ASSOCIACAO_CONCLUIDA' && pode('reabrir-associacao')) setItemToReabrir(row);
         },
       },
       {
@@ -1094,6 +1100,7 @@ export const NFeMain: React.FC = () => {
                     Associar
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">P</kbd>
                   </button>
+                  {pode('gerar-cobranca') && (
                   <button
                     onClick={() => {
                       handleGerarCobranca(nfe);
@@ -1106,6 +1113,7 @@ export const NFeMain: React.FC = () => {
                     Gerar Cobrança
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">G</kbd>
                   </button>
+                  )}
                   <button
                     onClick={() => {
                       handleDelete(nfe);
@@ -1136,6 +1144,7 @@ export const NFeMain: React.FC = () => {
                     Continuar
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">P</kbd>
                   </button>
+                  {pode('gerar-cobranca') && (
                   <button
                     onClick={() => {
                       handleGerarCobranca(nfe);
@@ -1148,6 +1157,7 @@ export const NFeMain: React.FC = () => {
                     Gerar Cobrança
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">G</kbd>
                   </button>
+                  )}
                   <button
                     onClick={() => {
                       handleDelete(nfe);
@@ -1166,6 +1176,7 @@ export const NFeMain: React.FC = () => {
               {/* NFes ASSOCIACAO_CONCLUIDA: Pode gerar cobrança e/ou entrada */}
               {canEdit && nfe.status === 'ASSOCIACAO_CONCLUIDA' && (
                 <>
+                  {pode('gerar-cobranca') && (
                   <button
                     onClick={() => {
                       handleGerarCobranca(nfe);
@@ -1178,6 +1189,8 @@ export const NFeMain: React.FC = () => {
                     Gerar Cobrança
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">G</kbd>
                   </button>
+                  )}
+                  {pode('reabrir-associacao') && (
                   <button
                     onClick={() => {
                       setItemToReabrir(nfe);
@@ -1191,6 +1204,8 @@ export const NFeMain: React.FC = () => {
                     Reabrir Associação
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">R</kbd>
                   </button>
+                  )}
+                  {pode('gerar-entrada-linha') && (
                   <button
                     onClick={() => {
                       handleGerarEntrada(nfe);
@@ -1203,6 +1218,7 @@ export const NFeMain: React.FC = () => {
                     Gerar Entrada
                     <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">E</kbd>
                   </button>
+                  )}
                 </>
               )}
 
@@ -1215,7 +1231,7 @@ export const NFeMain: React.FC = () => {
               )}
 
               {/* Separador - Opcoes de Teste */}
-              {canEdit && (
+              {canEdit && pode('resetar-nfe-teste') && (
                 <>
                   <div className="border-t border-gray-200 dark:border-gray-600 my-1" />
                   <button
@@ -1405,6 +1421,7 @@ export const NFeMain: React.FC = () => {
           <div className="flex gap-2">
             {canEdit && (
               <>
+                {pode('upload-xml') && (
                 <Button
                   onClick={() => setIsUploadOpen(true)}
                   className="flex items-center gap-1 px-3 py-2 text-sm h-8 bg-[#347AB6] hover:bg-[#2a5f8f] text-white"
@@ -1412,7 +1429,9 @@ export const NFeMain: React.FC = () => {
                   <Upload size={18} />
                   Upload XML
                 </Button>
+                )}
 
+                {pode('gerar-entrada') && (
                 <Button
                   onClick={() => {
                     setDropdownStates({}); // fecha qualquer menu Ações aberto
@@ -1423,6 +1442,7 @@ export const NFeMain: React.FC = () => {
                   <Package size={18} />
                   Gerar Entrada
                 </Button>
+                )}
               </>
             )}
           </div>

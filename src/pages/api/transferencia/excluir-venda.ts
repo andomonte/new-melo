@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/transferencia/excluir-venda  { codvenda }
@@ -8,6 +9,9 @@ import { getPgPool } from '@/lib/pg';
  * Só exclui vendas SEM fatura ativa (segurança).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/transferencia', 'gerar-transferencia'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
   const codvenda = String(req.body?.codvenda || '').trim();
   if (!codvenda) return res.status(400).json({ erro: 'Informe codvenda.' });

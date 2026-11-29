@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import api from '@/components/services/api';
+import { usePode } from '@/hooks/usePode';
 import { ConfirmarPrecoModal } from '@/components/corpo/comprador/Entradas/components/ConfirmarPrecoModal';
 import { PreviaPrecoEntradaModal } from './PreviaPrecoEntradaModal';
 
@@ -56,6 +57,11 @@ interface EntradaGerada {
 export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
   isOpen, importacaoId, onClose,
 }) => {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/importacao/gerar-entrada');
+  const podeCalcularCustos = pode('calcular-custos');
+  const podeGerarEntrada = pode('gerar-entrada');
+  const podeConfirmarPreco = pode('confirmar-preco');
   const [di, setDi] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -135,7 +141,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
   const entradaGerada = entradas.length > 0 || di?.status === 'E';
 
   const handleCalcular = async () => {
-    if (!importacaoId) return;
+    if (!importacaoId || !podeCalcularCustos) return;
     setCalculando(true);
     setErro(null);
     setMsg(null);
@@ -155,7 +161,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
   };
 
   const handleGerarEntrada = async () => {
-    if (!importacaoId) return;
+    if (!importacaoId || !podeGerarEntrada) return;
     setGerando(true);
     setErro(null);
     setMsg(null);
@@ -197,7 +203,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
   };
 
   const handleConfirmarPreco = async (atualizarPrecoVenda: boolean, observacao: string) => {
-    if (!modalPreco) return;
+    if (!modalPreco || !podeConfirmarPreco) return;
     setConfirmandoPreco(true);
     setErro(null);
     try {
@@ -291,7 +297,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
                   ) : (
                     <Button
                       onClick={handleCalcular}
-                      disabled={calculando || !statusN}
+                      disabled={calculando || !statusN || !podeCalcularCustos}
                       className="bg-[#347AB6] hover:bg-[#2a5f8f] text-white"
                     >
                       {calculando ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Calcular Custos'}
@@ -322,7 +328,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
                   ) : (
                     <Button
                       onClick={handleGerarEntrada}
-                      disabled={gerando || !custosCalculados || !statusN || faturasComPendencia.length > 0}
+                      disabled={gerando || !custosCalculados || !statusN || faturasComPendencia.length > 0 || !podeGerarEntrada}
                       title={faturasComPendencia.length > 0 ? 'Resolva as pendências da lista antes de gerar.' : undefined}
                       className="bg-[#347AB6] hover:bg-[#2a5f8f] text-white"
                     >
@@ -433,7 +439,7 @@ export const GerarEntradaDetalhe: React.FC<GerarEntradaDetalheProps> = ({
                           <span className="text-sm text-green-600 dark:text-green-400 flex items-center gap-1">
                             <CheckCircle2 className="h-4 w-4" /> Confirmada
                           </span>
-                        ) : (
+                        ) : podeConfirmarPreco && (
                           <Button
                             variant="outline"
                             className="h-8 border-green-600 text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20"

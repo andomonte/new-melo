@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 /**
  * POST /api/faturamento/desagrupar-grupo  { codgp }  (ou { codfat } de uma fatura do grupo)
  *
@@ -18,6 +19,9 @@ import { getPgPoolFilial } from '@/lib/pg';
  * (bradesco='S') ou vencido (dt_venc < hoje).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'desagrupar-gp'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
 
   const pool = await getPgPoolFilial(req);

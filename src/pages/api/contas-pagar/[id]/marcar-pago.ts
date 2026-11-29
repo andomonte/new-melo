@@ -3,10 +3,14 @@ import { sincronizarCreditoAposBaixa } from '@/lib/compras/creditoFornecedor';
 import { getPgPool } from '@/lib/pg';
 import { marcarTituloPagoOracle, calcularJurosTitulo } from '@/lib/oracleService';
 import { parseCookies } from 'nookies';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res, '/admin/financeiro/contasAPagar', ['pagar', 'pagar-em-lote', 'pagar-esta-parcela', 'conciliacao']))) return;
+
   if (req.method !== 'PUT') {
     return res.status(405).json({ erro: 'Método não permitido. Use PUT.' });
   }

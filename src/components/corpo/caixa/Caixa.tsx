@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useContext, useMemo } from 'react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -179,6 +180,8 @@ function tituloDaApi(t: any): Titulo {
 
 export default function Caixa() {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/caixa');
   const username = user?.usuario || 'Sistema';
 
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar({
@@ -1307,7 +1310,7 @@ export default function Caixa() {
                   <button
                     type="button"
                     onClick={reenviarNota}
-                    disabled={reenviando || salvando}
+                    disabled={reenviando || salvando || !pode('reenviar-nota')}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold rounded-lg px-3 py-1.5 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
                   >
                     <Loader2 size={14} className={reenviando ? 'animate-spin' : 'hidden'} />
@@ -1618,7 +1621,7 @@ export default function Caixa() {
                             })
                           }
                           variant="primary"
-                          disabled={salvando || !preVendaDetalhes}
+                          disabled={salvando || !preVendaDetalhes || !pode('faturar-e-emitir-nota')}
                           className="w-full h-11"
                         />
                       </div>
@@ -2339,7 +2342,7 @@ export default function Caixa() {
                     })
                   }
                   variant="confirm"
-                  disabled={salvando || selecionados.length === 0 || passadas.length === 0 || !podeReceber}
+                  disabled={salvando || selecionados.length === 0 || passadas.length === 0 || !podeReceber || !pode('receber-dar-baixa')}
                   className="w-full mt-3 h-12"
                 />
               </div>

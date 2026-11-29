@@ -11,6 +11,7 @@ import { RequisicoesCompraMain } from './RequisicoesCompraMain';
 import OrdensComprasListImproved from './OrdemCompraManagerV2';
 import PendenciasCompraModal from './PendenciasCompraModal';
 import ExportarPedidoFornecedorModal from './ExportarPedidoFornecedorModal';
+import { usePode } from '@/hooks/usePode';
 
 type TabType = 'requisicoes' | 'ordens';
 
@@ -24,6 +25,8 @@ export const ComprasTabManager: React.FC = () => {
   const [triggerNewModal, setTriggerNewModal] = useState(false);
   const [pendenciasModalOpen, setPendenciasModalOpen] = useState(false);
   const [exportarPedidoOpen, setExportarPedidoOpen] = useState(false);
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/requisicoes-compra');
 
   const handleTabChange = (tab: TabType) => {
     console.log('Changing tab from', activeTab, 'to', tab);
@@ -50,7 +53,7 @@ export const ComprasTabManager: React.FC = () => {
           </div>
 
           {/* Botão Nova Requisição - só aparece na tab de requisições */}
-          {activeTab === 'requisicoes' && (
+          {activeTab === 'requisicoes' && pode('nova-requisicao') && (
             <Button
               onClick={handleNewRequisition}
               className="flex items-center gap-1 px-3 py-2 text-sm h-8 bg-[#347AB6] hover:bg-[#2a5f8f] text-white"

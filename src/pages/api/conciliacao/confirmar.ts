@@ -3,6 +3,7 @@ import { getPgPool } from '@/lib/pg';
 import { executarRecebimentoMulti, type TituloReceber } from '@/lib/caixa/receber';
 import { gerarComprovante } from '@/lib/financeiro/gerarComprovante';
 import { salvarApelido } from '@/lib/conciliacao/db';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/conciliacao/confirmar
@@ -13,6 +14,9 @@ import { salvarApelido } from '@/lib/conciliacao/db';
  * como 'conciliado'. Nunca aplica valor maior que o saldo. Tudo numa transação.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res, '/admin/financeiro/contasAReceber', ['conciliacao', 'a-identificar']))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { lin_id, titulos, cof_id, cod_conta, usuario, forma, salvarApelido: memorizar } = req.body || {};
   const codRecebs: string[] = Array.isArray(titulos) ? titulos.map(String).filter(Boolean) : [];

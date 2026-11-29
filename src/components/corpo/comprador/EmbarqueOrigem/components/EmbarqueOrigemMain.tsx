@@ -12,6 +12,7 @@ import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import { AuthContext } from '@/contexts/authContexts';
 import { ModalEnviarEmbarque } from './ModalEnviarEmbarque';
+import { usePode } from '@/hooks/usePode';
 
 interface Filial { codcli: string; id: string; nome: string; sigla: string; cnpj: string; ativo: string }
 interface Embarque { codemb: string; data: string; codcli: string; melo: string; faturas: number; situacao: string | null; envios: number }
@@ -40,6 +41,8 @@ const td = 'px-2 py-1.5 border-t border-gray-200 dark:border-zinc-700 whitespace
 export const EmbarqueOrigemMain: React.FC = () => {
   const { user } = useContext(AuthContext);
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const podeAcao = usePode('/compras/embarque');
   const [aba, setAba] = useState<'embarques' | 'editar' | 'relatorios'>('embarques');
   const [filiais, setFiliais] = useState<Filial[]>([]);
   const [codcli, setCodcli] = useState('');
@@ -164,8 +167,8 @@ export const EmbarqueOrigemMain: React.FC = () => {
                 <DefaultButton text="Consultar" size="sm" variant="secondary" icon={<Search className="w-4 h-4" />} onClick={consultar} />
                 <DefaultButton text="Novo" size="sm" icon={<Plus className="w-4 h-4" />} onClick={novo} />
                 <DefaultButton text="Editar" size="sm" variant="secondary" icon={<Pencil className="w-4 h-4" />} disabled={!sel} onClick={editar} />
-                <DefaultButton text="Enviar" size="sm" icon={<Send className="w-4 h-4" />} disabled={!sel || executando} onClick={() => setEnviarAberto(true)} />
-                <DefaultButton text="Excluir" size="sm" variant="destructive" icon={<Trash2 className="w-4 h-4" />} disabled={!sel || executando} onClick={() => setConfirmarExcluir(true)} />
+                <DefaultButton text="Enviar" size="sm" icon={<Send className="w-4 h-4" />} disabled={!sel || executando || !podeAcao('enviar')} onClick={() => setEnviarAberto(true)} />
+                <DefaultButton text="Excluir" size="sm" variant="destructive" icon={<Trash2 className="w-4 h-4" />} disabled={!sel || executando || !podeAcao('excluir')} onClick={() => setConfirmarExcluir(true)} />
               </div>
             </div>
 
@@ -201,7 +204,7 @@ export const EmbarqueOrigemMain: React.FC = () => {
                     <span className="flex gap-2">
                       <a className="underline flex items-center gap-1" href={`/api/embarque-origem?acao=xml&codemb=${sel.codemb}`}><Download className="w-3.5 h-3.5" /> XML</a>
                       <a className="underline flex items-center gap-1" target="_blank" rel="noreferrer" href={`/api/embarque-origem?acao=pdf&codemb=${sel.codemb}`}><FileText className="w-3.5 h-3.5" /> PDF</a>
-                      <button className="underline flex items-center gap-1" disabled={executando} onClick={reenviar}><Mail className="w-3.5 h-3.5" /> Reenviar</button>
+                      <button className="underline flex items-center gap-1" disabled={executando || !podeAcao('enviar')} onClick={reenviar}><Mail className="w-3.5 h-3.5" /> Reenviar</button>
                     </span>
                   )}
                 </div>
@@ -292,6 +295,8 @@ const EditarEmbarque: React.FC<{
   onFechar: (codemb: number | null) => void;
 }> = ({ filial, codemb: codembInicial, confirmarEnviado, usuario, onFechar }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const podeAcao = usePode('/compras/embarque');
   const [codemb, setCodemb] = useState<number | null>(codembInicial);
   const [dtIni, setDtIni] = useState(diasAtras(15));
   const [dtFim, setDtFim] = useState(hoje());
@@ -385,7 +390,7 @@ const EditarEmbarque: React.FC<{
           <DefaultButton text="Localizar" size="sm" variant="secondary" icon={<Barcode className="w-4 h-4" />} onClick={porChave} />
         </div>
         <div className="ml-auto flex gap-2">
-          <DefaultButton text={executando ? 'Embarcando...' : `Embarcar (${marcadas.size})`} size="sm" disabled={executando || !marcadas.size} onClick={embarcar} />
+          <DefaultButton text={executando ? 'Embarcando...' : `Embarcar (${marcadas.size})`} size="sm" disabled={executando || !marcadas.size || !podeAcao('embarcar')} onClick={embarcar} />
           <DefaultButton text="Voltar" size="sm" variant="secondary" onClick={() => onFechar(codemb)} />
         </div>
       </div>
@@ -424,7 +429,7 @@ const EditarEmbarque: React.FC<{
         <div className="border border-gray-200 dark:border-zinc-700 rounded-lg overflow-auto">
           <div className="px-3 py-2 text-sm font-medium bg-[#347AB6] text-white flex justify-between items-center">
             <span>FATURAS EMB: {codemb || '___'} · {noEmbarque.length} fatura(s) · {fmtMoeda(total)}</span>
-            <button className="underline disabled:opacity-50" disabled={!marcadasEmb.size || executando} onClick={excluirFaturas}>Excluir fatura(s)</button>
+            <button className="underline disabled:opacity-50" disabled={!marcadasEmb.size || executando || !podeAcao('excluir-fatura-s')} onClick={excluirFaturas}>Excluir fatura(s)</button>
           </div>
           <table className="w-full text-sm">
             <thead><tr><th className={th}></th><th className={th}>NF</th><th className={th}>Data</th><th className={th}>Total da NF</th></tr></thead>
@@ -447,6 +452,8 @@ const EditarEmbarque: React.FC<{
 
 const RelatoriosEmbarque: React.FC<{ codembInicial: string }> = ({ codembInicial }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const podeAcao = usePode('/compras/embarque');
   const [codemb, setCodemb] = useState(codembInicial);
   const [rel, setRel] = useState<'relatorio1' | 'relatorio2'>('relatorio1');
   const [linhas, setLinhas] = useState<any[]>([]);
@@ -489,7 +496,7 @@ const RelatoriosEmbarque: React.FC<{ codembInicial: string }> = ({ codembInicial
           </select>
         </div>
         <DefaultButton text="Consultar" size="sm" variant="secondary" icon={<Search className="w-4 h-4" />} onClick={consultar} />
-        <DefaultButton text="Excel" size="sm" variant="secondary" icon={<Download className="w-4 h-4" />} disabled={!linhas.length} onClick={excel} />
+        <DefaultButton text="Excel" size="sm" variant="secondary" icon={<Download className="w-4 h-4" />} disabled={!linhas.length || !podeAcao('exportar')} onClick={excel} />
       </div>
       <div className="border border-gray-200 dark:border-zinc-700 rounded-lg overflow-auto" style={{ maxHeight: 'calc(100vh - 300px)' }}>
         <table className="w-full text-sm">

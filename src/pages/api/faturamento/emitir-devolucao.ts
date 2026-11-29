@@ -10,6 +10,7 @@ import { getUrlSefazAtual } from '@/utils/gerarXmlCupomFiscal';
 import { getPgPoolFilial } from '@/lib/pg';
 import type { PagamentoNota } from '@/lib/fiscal/pagamentoNota';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 // ESTORNO — FASE 2: emite a NF-e de DEVOLUÇÃO da DI (Documento Interno) gerada na fase 1.
 // Emite a partir da FATURA (dbfatura + dbprodfat), como o Delphi (sem venda), com
 // tpNF=0 (entrada), finNFe=4 (devolução) e <refNFe> apontando para a NF-e original.
@@ -17,6 +18,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'emitir-nota-di-devolucao'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido' });
   }

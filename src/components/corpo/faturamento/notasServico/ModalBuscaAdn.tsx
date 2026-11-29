@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Autocomplete } from '@/components/common/Autocomplete';
+import { usePode } from '@/hooks/usePode';
 
 const API = '/api/nfse';
 const moeda = (v: any) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
@@ -38,6 +39,8 @@ const ABAS = [['pendentes', 'Pendentes'], ['eventos', 'Eventos'], ['tratadas', '
 type Aba = typeof ABAS[number][0];
 
 export default function ModalBuscaAdn({ usuario, onFechar, onImportou }: { usuario: string; onFechar: () => void; onImportou: () => void }) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/notasServico');
   const [aba, setAba] = useState<Aba>('pendentes');
   const [dados, setDados] = useState<any>(null);
   const [carregando, setCarregando] = useState(false);
@@ -251,7 +254,7 @@ export default function ModalBuscaAdn({ usuario, onFechar, onImportou }: { usuar
                         </td>
                         <td className={`${td} whitespace-nowrap`}>
                           <div className="flex gap-1">
-                            <button className={`${primario} px-2 py-1 text-xs`} disabled={!!gravando || !esc.codcli || !esc.sen_id}
+                            <button className={`${primario} px-2 py-1 text-xs`} disabled={!!gravando || !esc.codcli || !esc.sen_id || !pode('importar-adn')}
                               title={!esc.codcli || !esc.sen_id ? 'Escolha o cliente e o serviço' : 'Importar para as Notas de Serviço'}
                               onClick={() => importar(d)}>
                               {gravando === d.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Importar

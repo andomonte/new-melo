@@ -9,6 +9,7 @@ import { X, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { DefaultButton } from '@/components/common/Buttons';
 import { useToast } from '@/hooks/use-toast';
 import api from '@/components/services/api';
+import { usePode } from '@/hooks/usePode';
 
 interface Linha {
   chave: string;
@@ -64,6 +65,10 @@ const MOD_FRETE = [
 
 export const ModalEmitirDevolucao: React.FC<Props> = ({ devId, usuario, onClose, onDone }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/devolucao');
+  // Este modal também abre sozinho depois do "Salvar e emitir NF".
+  const podeEmitir = pode('emitir-nf-de-devolucao') || pode('salvar-e-emitir-nf');
   const [esp, setEsp] = useState<Espelho | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [cfops, setCfops] = useState<Record<string, string>>({});
@@ -258,7 +263,7 @@ export const ModalEmitirDevolucao: React.FC<Props> = ({ devId, usuario, onClose,
 
         <div className="p-4 border-t border-gray-200 dark:border-zinc-700 flex justify-end gap-2">
           {!resultado && (
-            <DefaultButton text={emitindo ? 'Emitindo...' : 'Emitir NF de devolução'} size="sm" disabled={bloqueado} onClick={emitir} />
+            <DefaultButton text={emitindo ? 'Emitindo...' : 'Emitir NF de devolução'} size="sm" disabled={bloqueado || !podeEmitir} onClick={emitir} />
           )}
           <DefaultButton text="Fechar" size="sm" variant="secondary" onClick={fechar} disabled={emitindo} />
         </div>

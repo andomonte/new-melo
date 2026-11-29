@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { gerarTitulosNfs, lancarNotaServico, NfsValidacaoError } from '@/lib/nfse/notasServico';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Notas Fiscais de Serviço PRESTADAS (Faturamento > Notas de Serviço).
@@ -13,6 +14,9 @@ import { gerarTitulosNfs, lancarNotaServico, NfsValidacaoError } from '@/lib/nfs
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServico', 'incluir'))) return;
+
   if (req.method === 'GET') return listar(req, res);
   if (req.method === 'POST') return lancar(req, res);
   res.setHeader('Allow', ['GET', 'POST']);

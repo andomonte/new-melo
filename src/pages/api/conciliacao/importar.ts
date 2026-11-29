@@ -6,6 +6,7 @@ import { classificarLancamento } from '@/lib/conciliacao/classificar';
 import { extrairPagador } from '@/lib/conciliacao/extrairPagador';
 import { encontrarSugestoes } from '@/lib/conciliacao/matcher';
 import { decodificarExtrato, resolverCliente, buscarTitulosAbertos } from '@/lib/conciliacao/db';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export const config = { api: { bodyParser: { sizeLimit: '15mb' } } };
 
@@ -19,6 +20,9 @@ export const config = { api: { bodyParser: { sizeLimit: '15mb' } } };
  * NÃO dá baixa — isso é o passo de confirmação (próxima fase).
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'conciliacao'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { arquivoBase64, nome, cod_conta, usuario } = req.body || {};
   if (!arquivoBase64) return res.status(400).json({ erro: 'Envie o arquivo (arquivoBase64).' });

@@ -21,6 +21,7 @@ import {
 } from '@/components/common/genericCrudPage';
 import { FormComponentProps } from '@/components/common/genericCrudPage/GenericFormModal';
 import useConfirmarSalvar from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 import {
   OperadorCaixa,
   buscarContas,
@@ -132,6 +133,8 @@ const Formulario: React.FC<FormComponentProps<OperadorCaixa>> = ({
   onFormChange,
   errors,
 }) => {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/financeiro/arquivos/operadorCaixa');
   const usuarios = useLookup(() => buscarUsuariosPerfil());
   const contas = useLookup(() => buscarContas());
 
@@ -259,6 +262,7 @@ const Formulario: React.FC<FormComponentProps<OperadorCaixa>> = ({
         <input
           type="checkbox"
           checked={Number(formData.bloqueio) !== 0}
+          disabled={!pode('bloquear-desbloquear')}
           onChange={(e) => onFormChange('bloqueio', e.target.checked ? 1 : 0)}
         />
         Bloquear este operador (impede abrir e receber no caixa)
@@ -272,6 +276,8 @@ const AcaoBloquear: React.FC<{ item: OperadorCaixa; reload: () => void }> = ({
   item,
   reload,
 }) => {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/financeiro/arquivos/operadorCaixa');
   const bloqueado = ehBloqueado(item);
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
 
@@ -291,6 +297,8 @@ const AcaoBloquear: React.FC<{ item: OperadorCaixa; reload: () => void }> = ({
         cancelText: 'Cancelar',
       },
     );
+
+  if (!pode('bloquear-desbloquear')) return null;
 
   return (
     <>

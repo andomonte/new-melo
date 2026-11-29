@@ -6,6 +6,7 @@ import type { SessaoCaixaHook } from '@/hooks/useSessaoCaixa';
 import type { FormaPagamentoSessao, MovimentoSessao } from '@/data/caixa/sessao';
 import { getRelatorio, getMovimentos, editarMovimento as apiEditarMovimento, excluirMovimento as apiExcluirMovimento } from '@/data/caixa/sessao';
 import { imprimirMovimentoCaixa } from '@/lib/caixa/imprimirMovimentoCaixa';
+import { usePode } from '@/hooks/usePode';
 
 const hojeISO = () => new Date().toISOString().slice(0, 10);
 
@@ -26,6 +27,8 @@ interface Props {
  * Encaixa no topo da tela do Caixa; NÃO altera o recebimento.
  */
 export default function CaixaSessaoBar({ s, filial, codConta, operador }: Props) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/caixa');
   const [modal, setModal] = useState<null | 'abrir' | 'sangria' | 'suprimento' | 'fechar'>(null);
   const [busy, setBusy] = useState(false);
 
@@ -228,20 +231,20 @@ export default function CaixaSessaoBar({ s, filial, codConta, operador }: Props)
             <span className="text-xs text-amber-600">Configure a conta do operador no cadastro.</span>
           ) : s.aberto ? (
             <>
-              <Btn onClick={() => abrirMov('suprimento')}><ArrowDown size={15} /> Suprimento</Btn>
-              <Btn onClick={() => abrirMov('sangria')}><ArrowUp size={15} /> Sangria</Btn>
-              <Btn danger onClick={abrirFechar} disabled={busy}><Lock size={15} /> Fechar caixa</Btn>
+              {pode('suprimento') && <Btn onClick={() => abrirMov('suprimento')}><ArrowDown size={15} /> Suprimento</Btn>}
+              {pode('sangria') && <Btn onClick={() => abrirMov('sangria')}><ArrowUp size={15} /> Sangria</Btn>}
+              {pode('fechar-caixa') && <Btn danger onClick={abrirFechar} disabled={busy}><Lock size={15} /> Fechar caixa</Btn>}
             </>
           ) : s.emFechamento ? (
             <>
-              <Btn onClick={abrirFechar} disabled={busy}>Continuar fechamento</Btn>
+              {pode('fechar-caixa') && <Btn onClick={abrirFechar} disabled={busy}>Continuar fechamento</Btn>}
               <Btn onClick={onCancelarFechar} disabled={busy}>Cancelar</Btn>
             </>
-          ) : (
+          ) : pode('abrir-caixa') ? (
             <Btn ok onClick={() => { setFundo('200,00'); setObsAbrir(''); setModal('abrir'); }}>
               <Unlock size={15} /> Abrir caixa
             </Btn>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -347,7 +350,7 @@ export default function CaixaSessaoBar({ s, filial, codConta, operador }: Props)
                         <button type="button" className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-50" onClick={() => removerMov(m.id)} disabled={busy}>Sim</button>
                         <button type="button" className="text-xs text-gray-500 hover:underline" onClick={() => setConfirmarRemoverId(null)}>Não</button>
                       </div>
-                    ) : (
+                    ) : pode('editar-remover-movimento') ? (
                       <div className="flex items-center gap-1 shrink-0">
                         <button type="button" title="Editar" className="h-7 w-7 inline-flex items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-blue-600 dark:hover:bg-slate-800" onClick={() => iniciarEdicao(m)}>
                           <Pencil size={14} />
@@ -356,7 +359,7 @@ export default function CaixaSessaoBar({ s, filial, codConta, operador }: Props)
                           <Trash2 size={14} />
                         </button>
                       </div>
-                    )}
+                    ) : null}
                   </li>
                 ))}
               </ul>

@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { iniciarFechamento, confirmarFechamento, cancelarFechamento } from '@/lib/caixa/sessaoCaixa';
 import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Fechamento em duas fases (UC-05/06/07):
@@ -10,6 +11,9 @@ import { responderErroCaixa } from '@/lib/caixa/apiCaixa';
  *   DELETE → cancela (volta a ABERTO). body: { filial }
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/caixa', 'fechar-caixa'))) return;
+
   const b = req.body || {};
   const filial = b.filial || (req.query.filial as string);
   const id = Number(req.query.id);

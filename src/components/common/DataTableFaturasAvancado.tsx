@@ -32,6 +32,7 @@ import { time } from 'console';
 import ModalBoletos from './ModalBoletos';
 import ModalEnviarEmail from '../corpo/faturamento/ConsultaFatura/ModalEnviarEmail';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 
 // Formata valor em Real no padrão BR: R$ 3.664,05 (ponto de milhar, vírgula decimal).
 const formatarBRL = (v: any) =>
@@ -130,6 +131,8 @@ export default function DataTableFaturasAvancado({
   };
   // Usuário logado — para registrar QUEM cancelou a cobrança (histórico dbacao).
   const { user } = useContext(AuthContext) as any;
+  // Modelo novo de acessos: ações do agrupamento (GP) por permissão (os demais: como hoje).
+  const pode = usePode('/faturamento/consultaFatura');
   const getVendedorSelecionado = () => {
     if (faturasSelecionadas.length === 0) return null;
     const fatura = faturas.find(f => f.codfat === faturasSelecionadas[0]);
@@ -1864,14 +1867,14 @@ const handleCancelarNota = async () => {
                   </span>
                   {selGp ? (
                     <div className="flex items-center gap-2">
-                      <button
+                      {pode('alterar-prazo-gp') && <button
                         onClick={() => handleAlterarPrazoGp(selGp)}
                         className="px-3 py-1 bg-indigo-600 text-white rounded hover:bg-indigo-700 transition-colors"
                         title="Cancela e recria a cobrança do grupo com novos prazos"
                       >
                         Alterar Prazo GP
-                      </button>
-                      <button
+                      </button>}
+                      {pode('remover-fatura-gp') && <button
                         onClick={() =>
                           handleRemoverFaturaGp(
                             selGp,
@@ -1888,15 +1891,15 @@ const handleCancelarNota = async () => {
                         title="Remove a(s) fatura(s) selecionada(s) do grupo e recalcula a cobrança"
                       >
                         Remover Fatura GP
-                      </button>
-                      <button
+                      </button>}
+                      {pode('desagrupar-gp') && <button
                         onClick={() => handleDesagrupar(selGp)}
                         className="px-3 py-1 bg-amber-600 text-white rounded hover:bg-amber-700 transition-colors"
                       >
                         Desagrupar GP {selGp}
-                      </button>
+                      </button>}
                     </div>
-                  ) : (
+                  ) : pode('gerar-cobranca-agrupada-gp') && (
                     <button
                       onClick={handleCriarGrupoPagamento}
                       className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"

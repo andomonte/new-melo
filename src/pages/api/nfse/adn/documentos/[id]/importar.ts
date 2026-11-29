@@ -3,11 +3,15 @@ import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { importarDocumentoAdn } from '@/lib/nfse/adn/distribuicao';
 import { NfsValidacaoError } from '@/lib/nfse/notasServico';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /** Importa a NFS-e prestada do ADN para as Notas de Serviço. POST { codcli?, sen_id?, cobranca? } */
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServico', 'importar-adn'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

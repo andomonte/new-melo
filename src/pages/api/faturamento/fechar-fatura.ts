@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 /**
  * POST /api/faturamento/fechar-fatura  { codfat, usuario }
  *
@@ -11,6 +12,9 @@ import { getPgPoolFilial } from '@/lib/pg';
  * Trava: não fecha fatura cancelada.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'fechar-fatura'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }

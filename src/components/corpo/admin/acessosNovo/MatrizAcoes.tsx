@@ -53,7 +53,7 @@ export function LegendaOrigem() {
 }
 
 export default function MatrizAcoes({
-  catalogo, marcadas, onChange, origem, destaque,
+  catalogo, marcadas, onChange, origem, destaque, onClicarAcao,
 }: {
   catalogo: AcaoCatalogo[];
   marcadas: Set<number>;
@@ -61,6 +61,8 @@ export default function MatrizAcoes({
   origem?: Map<number, Origem>;
   /** Comparação: ids que só este lado tem (realçados). */
   destaque?: Set<number>;
+  /** Acesso efetivo: clicar numa ação (para montar uma exceção). */
+  onClicarAcao?: (a: AcaoCatalogo) => void;
 }) {
   const [busca, setBusca] = useState('');
   const [soMarcadas, setSoMarcadas] = useState(!onChange);
@@ -104,9 +106,16 @@ export default function MatrizAcoes({
     if (!a) return <span className="text-gray-300 dark:text-zinc-600">—</span>;
     const o = origem?.get(a.id);
     if (origem) {
-      return o
-        ? <span className={`inline-block px-1.5 rounded border text-[11px] ${corOrigem[o]}`} title={a.descricao || a.nome}>{o === 'NEGADA' ? '✕' : '✓'}</span>
+      const marca = o
+        ? <span className={`inline-block px-1.5 rounded border text-[11px] ${corOrigem[o]}`}>{o === 'NEGADA' ? '✕' : '✓'}</span>
         : <span className="text-gray-300 dark:text-zinc-600">·</span>;
+      if (!onClicarAcao) return <span title={a.descricao || a.nome}>{marca}</span>;
+      const dica = o === 'PERFIL' || o === 'PERMITIR' ? 'clique para NEGAR só para este usuário' : 'clique para PERMITIR só para este usuário';
+      return (
+        <button type="button" className="hover:ring-2 hover:ring-blue-400 rounded px-1" title={`${a.nome}: ${dica}`} onClick={() => onClicarAcao(a)}>
+          {marca}
+        </button>
+      );
     }
     return (
       <input

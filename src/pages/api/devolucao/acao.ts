@@ -19,8 +19,22 @@ import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pgClient';
 import { cancelarDevolucaoEntrada, gerarPrePedidoDevolucao } from '@/lib/compras/devolucaoEntrada';
 import { estornarFaturamentoDevolucao } from '@/lib/compras/faturarDevolucao';
+import { semAcao } from '@/lib/acessos/exigirAcao';
+
+// Ação do catálogo exigida por operação (modelo novo de acessos).
+const ACAO_POR_OPERACAO: Record<string, string> = {
+  cancelar: 'cancelar-devolucao',
+  'gerar-prepedido': 'gerar-pre-pedido',
+  'estornar-faturamento': 'estornar-faturamento',
+};
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET') {
+    const chave = ACAO_POR_OPERACAO[String(req.body?.acao || '')];
+    if (chave && (await semAcao(req, res, '/compras/devolucao', chave))) return;
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({ message: 'Método não permitido' });
   }

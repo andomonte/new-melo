@@ -18,6 +18,7 @@ import { HistoricoOrdemModal } from '../../OrdensCompra/components/HistoricoOrde
 import { FecharItemModal } from './FecharItemModal';
 import { BaixarPendenciaModal } from './BaixarPendenciaModal';
 import { useToast } from '@/hooks/use-toast';
+import { usePode } from '@/hooks/usePode';
 
 interface OrdemCompraDTO {
   orc_id: number;
@@ -53,6 +54,13 @@ export default function OrdensComprasListImproved({
   // Context para verificar perfil do usuário
   const { user } = useContext(AuthContext);
   const { toast } = useToast();
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/ordens-compra');
+  const podePagamentoAntecipado = pode('pagamento-antecipado');
+  const podeSubstituirItem = pode('substituir-item');
+  const podeFecharItem = pode('fechar-item');
+  const podeBaixarPendencia = pode('baixar-pendencia');
+  const podeCancelarOrdem = pode('cancelar-ordem');
   
   // Verifica permissões baseado nas FUNÇÕES do banco (sem hardcode de perfis)
   const getFuncaoSigla = (f: any): string => typeof f === 'string' ? f : f?.sigla || '';
@@ -282,6 +290,7 @@ export default function OrdensComprasListImproved({
 
   const handleSubstituirItem = async (ordem: OrdemCompraDTO) => {
     closeAllDropdowns();
+    if (!podeSubstituirItem) return;
     
     // Carregar itens da ordem
     try {
@@ -321,6 +330,7 @@ export default function OrdensComprasListImproved({
   // Função para cancelar ordem de compra
   const handleCancelarOrdem = (ordem: OrdemCompraDTO) => {
     closeAllDropdowns();
+    if (!podeCancelarOrdem) return;
 
     // Verificar se pode cancelar (status A = Aberta)
     if (ordem.orc_status !== 'A') {
@@ -692,6 +702,7 @@ export default function OrdensComprasListImproved({
                 </button>
 
                 {/* Pagamento Antecipado (não permitido para fornecedor do exterior) */}
+                {podePagamentoAntecipado && (
                 <button
                   onClick={() => {
                     if (item.fornecedor_exterior) return;
@@ -710,6 +721,7 @@ export default function OrdensComprasListImproved({
                   Pagamento Antecipado{item.fornecedor_exterior ? ' (exterior)' : ''}
                   <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">G</kbd>
                 </button>
+                )}
 
                 {/* Verificar Pagamento (Grid de Parcelas) */}
                 <button
@@ -765,6 +777,7 @@ export default function OrdensComprasListImproved({
                 </button>
                 
                 {/* Substituir Item */}
+                {podeSubstituirItem && (
                 <button
                   onClick={() => handleSubstituirItem(item)}
                   className="flex items-center px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-slate-700 focus:outline-none focus:bg-gray-100 dark:focus:bg-slate-700 focus:text-gray-900 dark:focus:text-gray-100 w-full"
@@ -774,9 +787,10 @@ export default function OrdensComprasListImproved({
                   Substituir Item
                   <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">S</kbd>
                 </button>
+                )}
                 
                 {/* Fechar Item - apenas se ordem estiver aberta */}
-                {item.orc_status === 'A' && (
+                {item.orc_status === 'A' && podeFecharItem && (
                   <button
                     onClick={() => {
                       closeAllDropdowns();
@@ -795,7 +809,7 @@ export default function OrdensComprasListImproved({
                 )}
 
                 {/* Baixar Pendência - apenas se ordem estiver aberta */}
-                {item.orc_status === 'A' && (
+                {item.orc_status === 'A' && podeBaixarPendencia && (
                   <button
                     onClick={() => {
                       closeAllDropdowns();
@@ -814,7 +828,7 @@ export default function OrdensComprasListImproved({
                 )}
 
                 {/* Cancelar Ordem - só mostra se status for A (Aberta) */}
-                {item.orc_status === 'A' && (
+                {item.orc_status === 'A' && podeCancelarOrdem && (
                   <button
                     onClick={() => handleCancelarOrdem(item)}
                     className="flex items-center px-4 py-2 text-sm hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:bg-red-50 dark:focus:bg-red-900/20 text-red-600 dark:text-red-400 w-full"
@@ -856,7 +870,7 @@ export default function OrdensComprasListImproved({
         {
           key: 'g',
           handler: (row) => {
-            if (!row) return;
+            if (!row || !podePagamentoAntecipado) return;
             if (row.fornecedor_exterior) {
               toast({ description: 'Fornecedor do exterior: a ordem não pode ter pagamento antecipado (pago pelo processo da importação).', variant: 'destructive' });
               return;
@@ -890,8 +904,8 @@ export default function OrdensComprasListImproved({
         },
         { key: 'r', handler: (row) => row && handleAlterarPrevisao(row) },
         { key: 's', handler: (row) => row && handleSubstituirItem(row) },
-        { key: 'f', handler: (row) => { if (row && row.orc_status === 'A') setFecharItemModal({ isOpen: true, ordem: row }); } },
-        { key: 'b', handler: (row) => { if (row && row.orc_status === 'A') setBaixarPendenciaModal({ isOpen: true, ordem: row }); } },
+        { key: 'f', handler: (row) => { if (row && row.orc_status === 'A' && podeFecharItem) setFecharItemModal({ isOpen: true, ordem: row }); } },
+        { key: 'b', handler: (row) => { if (row && row.orc_status === 'A' && podeBaixarPendencia) setBaixarPendenciaModal({ isOpen: true, ordem: row }); } },
         { key: 'Delete', handler: (row) => { if (row && row.orc_status === 'A') handleCancelarOrdem(row); } },
       ],
     });
@@ -1406,7 +1420,9 @@ function VerItensModal({ ordem, onClose, onRefresh }: { ordem: OrdemCompraDTO; o
   };
 
   // Verificar se ordem permite baixar pendência (status A = Aberta)
-  const podeAlterar = ordem.orc_status === 'A';
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const podeAcao = usePode('/compras/ordens-compra');
+  const podeAlterar = ordem.orc_status === 'A' && podeAcao('baixar-pendencia');
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

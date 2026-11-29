@@ -18,6 +18,7 @@ import {
   Percent,
 } from 'lucide-react';
 import { useState } from 'react';
+import { usePode } from '@/hooks/usePode';
 
 interface Props {
   conta: ContaReceber;
@@ -47,6 +48,8 @@ export default function DropdownContasReceber({
   onComprovantesClick,
   onBaixarJurosClick,
 }: Props) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAReceber');
   const [open, setOpen] = useState(false);
 
   // Lógica de permissões baseada em regras de negócio
@@ -102,6 +105,7 @@ export default function DropdownContasReceber({
           Histórico de Recebimentos
         </DropdownMenuItem>
 
+        {pode('editar') && (
         <DropdownMenuItem
           onClick={onEditarClick}
           disabled={!podeEditar}
@@ -110,8 +114,9 @@ export default function DropdownContasReceber({
           <Edit className="size-4 text-amber-600 group-hover:text-white transition group-disabled:text-gray-400" />
           Editar
         </DropdownMenuItem>
+        )}
 
-        {onDarBaixaClick && (
+        {onDarBaixaClick && pode('dar-baixa') && (
           <DropdownMenuItem
             onClick={onDarBaixaClick}
             disabled={!podeDarBaixa}
@@ -122,6 +127,7 @@ export default function DropdownContasReceber({
           </DropdownMenuItem>
         )}
 
+        {pode('retirar-baixa') && (
         <DropdownMenuItem
           onClick={onRetirarBaixaClick}
           disabled={!podeRetirarBaixa}
@@ -130,8 +136,9 @@ export default function DropdownContasReceber({
           <Undo2 className="size-4 text-orange-600 group-hover:text-white transition group-disabled:text-gray-400" />
           Retirar Baixa
         </DropdownMenuItem>
+        )}
 
-        {onBaixarJurosClick && (
+        {onBaixarJurosClick && pode('baixar-juros') && (
           <DropdownMenuItem
             onClick={onBaixarJurosClick}
             disabled={!estaVencido}
@@ -147,6 +154,7 @@ export default function DropdownContasReceber({
           </DropdownMenuItem>
         )}
 
+        {pode('cancelar-titulo') && (
         <DropdownMenuItem
           onClick={onCancelarClick}
           disabled={!podeCancelar}
@@ -155,6 +163,7 @@ export default function DropdownContasReceber({
           <XCircle className="size-4 text-red-600 group-hover:text-white transition group-disabled:text-gray-400" />
           Cancelar Título
         </DropdownMenuItem>
+        )}
 
         {onComprovantesClick && (
           <DropdownMenuItem

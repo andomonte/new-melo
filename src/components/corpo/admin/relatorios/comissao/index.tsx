@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import SelectPadrao from '@/components/common/SelectPadrao';
 import { Search, Loader2, ChevronLeft, ArrowUpCircle, ArrowDownCircle, Lock, Unlock, FileSpreadsheet, FileDown } from 'lucide-react';
 import useConfirmarSalvar from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 
 interface ResumoVend {
   codvend: string;
@@ -46,6 +47,8 @@ const TIPO_LABEL: Record<string, string> = { FAT: 'Faturamento', CAN: 'Cancelame
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
 export default function RelatorioComissao() {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/comissao');
   const hoje = new Date();
   const [ano, setAno] = useState(hoje.getFullYear());
   const [mes, setMes] = useState(hoje.getMonth() + 1);
@@ -331,7 +334,7 @@ export default function RelatorioComissao() {
         </div>
         <Button
           onClick={escopoFechado ? reabrirMes : fecharMes}
-          disabled={fechando || loading}
+          disabled={fechando || loading || !pode(escopoFechado ? 'abrir-mes-vendedor' : 'fechar-mes-vendedor')}
           className={escopoFechado ? 'bg-amber-600 hover:bg-amber-700' : 'bg-slate-800 hover:bg-slate-900'}
         >
           {fechando ? (

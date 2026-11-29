@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pg';
 import { CreditoValidacaoError, usarCredito } from '@/lib/compras/creditoFornecedor';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * Crédito de Fornecedor — "Usar crédito": baixa títulos em aberto do fornecedor/filiais com o
@@ -11,6 +12,9 @@ import { CreditoValidacaoError, usarCredito } from '@/lib/compras/creditoFornece
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/creditoFornecedor', 'confirmar-baixa-usar-credito'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

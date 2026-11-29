@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useContext, useRef, ChangeEvent } from 'react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { useNotasConhecimento, type FiltrosNotasConhecimento, type NotaConhecimento } from '@/hooks/useNotasConhecimento';
 import { toast } from 'sonner';
 import { DefaultButton, AuxButton } from '@/components/common/Buttons';
@@ -19,6 +20,8 @@ import SelectPadrao from '@/components/common/SelectPadrao';
 
 export default function NotasConhecimento() {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/faturar');
   const {
     notas,
     carregando,
@@ -211,7 +214,7 @@ export default function NotasConhecimento() {
         <DropdownNotasConhecimento
           nota={nota}
           onVisualizarClick={() => abrirModalDetalhes(nota)}
-          onGerarTituloClick={() => abrirModalGerarTitulo(nota)}
+          onGerarTituloClick={pode('gerar-titulo') ? () => abrirModalGerarTitulo(nota) : undefined}
           onExportarClick={() => toast.info('Função em desenvolvimento')}
           onImprimirClick={() => toast.info('Função em desenvolvimento')}
         />
@@ -349,7 +352,7 @@ export default function NotasConhecimento() {
               </SelectContent>
             </Select>
 
-            {notasSelecionadas.size > 0 && (
+            {notasSelecionadas.size > 0 && pode('gerar-conta') && (
               <DefaultButton variant="primary" size="default" onClick={abrirModalGerarConta}
                 icon={<DollarSign className="w-4 h-4" />} text={`Gerar Conta (${notasSelecionadas.size})`} />
             )}
@@ -419,7 +422,7 @@ export default function NotasConhecimento() {
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t">
             <AuxButton variant="secondary" onClick={() => { setModalGerarTituloAberto(false); setBancoTitulo(''); setDescricaoTitulo(''); }} text="Cancelar" />
-            <DefaultButton variant="primary" onClick={handleGerarTitulo} disabled={!bancoTitulo} text="Gerar Título" />
+            <DefaultButton variant="primary" onClick={handleGerarTitulo} disabled={!bancoTitulo || !pode('gerar-titulo')} text="Gerar Título" />
           </div>
         </div>
       </Modal>
@@ -490,7 +493,7 @@ export default function NotasConhecimento() {
 
           <div className="flex justify-end gap-2 pt-3 border-t">
             <AuxButton variant="secondary" onClick={() => { setModalGerarContaAberto(false); setContaDados({ tipo: 'T', cod_conta: '7', cod_comprador: '', dt_venc: '', obs: '' }); }} text="Cancelar" />
-            <DefaultButton variant="primary" onClick={handleGerarConta} text="Gerar Conta a Pagar" disabled={!contaDados.cod_conta || !contaDados.dt_venc} />
+            <DefaultButton variant="primary" onClick={handleGerarConta} text="Gerar Conta a Pagar" disabled={!contaDados.cod_conta || !contaDados.dt_venc || !pode('gerar-conta')} />
           </div>
         </div>
       </Modal>

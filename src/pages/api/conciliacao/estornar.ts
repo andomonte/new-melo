@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/conciliacao/estornar { lin_id, usuario }
@@ -9,6 +10,9 @@ import { getPgPool } from '@/lib/pg';
  * para 'pendente' (ou 'a_identificar' se não havia cliente). Transação única.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'estornar-conciliacao'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { lin_id, usuario } = req.body || {};
   if (!lin_id) return res.status(400).json({ erro: 'Informe lin_id.' });

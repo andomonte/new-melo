@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import { toast } from 'sonner';
 import { Loader2, Search, Send, Truck, ArrowRightLeft } from 'lucide-react';
 import { mascaraInputBRL, desmascarar, formatarBRL } from '@/utils/monetario';
@@ -14,6 +15,8 @@ interface LinhaDist { qtd: string; codcli: string; } // por codprod
 
 export default function Transferencia() {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/transferencia');
   const username = user?.usuario || 'Sistema';
 
   const [codent, setCodent] = useState('');
@@ -189,7 +192,7 @@ export default function Transferencia() {
                 <span className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Total a enviar</span>
                 <span className="h-10 grid place-items-center px-3 font-mono font-semibold">{formatarBRL(totalEnviar)}</span>
               </div>
-              <button onClick={gerar} disabled={gerando}
+              <button onClick={gerar} disabled={gerando || !pode('gerar-transferencia')}
                 className="h-11 px-6 rounded-lg bg-emerald-600 text-white font-semibold inline-flex items-center gap-2 disabled:opacity-50">
                 {gerando ? <Loader2 className="animate-spin" size={16} /> : <Truck size={16} />} Gerar Transferência
               </button>

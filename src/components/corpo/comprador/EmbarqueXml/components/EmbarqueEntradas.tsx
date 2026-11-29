@@ -10,6 +10,7 @@ import ConfirmationModal from '@/components/common/ConfirmationModal';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import { fmtMoeda } from './EmbarqueMain';
+import { usePode } from '@/hooks/usePode';
 
 interface Situacao {
   codreq: string | null;
@@ -33,6 +34,8 @@ export const EmbarqueEntradas: React.FC<{
   onMudou: () => void;
 }> = ({ embId, melo, usuario, faturas, onMudou }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/entrada-xml/embarque');
   const [s, setS] = useState<Situacao | null>(null);
   const [loading, setLoading] = useState(true);
   const [executando, setExecutando] = useState(false);
@@ -270,7 +273,7 @@ export const EmbarqueEntradas: React.FC<{
         text={executando ? 'Gerando...' : 'Gerar entradas'}
         size="sm"
         icon={executando ? <Loader2 className="w-4 h-4 animate-spin" /> : <PackagePlus className="w-4 h-4" />}
-        disabled={executando || (comCon && (!nrocon.trim() || conExistente === undefined || conExistente?.cancel === 'S'))}
+        disabled={executando || !pode('gerar-entradas') || (comCon && (!nrocon.trim() || conExistente === undefined || conExistente?.cancel === 'S'))}
         onClick={() => setConfirmar(true)}
       />
 

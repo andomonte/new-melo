@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { CreateRequisitionResponse, RequisitionStatus } from '@/types/compras';
 import { parseCookies } from 'nookies';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 // Interface para dados recebidos do frontend
 interface RequestPayload {
@@ -33,6 +34,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse<CreateRequisitionResponse>,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', 'nova-requisicao'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).end(`Method ${req.method} Not Allowed`);

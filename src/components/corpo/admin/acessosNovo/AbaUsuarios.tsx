@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, Power, Save, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Power, Save, Trash2, UserPlus, X } from 'lucide-react';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import ConfirmationModal from '@/components/common/ConfirmationModal';
@@ -37,6 +37,7 @@ export default function AbaUsuarios({
   const [situacao, setSituacao] = useState('');
   const [perfilFiltro, setPerfilFiltro] = useState('');
   const [sel, setSel] = useState<string | null>(null);
+  const [novoAberto, setNovoAberto] = useState(false);
 
   const carregarLista = async () => {
     setCarregando(true);
@@ -75,6 +76,11 @@ export default function AbaUsuarios({
             <option value="">Qualquer perfil</option>
             {perfis.map((p) => <option key={p.id} value={p.nome}>{p.nome}</option>)}
           </select>
+          {podeEditar && (
+            <button className="flex items-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white text-sm" onClick={() => setNovoAberto(true)}>
+              <UserPlus className="w-4 h-4" /> Novo usuário
+            </button>
+          )}
         </div>
         <div className="text-xs text-gray-500">{filtrada.length} usuário(s)</div>
         <div className="overflow-auto border rounded-lg dark:border-zinc-700 flex-1">
@@ -111,6 +117,10 @@ export default function AbaUsuarios({
           )}
         </div>
       </div>
+      {novoAberto && (
+        <NovoUsuario perfis={perfis} podeAtivar={podeAtivar} onFechar={() => setNovoAberto(false)}
+          onCriado={async (login) => { setNovoAberto(false); await carregarLista(); setSel(login); }} />
+      )}
       {sel && (
         <FichaUsuario key={sel} login={sel} catalogo={catalogo} perfis={perfis} podeEditar={podeEditar} podeAtivar={podeAtivar}
           loginAtual={loginAtual} onFechar={() => setSel(null)} onAlterado={carregarLista} />
@@ -134,6 +144,8 @@ function FichaUsuario({
   const [filialEfetivo, setFilialEfetivo] = useState<number | null>(null);
   const [origem, setOrigem] = useState<Map<number, Origem> | null>(null);
   const [exc, setExc] = useState({ busca: '', acao_id: 0, efeito: 'PERMITIR', codigo_filial: '', motivo: '', valido_ate: '' });
+  const motivoRef = useRef<HTMLInputElement>(null);
+  const novaExcecaoRef = useRef<HTMLDivElement>(null);
 
   const carregar = async () => {
     try {
@@ -174,6 +186,19 @@ function FichaUsuario({
       setSalvando(false);
     }
   };
+
+  /** Escolhe a ação da exceção: o efeito já vem certo (tem a ação → Negar; não tem → Permitir). */
+  const escolherAcao = (a: AcaoCatalogo) => {
+    const o = origem?.get(a.id);
+    const tem = o === 'PERFIL' || o === 'PERMITIR';
+    setExc((x) => ({ ...x, acao_id: a.id, busca: `${a.modulo} › ${a.tela_nome} › ${a.nome}`, efeito: tem ? 'NEGAR' : 'PERMITIR' }));
+    setTimeout(() => {
+      novaExcecaoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      motivoRef.current?.focus();
+    }, 50);
+  };
+  const acaoEscolhida = exc.acao_id ? catalogo.find((a) => a.id === exc.acao_id) : undefined;
+  const origemEscolhida = acaoEscolhida ? origem?.get(acaoEscolhida.id) : undefined;
 
   const perfisAlterados = !!f && f.filiais.some((x) => (perfisFilial[x.codigo_filial] ?? null) !== x.perfil_id);
   const acoesOpcoes = useMemo(() => {
@@ -302,8 +327,8 @@ function FichaUsuario({
               </div>
             )}
             {podeEditar && (
-              <div className="border rounded p-2 space-y-2 dark:border-zinc-700">
-                <div className="text-xs font-medium">Nova exceção</div>
+              <div ref={novaExcecaoRef} className="border rounded p-2 space-y-2 dark:border-zinc-700">
+                <div className="text-xs font-medium">Nova exceção <span className="font-normal text-gray-500">— escolha a ação aqui ou clique numa ação em &quot;Acesso efetivo&quot;, abaixo</span></div>
                 <div className="relative">
                   <input className={`${inp} w-full`} placeholder="Buscar ação (tela ou nome da ação)" value={exc.busca}
                     onChange={(e) => setExc({ ...exc, busca: e.target.value, acao_id: 0 })} />
@@ -311,30 +336,43 @@ function FichaUsuario({
                     <div className="absolute z-20 bg-white dark:bg-zinc-800 border rounded shadow max-h-52 overflow-auto w-full dark:border-zinc-600">
                       {acoesOpcoes.map((a) => (
                         <button key={a.id} className="block w-full text-left px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-zinc-700"
-                          onClick={() => setExc({ ...exc, acao_id: a.id, busca: `${a.modulo} › ${a.tela_nome} › ${a.nome}` })}>
+                          onClick={() => escolherAcao(a)}>
                           {a.modulo} › {a.tela_nome} › <b>{a.nome}</b>
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <select className={inp} value={exc.efeito} onChange={(e) => setExc({ ...exc, efeito: e.target.value })}>
+                {acaoEscolhida && (
+                  <div className="text-xs rounded px-2 py-1 bg-gray-50 dark:bg-zinc-900">
+                    Hoje o usuário {origemEscolhida === 'PERFIL' ? <b className="text-green-700">TEM esta ação pelo perfil</b>
+                      : origemEscolhida === 'PERMITIR' ? <b className="text-blue-700">TEM esta ação por exceção</b>
+                      : origemEscolhida === 'NEGADA' ? <b className="text-red-700">já tem esta ação NEGADA</b>
+                      : <b className="text-gray-700">NÃO tem esta ação</b>}
+                    {' '}nesta filial. {exc.efeito === 'NEGAR' ? 'Negar tira a ação só dele; o perfil não muda.' : 'Permitir dá a ação só para ele; o perfil não muda.'}
+                    {acaoEscolhida.chave === 'ver' && exc.efeito === 'NEGAR' ? ' Atenção: negar o Ver tira a tela inteira do menu dele.' : ''}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 md:grid-cols-[auto_auto_1fr] gap-2 items-end">
+                  <select className={`${inp} font-medium ${exc.efeito === 'NEGAR' ? 'text-red-700' : 'text-blue-700'}`} value={exc.efeito} onChange={(e) => setExc({ ...exc, efeito: e.target.value })}>
                     <option value="PERMITIR">Permitir</option><option value="NEGAR">Negar</option>
                   </select>
                   <select className={inp} value={exc.codigo_filial} onChange={(e) => setExc({ ...exc, codigo_filial: e.target.value })}>
                     <option value="">Todas as filiais</option>
                     {f.filiais.map((x) => <option key={x.codigo_filial} value={x.codigo_filial}>{x.codigo_filial} {x.nome_filial || ''}</option>)}
                   </select>
-                  <input className={`${inp} flex-1 min-w-[180px]`} placeholder="Motivo (obrigatório)" value={exc.motivo} onChange={(e) => setExc({ ...exc, motivo: e.target.value })} />
+                  <input ref={motivoRef} className={`${inp} w-full`} placeholder="Motivo (obrigatório)" value={exc.motivo} onChange={(e) => setExc({ ...exc, motivo: e.target.value })} />
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
                   <div><label className="text-[10px] text-gray-500 block">Válida até (opcional)</label>
                     <input type="date" className={inp} value={exc.valido_ate} onChange={(e) => setExc({ ...exc, valido_ate: e.target.value })} /></div>
-                  <button className="px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
+                  <button className="px-4 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
                     disabled={!exc.acao_id || !exc.motivo.trim() || salvando}
                     onClick={async () => {
                       const ok = await postar({ acao: 'excecao', acao_id: exc.acao_id, efeito: exc.efeito, codigo_filial: exc.codigo_filial || null, motivo: exc.motivo, valido_ate: exc.valido_ate || null }, 'Exceção incluída');
                       if (ok) setExc({ busca: '', acao_id: 0, efeito: 'PERMITIR', codigo_filial: '', motivo: '', valido_ate: '' });
-                    }}>Incluir</button>
+                    }}>{exc.efeito === 'NEGAR' ? 'Incluir exceção: negar' : 'Incluir exceção: permitir'}</button>
+                  {exc.acao_id > 0 && !exc.motivo.trim() && <span className="text-xs text-amber-600 pb-2">Falta o motivo.</span>}
                 </div>
               </div>
             )}
@@ -354,7 +392,8 @@ function FichaUsuario({
                 {telasVisiveis.map((t) => <span key={t} className="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-zinc-700">{t}</span>)}
               </div>
             </details>
-            {origem && <MatrizAcoes catalogo={catalogo} marcadas={new Set()} origem={origem} />}
+            {origem && <MatrizAcoes catalogo={catalogo} marcadas={new Set()} origem={origem}
+              onClicarAcao={podeEditar ? escolherAcao : undefined} />}
           </section>
         </>
       )}
@@ -371,6 +410,96 @@ function FichaUsuario({
           ? `${f.login} volta ao acesso de hoje (${f.filiais.map((x) => x.perfil_atual).filter(Boolean).join(', ') || 'modelo atual'}) no próximo carregamento de página.`
           : `${f.login} passa a usar o perfil novo no próximo carregamento de página: o menu e as permissões mudam para o que aparece em "Acesso efetivo".`}
       />
+    </div>
+  );
+}
+
+/** Novo usuário direto no modelo novo (login, senha inicial = login, filiais, perfil). */
+function NovoUsuario({
+  perfis, podeAtivar, onFechar, onCriado,
+}: {
+  perfis: PerfilResumo[]; podeAtivar: boolean; onFechar: () => void; onCriado: (login: string) => void;
+}) {
+  const { toast } = useToast();
+  const [filiais, setFiliais] = useState<{ codigo_filial: number; nome_filial: string }[]>([]);
+  const [d, setD] = useState({ login: '', nome: '', perfil_id: '', codusr_delphi: '', codvend: '', ligar: podeAtivar });
+  const [marcadas, setMarcadas] = useState<number[]>([]);
+  const [salvando, setSalvando] = useState(false);
+  useEffect(() => {
+    api.get('/api/acessos/usuarios', { params: { filiais: 1 } })
+      .then((r) => {
+        const l = r.data.data || [];
+        setFiliais(l);
+        if (l.length === 1) setMarcadas([l[0].codigo_filial]);
+      })
+      .catch(() => setFiliais([]));
+  }, []);
+  const criar = async () => {
+    setSalvando(true);
+    try {
+      const r = await api.post('/api/acessos/usuarios', {
+        acao: 'novo', login: d.login, nome: d.nome, perfil_id: Number(d.perfil_id), filiais: marcadas,
+        codusr_delphi: d.codusr_delphi, codvend: d.codvend, ligar: podeAtivar && d.ligar,
+      });
+      const login = r.data.data.login;
+      toast({ title: `Usuário ${login} criado`, description: `Senha inicial: ${login} (em maiúsculas). Peça para trocar no primeiro acesso.` });
+      onCriado(login);
+    } catch (e) {
+      toast({ title: 'Não foi possível criar o usuário', description: erroMsg(e), variant: 'destructive' });
+    } finally {
+      setSalvando(false);
+    }
+  };
+  const ok = d.login.trim().length >= 3 && d.nome.trim().length >= 3 && d.perfil_id && marcadas.length > 0;
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center">
+      <div className="bg-white dark:bg-zinc-800 rounded-lg p-4 w-[520px] space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Novo usuário</h3>
+          <button onClick={onFechar} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className="text-xs text-gray-500">Login</label>
+            <input className={`${inp} w-full uppercase`} value={d.login} maxLength={30}
+              onChange={(e) => setD({ ...d, login: e.target.value.toUpperCase().replace(/\s/g, '') })} /></div>
+          <div><label className="text-xs text-gray-500">Nome</label>
+            <input className={`${inp} w-full`} value={d.nome} onChange={(e) => setD({ ...d, nome: e.target.value.toUpperCase() })} /></div>
+          <div className="col-span-2"><label className="text-xs text-gray-500">Perfil</label>
+            <select className={`${inp} w-full`} value={d.perfil_id} onChange={(e) => setD({ ...d, perfil_id: e.target.value })}>
+              <option value="">—</option>
+              {perfis.filter((p) => p.ativo).map((p) => <option key={p.id} value={p.id}>{p.nome}{p.setor ? ` (${p.setor})` : ''}</option>)}
+            </select></div>
+          <div className="col-span-2"><label className="text-xs text-gray-500">Filiais (o mesmo perfil em todas; dá para trocar por filial depois)</label>
+            <div className="flex flex-wrap gap-3 mt-1">
+              {filiais.map((f) => (
+                <label key={f.codigo_filial} className="flex items-center gap-1 text-sm">
+                  <input type="checkbox" checked={marcadas.includes(f.codigo_filial)}
+                    onChange={(e) => setMarcadas((m) => (e.target.checked ? [...m, f.codigo_filial] : m.filter((x) => x !== f.codigo_filial)))} />
+                  {f.codigo_filial} {f.nome_filial}
+                </label>
+              ))}
+            </div></div>
+          <div><label className="text-xs text-gray-500">Código Delphi (opcional)</label>
+            <input className={`${inp} w-full`} value={d.codusr_delphi} maxLength={10} onChange={(e) => setD({ ...d, codusr_delphi: e.target.value.trim() })} /></div>
+          <div><label className="text-xs text-gray-500">Código de vendedor (opcional)</label>
+            <input className={`${inp} w-full`} value={d.codvend} maxLength={10} onChange={(e) => setD({ ...d, codvend: e.target.value.trim() })} /></div>
+        </div>
+        {podeAtivar && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={d.ligar} onChange={(e) => setD({ ...d, ligar: e.target.checked })} />
+            Já ligar o acesso novo (recomendado: o usuário novo não tem acesso no modelo de hoje)
+          </label>
+        )}
+        <div className="text-xs text-gray-500">
+          A senha inicial é o próprio login, em maiúsculas. Armazéns e vínculos de comprador e operador de caixa continuam na tela Acessos › Usuários.
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="px-3 py-1.5 rounded border text-sm dark:border-zinc-600" onClick={onFechar}>Cancelar</button>
+          <button className="px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40" disabled={!ok || salvando} onClick={criar}>
+            {salvando ? 'Criando...' : 'Criar usuário'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

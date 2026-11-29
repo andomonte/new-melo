@@ -4,6 +4,7 @@ import { getPgPool } from '@/lib/pgClient';
 import formidable from 'formidable';
 import fs from 'fs';
 import { parseStringPromise } from 'xml2js';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export const config = {
   api: {
@@ -105,6 +106,9 @@ export default async function handle(
   req: NextApiRequest,
   res: NextApiResponse,
 ): Promise<void> {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/compras/entrada-xml/importar-nfe', 'upload-xml'))) return;
+
   const cookies = parseCookies({ req });
   const filial = cookies.filial_melo;
 

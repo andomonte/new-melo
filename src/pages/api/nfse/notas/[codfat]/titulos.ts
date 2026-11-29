@@ -1,11 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { gerarTitulosNfs, NfsValidacaoError } from '@/lib/nfse/notasServico';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /** Gera os títulos a receber de uma nota sem cobrança. POST { banco, forma?, prazos: number[] } */
 const pool = getPgPool();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/notasServico', 'gerar-titulos'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ erro: 'Método não permitido' });

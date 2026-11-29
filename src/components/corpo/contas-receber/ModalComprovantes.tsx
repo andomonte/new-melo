@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import SelectPadrao from '@/components/common/SelectPadrao';
 import { Search, Loader2, Printer, Ban, FileText, Send } from 'lucide-react';
 import ModalEnviarEmail from '@/components/corpo/faturamento/ConsultaFatura/ModalEnviarEmail';
+import { usePode } from '@/hooks/usePode';
 
 interface Comprovante {
   aut_id: string;
@@ -56,6 +57,8 @@ const fmtBRL = (n: any) =>
 const fmtData = (d: string) => (d ? new Date(d).toLocaleString('pt-BR') : '-');
 
 export default function ModalComprovantes({ isOpen, onClose, username, buscaInicial }: Props) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAReceber');
   const [lista, setLista] = useState<Comprovante[]>([]);
   const [loading, setLoading] = useState(false);
   const [busca, setBusca] = useState('');
@@ -422,7 +425,7 @@ export default function ModalComprovantes({ isOpen, onClose, username, buscaInic
                       className="text-blue-600 border-blue-300 hover:bg-blue-50">
                       <Send size={14} className="mr-1" /> Enviar
                     </Button>
-                    {sel.aut_cancel !== 1 && (
+                    {sel.aut_cancel !== 1 && pode('cancelar-comprovante-estornar') && (
                       <Button type="button" variant="outline" size="sm" onClick={cancelar} disabled={cancelando}
                         className="text-red-600 border-red-300 hover:bg-red-50">
                         {cancelando ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Ban size={14} className="mr-1" />}

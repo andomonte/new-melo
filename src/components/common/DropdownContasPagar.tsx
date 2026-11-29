@@ -19,6 +19,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { useState } from 'react';
+import { usePode } from '@/hooks/usePode';
 
 interface Props {
   conta: ContaPagar;
@@ -49,6 +50,8 @@ export default function DropdownContasPagar({
   onVerNotasAssociadasClick,
   onVerObservacoesClick,
 }: Props) {
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAPagar');
   const [open, setOpen] = useState(false);
 
   // ✅ Lógica correta de permissões baseada em regras de negócio
@@ -125,6 +128,7 @@ export default function DropdownContasPagar({
           Detalhes da Parcela
         </DropdownMenuItem>
 
+        {pode('exportar') && (
         <DropdownMenuItem
           onClick={onExportarIndividualClick}
           className="group flex items-center gap-2 px-2 py-2 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
@@ -132,7 +136,9 @@ export default function DropdownContasPagar({
           <FileDown className="size-4 text-emerald-600 group-hover:text-white transition" />
           Exportar Excel
         </DropdownMenuItem>
+        )}
 
+        {pode('pagar') && (
         <DropdownMenuItem
           onClick={onMarcarPagoClick}
           disabled={!podeMarcarPago}
@@ -141,7 +147,9 @@ export default function DropdownContasPagar({
           <CheckCircle className="size-4 text-green-600 group-hover:text-white transition group-disabled:text-gray-400" />
          Pagar
         </DropdownMenuItem>
+        )}
 
+        {pode('editar') && (
         <DropdownMenuItem
           onClick={onEditarClick}
           disabled={!podeEditarOuCancelar}
@@ -150,7 +158,9 @@ export default function DropdownContasPagar({
           <Edit className="size-4 text-yellow-600 group-hover:text-white transition group-disabled:text-gray-400" />
           Editar
         </DropdownMenuItem>
+        )}
 
+        {pode('cancelar-titulo') && (
         <DropdownMenuItem
           onClick={onCancelarClick}
           // disabled={!podeEditarOuCancelar}
@@ -159,6 +169,7 @@ export default function DropdownContasPagar({
           <XCircle className="size-4 text-red-600 group-hover:text-white transition group-disabled:text-gray-400" />
           Cancelar Titulo
         </DropdownMenuItem>
+        )}
 
         {/* <DropdownMenuItem
           onClick={onGerarTituloClick}

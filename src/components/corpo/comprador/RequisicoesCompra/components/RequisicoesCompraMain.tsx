@@ -24,6 +24,7 @@ import { AuthContext } from '@/contexts/authContexts';
 import { useToast } from '@/hooks/use-toast';
 import { ToastAction } from '@/components/ui/toast';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import { usePode } from '@/hooks/usePode';
 
 interface RequisicoesCompraMainProps {
   showNewButton?: boolean;
@@ -48,15 +49,19 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [historicoModalOpen, setHistoricoModalOpen] = useState(false);
   const [historicoItem, setHistoricoItem] = useState<RequisitionDTO | null>(null);
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/requisicoes-compra');
+  const podeNovaRequisicao = pode('nova-requisicao');
+  const podeBudget = pode('budget');
   
   // Detectar quando o botão do header quer abrir o modal
   useEffect(() => {
     if (triggerNewModal) {
-      setIsNewOpen(true);
+      if (podeNovaRequisicao) setIsNewOpen(true);
       // Reset the trigger
       onModalStateChange?.(false);
     }
-  }, [triggerNewModal, onModalStateChange]);
+  }, [triggerNewModal, onModalStateChange, podeNovaRequisicao]);
   
   // Context para verificar perfil do usuário
   const { user } = useContext(AuthContext);
@@ -430,6 +435,8 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
   };
 
   const handleDuplicate = (item: RequisitionDTO) => {
+    // Duplicar cria uma requisição nova: mesma ação de "Nova Requisição".
+    if (!podeNovaRequisicao) return;
     // Abrir modal de nova requisição com dados preenchidos
     setDuplicateData(item);
     setIsNewOpen(true);
@@ -906,6 +913,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
                   Ver
                   <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">V</kbd>
                 </button>
+                {podeNovaRequisicao && (
                 <button
                   onClick={() => { handleDuplicate(item); closeAllDropdowns(); }}
                   className="flex items-center px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-slate-700 focus:outline-none focus:bg-gray-100 dark:focus:bg-slate-700 focus:text-gray-900 dark:focus:text-gray-100 w-full"
@@ -915,6 +923,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
                   Duplicar
                   <kbd className="ml-auto rounded border border-gray-300 dark:border-gray-600 px-1.5 text-[10px] font-semibold text-gray-500 dark:text-gray-400">D</kbd>
                 </button>
+                )}
                 <button
                   onClick={() => { handleHistorico(item); }}
                   className="flex items-center px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-slate-700 focus:outline-none focus:bg-gray-100 dark:focus:bg-slate-700 focus:text-gray-900 dark:focus:text-gray-100 w-full"
@@ -1075,7 +1084,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
           ctrl: true,
           precisaLinha: false,
           handler: () => {
-            if (showNewButton) setIsNewOpen(true);
+            if (showNewButton && podeNovaRequisicao) setIsNewOpen(true);
           },
         },
         // Atalhos de ação na linha selecionada (mesmas regras do menu Ações).
@@ -1278,7 +1287,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
       <main className="px-4 w-full flex-1 flex flex-col overflow-hidden">
         <header className="mb-0 flex-shrink-0">
           
-          {showNewButton && (
+          {showNewButton && podeNovaRequisicao && (
             <div className="flex justify-end mb-4 mr-6 ml-6">
               {/* Botões do Header */}
               <div className="flex items-center gap-2">
@@ -1390,6 +1399,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
               </div>
             }
             customHeaderActions={
+              podeBudget && (
               <button
                 type="button"
                 onClick={() => setBudgetModalOpen(true)}
@@ -1399,6 +1409,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
                 <DollarSign size={16} className="text-green-500 dark:text-green-400" />
                 <span>Budget</span>
               </button>
+              )
             }
             rowClassName={(row) =>
               (row as any).__index === linhaSelecionada

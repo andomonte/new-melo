@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pgClient';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 interface ConfirmarEstoqueRequest {
   observacao?: string;
@@ -24,6 +25,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse<ConfirmarEstoqueResponse | { error: string }>
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/compras/entradas', 'confirmar-estoque'))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).end(`Method ${req.method} Not Allowed`);

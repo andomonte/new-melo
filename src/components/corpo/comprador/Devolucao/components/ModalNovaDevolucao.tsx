@@ -11,6 +11,7 @@ import { X, Loader2, AlertTriangle, Search } from 'lucide-react';
 import { DefaultButton } from '@/components/common/Buttons';
 import { useToast } from '@/hooks/use-toast';
 import api from '@/components/services/api';
+import { usePode } from '@/hooks/usePode';
 
 interface Entrada {
   codent: string;
@@ -93,6 +94,8 @@ const chaveItem = (i: { codprod: string; codreq: string | null; armId: number })
 
 export const ModalNovaDevolucao: React.FC<Props> = ({ usuario, onClose, onSalva }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/devolucao');
   const [filtro, setFiltro] = useState('NF');
   const [valor, setValor] = useState('');
   const [buscando, setBuscando] = useState(false);
@@ -440,8 +443,8 @@ export const ModalNovaDevolucao: React.FC<Props> = ({ usuario, onClose, onSalva 
         <div className="p-4 border-t border-gray-200 dark:border-zinc-700 flex justify-end gap-2">
           {entrada && (
             <>
-              <DefaultButton text={salvando ? 'Salvando...' : 'Salvar'} size="sm" variant="secondary" disabled={!podeSalvar} onClick={() => salvar(false)} />
-              <DefaultButton text="Salvar e emitir NF" size="sm" disabled={!podeSalvar} onClick={() => salvar(true)} />
+              <DefaultButton text={salvando ? 'Salvando...' : 'Salvar'} size="sm" variant="secondary" disabled={!podeSalvar || !pode('incluir')} onClick={() => salvar(false)} />
+              <DefaultButton text="Salvar e emitir NF" size="sm" disabled={!podeSalvar || !pode('incluir') || !pode('salvar-e-emitir-nf')} onClick={() => salvar(true)} />
             </>
           )}
           <DefaultButton text="Fechar" size="sm" variant="secondary" onClick={onClose} />

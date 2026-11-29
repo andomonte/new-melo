@@ -4,6 +4,7 @@ import { parseExtratoCsv } from '@/lib/conciliacao/parseCsv';
 import { parseExtratoOfx, ehOfx, bancoDoOfx } from '@/lib/conciliacao/parseOfx';
 import { classificarPagamento } from '@/lib/conciliacao/classificarPagamento';
 import { decodificarExtrato } from '@/lib/conciliacao/db';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export const config = { api: { bodyParser: { sizeLimit: '15mb' } } };
 
@@ -17,6 +18,9 @@ export const config = { api: { bodyParser: { sizeLimit: '15mb' } } };
  * depois (via /api/contas-pagar/[id]/pagar). Reaproveita os parsers do Contas a Receber.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAPagar', 'conciliacao'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   const { arquivoBase64 } = req.body || {};
   if (!arquivoBase64) return res.status(400).json({ erro: 'Envie o arquivo (arquivoBase64).' });

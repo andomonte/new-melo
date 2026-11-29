@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { getPgPool } from '@/lib/pg';
 import { formatTexto, formatDateDDMMYYYY, notChar } from '@/utils/formatTexto';
 import { getSmtpConfigWithFallback } from '@/lib/smtpConfig';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 const pool = getPgPool();
 
@@ -81,6 +82,9 @@ function validarDadosRemessa(rows: any[]): string[] {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/remessa', 'enviar-por-email'))) return;
+
   let dataIni: Date = new Date();
   let dataFim: Date = new Date();
   let emailDestino: string = '';

@@ -2,11 +2,15 @@ import { getPgPool } from '@/lib/pg';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { CreditoUsadoError, LETRA_ABATIMENTO, devolverUsosDoLancamento, sincronizarCreditoTitulo } from '@/lib/compras/creditoFornecedor';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAPagar', 'cancelar-pagamento'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido' });
   }

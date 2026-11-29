@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { fmtData, fmtMoeda } from './EmbarqueMain';
 import { EmbarquePedido } from './EmbarquePedido';
 import { EmbarqueEntradas } from './EmbarqueEntradas';
+import { usePode } from '@/hooks/usePode';
 
 interface Item {
   codprod: string;
@@ -72,6 +73,8 @@ export const EmbarqueDetalhe: React.FC<{ embId: string; melo: string; usuario: s
   embId, melo, usuario, onClose,
 }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/entrada-xml/embarque');
   const [data, setData] = useState<Detalhe | null>(null);
   const [loading, setLoading] = useState(true);
   const [executando, setExecutando] = useState(false);
@@ -234,7 +237,7 @@ export const EmbarqueDetalhe: React.FC<{ embId: string; melo: string; usuario: s
                               {i.codprod_destino ? (
                                 <button
                                   title="Limpar associação"
-                                  disabled={executando}
+                                  disabled={executando || !pode('editar')}
                                   onClick={() => setLimpar(i)}
                                   className="p-1 text-gray-500 hover:text-red-600 disabled:opacity-40"
                                 >
@@ -243,7 +246,7 @@ export const EmbarqueDetalhe: React.FC<{ embId: string; melo: string; usuario: s
                               ) : (
                                 <button
                                   title="Associar produto"
-                                  disabled={executando}
+                                  disabled={executando || !pode('editar')}
                                   onClick={() => setBuscaItem(i)}
                                   className="p-1 text-gray-500 hover:text-blue-600 disabled:opacity-40"
                                 >
@@ -297,13 +300,13 @@ export const EmbarqueDetalhe: React.FC<{ embId: string; melo: string; usuario: s
           <div>
             {editavel && (
               <DefaultButton text="Excluir embarque" size="sm" variant="destructive" icon={<Trash2 className="w-4 h-4" />}
-                disabled={executando} onClick={() => setExcluir(true)} />
+                disabled={executando || !pode('excluir-embarque')} onClick={() => setExcluir(true)} />
             )}
           </div>
           <div className="flex gap-2">
             {editavel && semAssoc > 0 && (
               <DefaultButton text="Associar pelo código único" size="sm" variant="secondary" icon={<Wand2 className="w-4 h-4" />}
-                disabled={executando} onClick={() => executarSimples({ acao: 'automatico' })} />
+                disabled={executando || !pode('editar')} onClick={() => executarSimples({ acao: 'automatico' })} />
             )}
             <DefaultButton text="Fechar" size="sm" variant="secondary" onClick={onClose} />
           </div>

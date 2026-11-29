@@ -3,6 +3,7 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { inserirCobrancaGP } from '@/lib/faturamento/inserirCobrancaGP';
 import { dropdownDeBancoInterno } from '@/lib/faturamento/bancoCobranca';
 
+import { semAcao } from '@/lib/acessos/exigirAcao';
 /**
  * POST /api/faturamento/alterar-prazo-gp
  *   { codgp, cobranca_dados: { banco, tipofat, parcelas:[{vencimento,valor,dias}] }, usuario }
@@ -11,6 +12,9 @@ import { dropdownDeBancoInterno } from '@/lib/faturamento/bancoCobranca';
  * prazos/parcelas (banco/tipo/vencimentos), MANTENDO o grupo. Trava VALIDA_COBRANCA_GP.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res, '/faturamento/consultaFatura', 'alterar-prazo-gp'))) return;
+
   // GET → devolve a config ATUAL da cobrança do grupo (banco dropdown, tipo, parcelas)
   // para pré-carregar o editor de "Alterar Prazo".
   if (req.method === 'GET') {

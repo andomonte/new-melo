@@ -24,6 +24,16 @@ import {
 } from '@/lib/compras/embarqueOrigem';
 import { gerarPdfEmbarque } from '@/lib/compras/embarqueEnvioPdf';
 import { enviarEmail } from '@/lib/emailService';
+import { semAcao } from '@/lib/acessos/exigirAcao';
+
+// Ação do catálogo exigida por operação do POST (modelo novo de acessos).
+const ACAO_POR_OPERACAO: Record<string, string> = {
+  embarcar: 'embarcar',
+  'excluir-fatura': 'excluir-fatura-s',
+  excluir: 'excluir',
+  enviar: 'enviar',
+  reenviar: 'enviar',
+};
 
 type Pool = Awaited<ReturnType<typeof getPgPoolFilial>>;
 
@@ -81,6 +91,12 @@ async function enviarEmailEmbarque(pool: Pool, codemb: number, nro: number) {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method === 'POST') {
+    const chave = ACAO_POR_OPERACAO[String(req.body?.acao || '')];
+    if (chave && (await semAcao(req, res, '/compras/embarque', chave))) return;
+  }
+
   const pool = await getPgPoolFilial(req);
   const q = req.query;
   const codemb = Number(req.method === 'GET' ? q.codemb : req.body?.codemb) || 0;

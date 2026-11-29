@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useContext, useRef, ChangeEvent } from 'react';
 import { AuthContext } from '@/contexts/authContexts';
+import { usePode } from '@/hooks/usePode';
 import Carregamento from '@/utils/carregamento';
 import { mascaraInputBRL, desmascarar, formatarDecimalBR } from '@/utils/monetario';
 import SelectPadrao from '@/components/common/SelectPadrao';
@@ -59,6 +60,8 @@ const formatarTaxa6 = (v: number) => (Number(v) || 0).toFixed(6).replace('.', ',
 
 export function ContasAPagar() {
   const { user } = useContext(AuthContext);
+  // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
+  const pode = usePode('/admin/financeiro/contasAPagar');
   // Usuário logado p/ gravar em pagamentos e estornos (antes o lote e o estorno não enviavam → 'Sistema').
   const usuarioLogado = (): string => {
     if (user?.usuario) return String(user.usuario);
@@ -3106,7 +3109,7 @@ export function ContasAPagar() {
               </div>
             )}
 
-            {titulosSelecionados.size > 0 && (
+            {titulosSelecionados.size > 0 && pode('pagar-em-lote') && (
               <DefaultButton
                 variant="secondary"
                 size="default"
@@ -3148,8 +3151,8 @@ export function ContasAPagar() {
                     {[
                       { icon: <FileBarChart className="w-4 h-4" />, label: 'Relatório', onClick: () => setModalRelatorioAberto(true) },
                       { icon: <FileBarChart className="w-4 h-4" />, label: 'Consulta Avançada', onClick: () => setModalConsultaAvancadaPagAberto(true) },
-                      { icon: <Landmark className="w-4 h-4" />, label: 'Conciliação', onClick: () => setModalConciliacaoAberto(true) },
-                      { icon: <FileText className="w-4 h-4" />, label: 'Importar DDA', onClick: () => setModalDDAAberto(true) },
+                      ...(pode('conciliacao') ? [{ icon: <Landmark className="w-4 h-4" />, label: 'Conciliação', onClick: () => setModalConciliacaoAberto(true) }] : []),
+                      ...(pode('importar-dda') ? [{ icon: <FileText className="w-4 h-4" />, label: 'Importar DDA', onClick: () => setModalDDAAberto(true) }] : []),
                     ].map((item) => (
                       <button
                         key={item.label}
@@ -3164,6 +3167,7 @@ export function ContasAPagar() {
                 </>
               )}
             </div>
+            {pode('pedagio') && (
             <DefaultButton
               variant="secondary"
               size="default"
@@ -3171,6 +3175,8 @@ export function ContasAPagar() {
               icon={<DollarSign className="w-4 h-4" />}
               text="Pedágio"
             />
+            )}
+            {pode('incluir') && (
             <DefaultButton
               variant="primary"
               size="default"
@@ -3180,6 +3186,7 @@ export function ContasAPagar() {
               icon={<Plus className="w-4 h-4" />}
               text="Novo"
             />
+            )}
           </div>
         </div>
 
@@ -4157,10 +4164,10 @@ export function ContasAPagar() {
                       ? `Parcela ${c.parcela_atual} — cada parcela é um título próprio; a edição altera só este título.`
                       : 'Título único — para dividir em parcelas use Ajustar parcelamento.'}
                   </p>
-                  <button type="button" onClick={() => setAjusteParcelamentoAberto(true)}
+                  {pode('ajustar-parcelamento') && <button type="button" onClick={() => setAjusteParcelamentoAberto(true)}
                     className="rounded-md border border-blue-300 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-950/40">
                     Ajustar parcelamento
-                  </button>
+                  </button>}
                 </div>
 
                 {/* Observações */}
@@ -4607,7 +4614,7 @@ export function ContasAPagar() {
                             )}
                           </td>
                           <td className="py-2 px-3 text-center">
-                            {!estaCancelado && (
+                            {!estaCancelado && pode('cancelar-pagamento') && (
                               <button
                                 onClick={() => {
                                   setPagamentoParaCancelar(pagamento);
@@ -4833,7 +4840,7 @@ export function ContasAPagar() {
                   }}
                   text="Pagar Esta Parcela"
                   icon={<DollarSign className="w-4 h-4" />}
-                  disabled={detalhesParcela.status === 'pago' || detalhesParcela.status === 'cancelado'}
+                  disabled={detalhesParcela.status === 'pago' || detalhesParcela.status === 'cancelado' || !pode('pagar-esta-parcela')}
                 />
                 <DefaultButton
                   variant="secondary"
@@ -5665,8 +5672,8 @@ export function ContasAPagar() {
       <ModalImportarDDA
         isOpen={modalDDAAberto}
         onClose={() => setModalDDAAberto(false)}
-        onLancarConta={handleLancarDda}
-        onPedirCadastro={handlePedirCadastroDda}
+        onLancarConta={pode('incluir') ? handleLancarDda : undefined}
+        onPedirCadastro={pode('cadastrar-fornecedor') ? handlePedirCadastroDda : undefined}
         reprocessarSignal={ddaReprocessar}
       />
 

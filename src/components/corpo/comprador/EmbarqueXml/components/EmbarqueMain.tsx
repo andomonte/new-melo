@@ -16,6 +16,7 @@ import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import { AuthContext } from '@/contexts/authContexts';
 import { EmbarqueDetalhe } from './EmbarqueDetalhe';
+import { usePode } from '@/hooks/usePode';
 
 interface EmbarqueRow {
   emb_id: string;
@@ -59,6 +60,8 @@ async function compactar(arquivo: File): Promise<{ corpo: Blob; gzip: boolean }>
 export const EmbarqueMain: React.FC = () => {
   const { user } = useContext(AuthContext);
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/entrada-xml/embarque');
   const [data, setData] = useState<EmbarqueRow[]>([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 0, total: 0 });
   const [loading, setLoading] = useState(false);
@@ -142,7 +145,7 @@ export const EmbarqueMain: React.FC = () => {
             <DefaultButton
               text={importando ? 'Importando...' : 'Importar XML'}
               size="sm"
-              disabled={importando}
+              disabled={importando || !pode('importar-xml')}
               icon={importando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
               onClick={() => inputRef.current?.click()}
             />

@@ -22,6 +22,7 @@ import { ListaSugestoesInteligentes } from './ListaSugestoesInteligentes';
 import { useSugestaoInteligente } from '../hooks/useSugestaoInteligente';
 import { useNavegacaoTecladoTabela, CLASSE_LINHA_ATIVA } from '@/hooks/useNavegacaoTecladoTabela';
 import { toast } from 'sonner';
+import { usePode } from '@/hooks/usePode';
 
 interface NFeItemsAssociationModalProps {
   isOpen: boolean;
@@ -3042,6 +3043,9 @@ const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   onClose,
   onConfirm
 }) => {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const pode = usePode('/compras/entrada-xml/importar-nfe');
+  const podeHabilitarRateio = pode('habilitar-rateio');
   const [rateio, setRateio] = useState<boolean>(false);
   const [criterioRateio, setCriterioRateio] = useState<string>('');
   const [centroCusto, setCentroCusto] = useState<string>('');
@@ -3209,6 +3213,7 @@ const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                   <Checkbox
                     id="rateio"
                     checked={rateio}
+                    disabled={!podeHabilitarRateio && !rateio}
                     onCheckedChange={(checked) => {
                       setRateio(checked as boolean);
                       if (checked) {

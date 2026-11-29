@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import AutocompletePessoa from '@/components/common/AutoCompletePessoa';
 import { calcularTotaisFatura } from '@/lib/faturamento/calcularTotaisFatura';
+import { usePode } from '@/hooks/usePode';
 
 /**
  * FaturamentoNotaV2 — LAYOUT (apresentacional) em 4 abas:
@@ -62,6 +63,13 @@ const txt = (v: any) => (v === undefined || v === null || v === '' ? '—' : Str
 
 export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
   const [aba, setAba] = useState<Aba>('natureza');
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/faturamento/novoFaturamento');
+  const podeEmitir = pode('emitir-e-salvar');
+  const podeGerarParcelas = pode('gerar-parcelas');
+  const podeDescAcr = pode('desconto-acrescimo-na-fatura');
+  const podeZerar = pode('zerar-ipi-icms-substituicao');
+  const podeComissao = pode('comissao-diferenciada');
 
   // Fallback local (preview) se não vier ctx
   const [local, setLocal] = useState<Record<string, any>>({
@@ -135,8 +143,8 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
     <button type="button" role="tab" aria-selected={aba === id} className="fat-tab"
       onClick={() => { setAba(id); if (id === 'produtos') act.recalcularImpostos?.(); }}>{label}</button>
   );
-  const chk = (k: string, label: string, cls = 'fat-c2') => (
-    <label className={`fat-ck ${cls}`}><input type="checkbox" checked={!!f[k]} onChange={(e) => set(k, e.target.checked)} /> {label}</label>
+  const chk = (k: string, label: string, cls = 'fat-c2', bloqueado = false) => (
+    <label className={`fat-ck ${cls}`}><input type="checkbox" checked={!!f[k]} disabled={bloqueado} onChange={(e) => set(k, e.target.checked)} /> {label}</label>
   );
   const two = { display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 10 } as React.CSSProperties;
   // Tile do espelho de valores (label pequeno + valor)
@@ -168,7 +176,7 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
           <div className="fat-tabs ml-1">{TAB('natureza', 'Natureza da Nota')}{TAB('dados', 'Dados da Fatura')}{TAB('produtos', 'Produtos')}{TAB('cobranca', 'Cobrança e valores')}</div>
           <div className="ml-auto flex items-center gap-1.5">
             <button type="button" className="h-[22px] px-2.5 text-[11px] rounded border border-gray-300 dark:border-zinc-600" onClick={act.opcoes}>⚙️ Opções</button>
-            <button type="button" className="h-[22px] px-2.5 text-[11px] rounded bg-green-600 text-white font-semibold" onClick={act.emitir}>Emitir e salvar</button>
+            <button type="button" className="h-[22px] px-2.5 text-[11px] rounded bg-green-600 text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed" disabled={!podeEmitir} onClick={act.emitir}>Emitir e salvar</button>
             <button type="button" className="h-[22px] w-[22px] rounded border border-gray-300 dark:border-zinc-600" onClick={act.onClose}>✕</button>
           </div>
         </div>
@@ -208,7 +216,7 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
                 {/* Ajuste de imposto (sem cabeçalho próprio) */}
                 <div className="fat-g" style={{ marginTop: 6 }}>
                   <span className="fat-c12" style={{ fontSize: 10, color: 'var(--fat-muted)', textTransform: 'uppercase', letterSpacing: '.05em' }}>Ajuste de imposto</span>
-                  {chk('zerarIpi', 'Zerar IPI')}{chk('zerarIcms', 'Zerar ICMS')}{chk('zerarSubstituicao', 'Zerar substituição')}
+                  {chk('zerarIpi', 'Zerar IPI', 'fat-c2', !podeZerar)}{chk('zerarIcms', 'Zerar ICMS', 'fat-c2', !podeZerar)}{chk('zerarSubstituicao', 'Zerar substituição', 'fat-c2', !podeZerar)}
                   {chk('descontoSuframa', 'Desconto ICMS Suframa')}{chk('impostoAntecipado', 'Imposto antecipado')}
                   <div className="fat-c2"><label>MVA antecipado (%)</label>
                     <input type="text" value={f.mvaAntecipado ?? ''} onChange={(e) => set('mvaAntecipado', e.target.value)} /></div>
@@ -240,14 +248,14 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
                     <div className="fat-c12"><label>Desconto</label>
                       <div className="fat-rd">
                         <label><input type="radio" name="d" checked={(f.descRadio ?? 'N') === 'N'} onChange={() => set('descRadio', 'N')} /> Não</label>
-                        <label><input type="radio" name="d" checked={f.descRadio === 'S'} onChange={() => set('descRadio', 'S')} /> Sim</label></div></div>
-                    <div className="fat-c6"><label>Desconto %</label><input type="text" value={f.descRadio === 'S' ? (f.percDesconto ?? '') : ''} onChange={(e) => set('percDesconto', e.target.value)} disabled={f.descRadio !== 'S'} /></div>
+                        <label><input type="radio" name="d" checked={f.descRadio === 'S'} disabled={!podeDescAcr} onChange={() => set('descRadio', 'S')} /> Sim</label></div></div>
+                    <div className="fat-c6"><label>Desconto %</label><input type="text" value={f.descRadio === 'S' ? (f.percDesconto ?? '') : ''} onChange={(e) => set('percDesconto', e.target.value)} disabled={f.descRadio !== 'S' || !podeDescAcr} /></div>
                     <div className="fat-c6"><label>Desconto R$</label><input type="text" value={typeof f.desconto === 'number' ? money(f.desconto) : (f.desconto ?? '0,00')} readOnly /></div>
                     <div className="fat-c12"><label>Acréscimo</label>
                       <div className="fat-rd">
                         <label><input type="radio" name="a" checked={(f.acresRadio ?? 'N') === 'N'} onChange={() => set('acresRadio', 'N')} /> Não</label>
-                        <label><input type="radio" name="a" checked={f.acresRadio === 'S'} onChange={() => set('acresRadio', 'S')} /> Sim</label></div></div>
-                    <div className="fat-c6"><label>Acréscimo %</label><input type="text" value={f.acresRadio === 'S' ? (f.percAcrescimo ?? '') : ''} onChange={(e) => set('percAcrescimo', e.target.value)} disabled={f.acresRadio !== 'S'} /></div>
+                        <label><input type="radio" name="a" checked={f.acresRadio === 'S'} disabled={!podeDescAcr} onChange={() => set('acresRadio', 'S')} /> Sim</label></div></div>
+                    <div className="fat-c6"><label>Acréscimo %</label><input type="text" value={f.acresRadio === 'S' ? (f.percAcrescimo ?? '') : ''} onChange={(e) => set('percAcrescimo', e.target.value)} disabled={f.acresRadio !== 'S' || !podeDescAcr} /></div>
                     <div className="fat-c6"><label>Acréscimo R$</label><input type="text" value={typeof f.acrescimo === 'number' ? money(f.acrescimo) : (f.acrescimo ?? '0,00')} readOnly /></div>
                   </div>
                 </div>
@@ -281,16 +289,16 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
 
                 <div className="fat-sec"><div className="fat-sec-header"><span>Comissão diferenciada</span></div>
                   <div className="fat-g">
-                    <label className="fat-ck fat-c12"><input type="checkbox" checked={!!f.diferenciada} onChange={(e) => set('diferenciada', e.target.checked)} /> Diferenciada</label>
+                    <label className="fat-ck fat-c12"><input type="checkbox" checked={!!f.diferenciada} disabled={!podeComissao} onChange={(e) => set('diferenciada', e.target.checked)} /> Diferenciada</label>
                     {f.diferenciada && (
                       <>
-                        <div className="fat-c6"><label>Vendedor externo (%)</label><input type="number" step="0.01" value={f.comissaoExterno ?? ''} onChange={(e) => set('comissaoExterno', e.target.value)} /></div>
-                        <div className="fat-c6"><label>Vendedor interno (%)</label><input type="number" step="0.01" value={f.comissaoInterno ?? ''} onChange={(e) => set('comissaoInterno', e.target.value)} /></div>
+                        <div className="fat-c6"><label>Vendedor externo (%)</label><input type="number" step="0.01" value={f.comissaoExterno ?? ''} disabled={!podeComissao} onChange={(e) => set('comissaoExterno', e.target.value)} /></div>
+                        <div className="fat-c6"><label>Vendedor interno (%)</label><input type="number" step="0.01" value={f.comissaoInterno ?? ''} disabled={!podeComissao} onChange={(e) => set('comissaoInterno', e.target.value)} /></div>
                       </>
                     )}
                     {act.salvarComissao && (
                       <div className="fat-c6" style={{ display: 'flex', alignItems: 'flex-end' }}>
-                        <button type="button" className="w-full h-[26px] text-[12px] rounded bg-blue-600 text-white" onClick={act.salvarComissao}>Salvar</button></div>
+                        <button type="button" className="w-full h-[26px] text-[12px] rounded bg-blue-600 text-white disabled:opacity-50" disabled={!podeComissao} onClick={act.salvarComissao}>Salvar</button></div>
                     )}
                   </div>
                 </div>
@@ -412,7 +420,7 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
                   <input type="text" inputMode="numeric" placeholder="Ex: 3" disabled={f.cobranca !== 'S'} value={f.qtdParcelas ?? ''} onChange={(e) => set('qtdParcelas', e.target.value.replace(/\D/g, ''))} /></div>
                 <div className="fat-c3" style={{ display: 'flex', alignItems: 'flex-end' }}>
                   {/* "Gerar cobrança" = NÃO bloqueia a geração de parcelas. */}
-                  <button type="button" disabled={f.cobranca !== 'S'} title={f.cobranca !== 'S' ? 'Ative "Gerar cobrança" para gerar parcelas' : ''} className={`w-full h-[26px] text-[12px] rounded text-white ${f.cobranca !== 'S' ? 'bg-gray-400 opacity-60 cursor-not-allowed' : 'bg-blue-600'}`} onClick={act.gerarParcelas}>+ Gerar parcelas</button></div>
+                  <button type="button" disabled={f.cobranca !== 'S' || !podeGerarParcelas} title={f.cobranca !== 'S' ? 'Ative "Gerar cobrança" para gerar parcelas' : ''} className={`w-full h-[26px] text-[12px] rounded text-white ${f.cobranca !== 'S' || !podeGerarParcelas ? 'bg-gray-400 opacity-60 cursor-not-allowed' : 'bg-blue-600'}`} onClick={act.gerarParcelas}>+ Gerar parcelas</button></div>
                 {chk('habilitarValor', 'Habilitar valor de entrada', 'fat-c3')}
                 {f.habilitarValor && (
                   <div className="fat-c3"><label>Valor de entrada (R$)</label>
@@ -436,7 +444,7 @@ export default function FaturamentoNotaV2({ ctx }: { ctx?: FatV2Ctx }) {
                 )}
                 {chk('impostoNa1Parcela', 'Cobrar impostos na 1ª parcela', 'fat-c3')}
                 {chk('freteNa1Parcela', 'Cobrar frete na 1ª parcela', 'fat-c3')}
-                {chk('diferenciada', 'Comissão diferenciada', 'fat-c3')}
+                {chk('diferenciada', 'Comissão diferenciada', 'fat-c3', !podeComissao)}
                 {f.cobranca === 'S' &&
                   f.tipoFatura &&
                   !['BOLETO', 'BOLETO BANCARIO', 'BOLETO BANCÁRIO', 'CARTEIRA'].includes(

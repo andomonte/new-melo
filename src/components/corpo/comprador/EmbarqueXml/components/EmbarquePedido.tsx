@@ -11,6 +11,7 @@ import ConfirmationModal from '@/components/common/ConfirmationModal';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import { fmtData, fmtMoeda } from './EmbarqueMain';
+import { usePode } from '@/hooks/usePode';
 
 interface Cand { codigo: string; nome: string; doc: string; uf: string; fonte?: string; melo?: boolean }
 interface DadosPedido {
@@ -34,6 +35,8 @@ export const EmbarquePedido: React.FC<{ embId: string; melo: string; usuario: st
   embId, melo, usuario, onMudou,
 }) => {
   const { toast } = useToast();
+  // Modelo novo de acessos (os demais usuários: como hoje).
+  const pode = usePode('/compras/entrada-xml/embarque');
   const [d, setD] = useState<DadosPedido | null>(null);
   const [loading, setLoading] = useState(true);
   const [executando, setExecutando] = useState(false);
@@ -195,7 +198,7 @@ export const EmbarquePedido: React.FC<{ embId: string; melo: string; usuario: st
         <DefaultButton text={executando ? 'Salvando...' : 'Salvar dados'} size="sm" variant="secondary" icon={<Save className="w-4 h-4" />}
           disabled={executando || !codcredor || !codtransp || !codcomprador} onClick={salvar} />
         <DefaultButton text="Gerar pedido" size="sm" icon={<ShoppingCart className="w-4 h-4" />}
-          disabled={executando || !salvo || d.itensSemAssociacao > 0} onClick={() => setConfirmar(true)} />
+          disabled={executando || !salvo || d.itensSemAssociacao > 0 || !pode('gerar-pedido')} onClick={() => setConfirmar(true)} />
         {salvo && <Badge variant="secondary">Dados salvos</Badge>}
       </div>
 
