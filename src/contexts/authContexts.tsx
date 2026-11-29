@@ -39,6 +39,10 @@ type User = {
   permissoes?: Permissao[];
   funcoes?: string[];
   armazens?: ArmazemInfo[];
+  // Modelo novo de acessos (acs_*): só para quem está com "usar acesso novo" ligado.
+  acessoNovo?: boolean;
+  acoes?: string[]; // "<tela_path>:<chave>"
+  perfilLegado?: string; // perfil do modelo atual (tb_user_perfil), usado se a chave for desligada
 };
 
 type Filial = { filial: string };
@@ -51,6 +55,7 @@ type AuthContextType = {
   paginaAtual: (data: Pagina) => Promise<void>;
   ultimaPagina: string;
   isLoading: boolean;
+  refreshPermissoes: () => Promise<void>;
 };
 
 // ---
@@ -167,6 +172,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  /**
+   * Permissões e funções do usuário. Se ele está no modelo novo de acessos, vêm de
+   * /api/acessos/efetivo (mesmo formato); senão, do modelo atual, exatamente como antes.
+   * `perfilLegado` é sempre o perfil do modelo atual.
+   */
+  async function carregarAcesso(
+    usuario: string,
+    perfilLegado: string,
+    filial?: string,
+  ): Promise<Pick<User, 'perfil' | 'permissoes' | 'funcoes' | 'acessoNovo' | 'acoes' | 'perfilLegado'>> {
+    try {
+      const r = await fetch(
+        `/api/acessos/efetivo?login=${encodeURIComponent(usuario)}${filial ? `&filial=${encodeURIComponent(filial)}` : ''}`,
+      );
+      if (r.ok) {
+        const d = await r.json();
+        if (d?.ativo) {
+          return {
+            perfil: d.perfil || perfilLegado,
+            permissoes: d.permissoes || [],
+            funcoes: d.funcoes || [],
+            acoes: d.acoes || [],
+            acessoNovo: true,
+            perfilLegado,
+          };
+        }
+      } else {
+        console.error('Erro na API de acesso novo:', r.statusText);
+      }
+    } catch (error) {
+      console.error('Erro ao consultar acesso novo:', error);
+    }
+    const [funcoes, permissoes] = await Promise.all([
+      fetchFuncoes(usuario, perfilLegado),
+      fetchPermissoes(perfilLegado),
+    ]);
+    return { perfil: perfilLegado, permissoes, funcoes, acoes: [], acessoNovo: false, perfilLegado };
+  }
+
   // ---
   // Efeitos e Funções Principais
   // ---
@@ -219,18 +263,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Sempre recarrega permissões/funções/armazéns do banco ao montar (F5 / troca de página)
     if (userData.usuario) {
       setIsLoading(true);
+      const perfilLegado = userData.perfilLegado || userData.perfil;
       Promise.all([
-        fetchFuncoes(userData.usuario, userData.perfil),
-        fetchPermissoes(userData.perfil),
+        carregarAcesso(userData.usuario, perfilLegado, userData.filial),
         userData.filial
-          ? fetchArmazens(userData.usuario, userData.perfil, userData.filial) // ✅ só chama se tiver filial
+          ? fetchArmazens(userData.usuario, perfilLegado, userData.filial) // ✅ só chama se tiver filial
           : Promise.resolve<ArmazemInfo[]>([]),
       ])
-        .then(([funcoes, permissoes, armazens]) => {
+        .then(([acesso, armazens]) => {
           const updatedUser = {
             ...userData,
-            funcoes,
-            permissoes,
+            ...acesso,
             armazens,
           };
           setUser(updatedUser);
@@ -292,20 +335,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { perfil_name, codvend, cod_conta } = await response.json();
 
       // Em seguida, busca permissões, funções e armazéns para o novo perfil
-      const [permissoes, funcoes, armazens] = await Promise.all([
-        fetchPermissoes(perfil_name),
-        fetchFuncoes(currentUser.usuario, perfil_name),
+      const [acesso, armazens] = await Promise.all([
+        carregarAcesso(currentUser.usuario, perfil_name, filial),
         fetchArmazens(currentUser.usuario, perfil_name, filial),
       ]);
 
       const updatedUser: User = {
         ...currentUser,
         filial,
-        perfil: perfil_name,
+        ...acesso,
         codusr: codvend || '', // ATRIBUIÇÃO DO codvend AQUI!
         cod_conta: cod_conta ?? null, // conta do operador de caixa (da filial)
-        permissoes,
-        funcoes,
         armazens,
       };
 
@@ -333,14 +373,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       : JSON.parse(localStorage.getItem('perfilUserMelo') || '{}');
     if (!currentUser.usuario || !currentUser.perfil) return;
     try {
-      const [funcoes, permissoes, armazens] = await Promise.all([
-        fetchFuncoes(currentUser.usuario, currentUser.perfil),
-        fetchPermissoes(currentUser.perfil),
+      const perfilLegado = currentUser.perfilLegado || currentUser.perfil;
+      const [acesso, armazens] = await Promise.all([
+        carregarAcesso(currentUser.usuario, perfilLegado, currentUser.filial),
         currentUser.filial
-          ? fetchArmazens(currentUser.usuario, currentUser.perfil, currentUser.filial)
+          ? fetchArmazens(currentUser.usuario, perfilLegado, currentUser.filial)
           : Promise.resolve<ArmazemInfo[]>([]),
       ]);
-      const updatedUser = { ...currentUser, permissoes, funcoes, armazens };
+      const updatedUser = { ...currentUser, ...acesso, armazens };
       setUser(updatedUser);
       localStorage.setItem('perfilUserMelo', JSON.stringify(updatedUser));
     } catch (error) {
@@ -358,9 +398,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       // Busca todas as informações necessárias em paralelo
-      const [funcoes, permissoes, armazens] = await Promise.all([
-        fetchFuncoes(usuario, perfil),
-        fetchPermissoes(perfil),
+      const [acesso, armazens] = await Promise.all([
+        carregarAcesso(usuario, perfil, filial),
         filial
           ? fetchArmazens(usuario, perfil, filial) // ✅ só chama se tiver filial (parâmetro do signIn)
           : Promise.resolve<ArmazemInfo[]>([]),
@@ -368,12 +407,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const newUser = {
         usuario,
-        perfil,
         obs,
         codusr, // codusr já deve vir preenchido do processo de login inicial, se aplicável
         filial,
-        permissoes,
-        funcoes,
+        ...acesso,
         armazens,
       };
 

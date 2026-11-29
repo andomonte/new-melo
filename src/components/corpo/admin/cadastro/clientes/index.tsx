@@ -91,6 +91,7 @@ const ClientesPage = () => {
   // Modal State - Cadastro/Edição
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [clientToEdit, setClientToEdit] = useState<Cliente | null>(null);
+  const [somenteLeitura, setSomenteLeitura] = useState(false);
 
   // Zoom Modal State
   const [isZoomOpen, setIsZoomOpen] = useState(false);
@@ -362,6 +363,15 @@ const ClientesPage = () => {
    * Editar cliente
    */
   const handleEdit = (cliente: Cliente) => {
+    setSomenteLeitura(false);
+    setClientToEdit(cliente);
+    setIsModalOpen(true);
+    closeAllDropdowns();
+  };
+
+  /** Ver cadastro (só consulta): quem tem "Ver" e não tem "Editar". */
+  const handleVerCadastro = (cliente: Cliente) => {
+    setSomenteLeitura(true);
     setClientToEdit(cliente);
     setIsModalOpen(true);
     closeAllDropdowns();
@@ -371,6 +381,7 @@ const ClientesPage = () => {
    * Novo cliente
    */
   const handleNew = () => {
+    setSomenteLeitura(false);
     setClientToEdit(null);
     setIsModalOpen(true);
   };
@@ -557,7 +568,10 @@ const ClientesPage = () => {
       {
         key: 'e',
         handler: (cliente) => {
-          if (cliente && userPermissions.editar) handleEdit(cliente);
+          if (cliente) {
+            if (userPermissions.editar) handleEdit(cliente);
+            else handleVerCadastro(cliente);
+          }
         },
       },
       { key: 's', handler: (cliente) => cliente && handleStatusCompra(cliente) },
@@ -661,6 +675,21 @@ const ClientesPage = () => {
                       ZOOM (Inspeção)
                       <Kbd>V</Kbd>
                     </button>
+
+                    {/* Ver cadastro (só consulta) */}
+                    {!userPermissions.editar && (
+                      <button
+                        onClick={() => handleVerCadastro(cliente)}
+                        className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      >
+                        <BsPersonVcard
+                          className="mr-2 text-gray-400 dark:text-gray-500"
+                          size={16}
+                        />
+                        Ver cadastro
+                        <Kbd>E</Kbd>
+                      </button>
+                    )}
 
                     {/* Editar */}
                     {userPermissions.editar && (
@@ -859,6 +888,7 @@ const ClientesPage = () => {
         onClose={() => setIsModalOpen(false)}
         clientToEdit={clientToEdit}
         onSuccess={handleSuccess}
+        somenteLeitura={somenteLeitura}
       />
 
       {/* Modal Zoom (Inspeção) */}

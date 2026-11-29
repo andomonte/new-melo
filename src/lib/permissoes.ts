@@ -1,6 +1,7 @@
 import type { NextApiRequest } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
+import { acessoNovoPossuiAcao, acessoNovoPossuiSigla, usaAcessoNovo } from '@/lib/acessos/acessoNovo';
 
 /**
  * Checagens de permissão NO BACKEND (ACL é central → db_manaus).
@@ -12,6 +13,9 @@ import { getUserFromRequest } from '@/lib/authHelper';
  *   (tb_user_perfil → "tb_grupo_Permissao" → tb_telas).
  *
  * A identidade vem do cookie `token_melo` (getUserFromRequest). Sem login → nega.
+ *
+ * Usuário com "usar acesso novo" ligado (acs_usuario.usa_acesso_novo) é conferido pelo
+ * modelo novo (lib/acessos/acessoNovo.ts); os demais seguem exatamente como antes.
  */
 
 function loginDaRequisicao(req: NextApiRequest): string {
@@ -21,6 +25,7 @@ function loginDaRequisicao(req: NextApiRequest): string {
 export async function usuarioPossuiFuncao(req: NextApiRequest, sigla: string): Promise<boolean> {
   const login = loginDaRequisicao(req);
   if (!login) return false;
+  if (await usaAcessoNovo(login)) return acessoNovoPossuiSigla(login, sigla);
   const pool = getPgPool();
   const { rows } = await pool.query(
     `WITH perfis AS (
@@ -48,6 +53,7 @@ export async function usuarioPossuiFuncao(req: NextApiRequest, sigla: string): P
 export async function usuarioPossuiTela(req: NextApiRequest, pathTela: string): Promise<boolean> {
   const login = loginDaRequisicao(req);
   if (!login) return false;
+  if (await usaAcessoNovo(login)) return acessoNovoPossuiAcao(login, pathTela, 'ver');
   const pool = getPgPool();
   const { rows } = await pool.query(
     `SELECT 1

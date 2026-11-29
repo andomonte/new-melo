@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import { AuthContext } from '@/contexts/authContexts';
 import { toast } from 'sonner';
 import Modal from '@/components/common/Modal';
 import SelectPadrao from '@/components/common/SelectPadrao';
@@ -33,8 +34,16 @@ interface Locacao {
 }
 
 const MAX_DESC = 15;
+const TELA = '/admin/cadastros/locacoes';
 
 export default function LocacoesProdutoCadastro() {
+  // Permissões da tela: alterar (lista, lote e detalhe) = Editar; adicionar = Incluir;
+  // remover = Excluir. Sem Editar a lista é só consulta.
+  const { user } = useContext(AuthContext);
+  const permTela = user?.permissoes?.find((p) => p.tb_telas?.PATH_TELA === TELA);
+  const podeEditar = !!permTela?.editar;
+  const podeIncluir = !!permTela?.cadastrar;
+  const podeExcluir = !!permTela?.remover;
   const [armazens, setArmazens] = useState<Armazem[]>([]);
   const [armId, setArmId] = useState<string>('');
   const [busca, setBusca] = useState('');
@@ -111,6 +120,7 @@ export default function LocacoesProdutoCadastro() {
 
   // ---- Inline: salvar a locação primária do produto ----
   const salvarInline = async (p: Produto) => {
+    if (!podeEditar) return;
     const desc = (drafts[p.codprod] ?? '').trim().toUpperCase();
     if (desc === (p.loc_desc || '')) return; // sem alteração
     if (!desc) return; // vazio inline não remove (use o botão Locações)
@@ -171,6 +181,7 @@ export default function LocacoesProdutoCadastro() {
   };
 
   const aplicarBulk = async () => {
+    if (!podeEditar) return;
     const desc = bulkDesc.trim().toUpperCase();
     if (selecionados.size === 0) {
       toast.error('Selecione ao menos um produto.');
@@ -229,6 +240,7 @@ export default function LocacoesProdutoCadastro() {
     setDescInput(l.apl_descricao || '');
   };
   const salvarLocacaoModal = async () => {
+    if (editId != null ? !podeEditar : !podeIncluir) return;
     if (!produtoAtual) return;
     const desc = descInput.trim().toUpperCase();
     if (!desc) return toast.error('Informe a descrição da locação.');
@@ -260,7 +272,7 @@ export default function LocacoesProdutoCadastro() {
     }
   };
   const removerLocacao = (l: Locacao) => {
-    if (!produtoAtual) return;
+    if (!produtoAtual || !podeExcluir) return;
     pedirConfirmacao(
       async () => {
         try {
@@ -329,7 +341,7 @@ export default function LocacoesProdutoCadastro() {
       </div>
 
       {/* Barra de aplicação em massa (aparece com seleção) */}
-      {selecionados.size > 0 && (
+      {podeEditar && selecionados.size > 0 && (
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 p-3">
           <div className="text-sm font-medium text-blue-800 dark:text-blue-200 mr-2 self-center">
             {selecionados.size} selecionado(s)
@@ -361,7 +373,9 @@ export default function LocacoesProdutoCadastro() {
           <thead className="sticky top-0 z-20 bg-gray-100 dark:bg-slate-800 shadow-sm">
             <tr>
               <th className="px-3 py-2 text-center w-10 bg-gray-100 dark:bg-slate-800">
-                <input type="checkbox" checked={todosSelecionados} onChange={toggleTodos} title="Selecionar todos" />
+                {podeEditar && (
+                  <input type="checkbox" checked={todosSelecionados} onChange={toggleTodos} title="Selecionar todos" />
+                )}
               </th>
               <th className="px-3 py-2 text-left w-28">Referência</th>
               <th className="px-3 py-2 text-left">Descrição</th>
@@ -398,7 +412,7 @@ export default function LocacoesProdutoCadastro() {
                     className={`border-t border-gray-100 dark:border-slate-800 ${sel ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''}`}
                   >
                     <td className="px-3 py-2 text-center">
-                      <input type="checkbox" checked={sel} onChange={() => toggleSel(p.codprod)} />
+                      {podeEditar && <input type="checkbox" checked={sel} onChange={() => toggleSel(p.codprod)} />}
                     </td>
                     <td className="px-3 py-2 font-mono">{p.ref}</td>
                     <td className="px-3 py-2">{p.descr}</td>
@@ -416,6 +430,8 @@ export default function LocacoesProdutoCadastro() {
                             }))
                           }
                           onBlur={() => salvarInline(p)}
+                          readOnly={!podeEditar}
+                          title={podeEditar ? undefined : 'Sem permissão para alterar locação'}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                           }}
@@ -483,12 +499,16 @@ export default function LocacoesProdutoCadastro() {
                         <td className="px-3 py-2 font-mono">{l.apl_descricao}</td>
                         <td className="px-3 py-2">
                           <div className="flex items-center justify-center gap-1">
-                            <button onClick={() => iniciarEditar(l)} className="p-1.5 text-gray-500 hover:text-blue-600" title="Editar">
-                              <Pencil size={15} />
-                            </button>
-                            <button onClick={() => removerLocacao(l)} className="p-1.5 text-gray-500 hover:text-red-600" title="Remover">
-                              <Trash2 size={15} />
-                            </button>
+                            {podeEditar && (
+                              <button onClick={() => iniciarEditar(l)} className="p-1.5 text-gray-500 hover:text-blue-600" title="Editar">
+                                <Pencil size={15} />
+                              </button>
+                            )}
+                            {podeExcluir && (
+                              <button onClick={() => removerLocacao(l)} className="p-1.5 text-gray-500 hover:text-red-600" title="Remover">
+                                <Trash2 size={15} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -498,6 +518,7 @@ export default function LocacoesProdutoCadastro() {
               </table>
             </div>
 
+            {(editId != null ? podeEditar : podeIncluir) && (
             <div className="flex items-end gap-2 pt-2 border-t">
               <div className="flex-1">
                 <Label className="text-xs">
@@ -529,6 +550,7 @@ export default function LocacoesProdutoCadastro() {
                 {editId != null ? 'Salvar' : 'Adicionar'}
               </Button>
             </div>
+            )}
 
             <div className="flex justify-end pt-2 border-t">
               <Button variant="outline" onClick={() => setModalAberto(false)}>

@@ -49,6 +49,8 @@ interface ClientFormModalProps {
   onClose: () => void;
   clientToEdit?: Cliente | null;
   onSuccess?: (busca?: string) => void;
+  /** Só consulta (quem tem "Ver" e não tem "Editar"): campos desativados e sem salvar. */
+  somenteLeitura?: boolean;
 }
 
 const tabs = [
@@ -63,6 +65,7 @@ export default function ClientFormModal({
   onClose,
   clientToEdit,
   onSuccess,
+  somenteLeitura = false,
 }: ClientFormModalProps) {
   const [activeTab, setActiveTab] = useState('registration');
   const [showGatekeeperModal, setShowGatekeeperModal] = useState(false);
@@ -877,6 +880,10 @@ export default function ClientFormModal({
 
   // Ao trocar de aba, valida os campos da aba atual e pergunta se quer prosseguir
   const handleTabChange = async (newTab: string) => {
+    if (somenteLeitura) {
+      setActiveTab(newTab);
+      return;
+    }
     // Força validação dos campos da aba atual
     const fieldsToValidate = getFieldsForTab(activeTab);
     const isValid = await trigger(fieldsToValidate as any);
@@ -971,7 +978,9 @@ export default function ClientFormModal({
           <div className="flex-shrink-0">
             <div className="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-zinc-800">
               <h4 className="text-lg font-bold text-blue-600 dark:text-blue-300">
-                {isEditing
+                {somenteLeitura
+                  ? `Cliente: ${clientToEdit?.codcli ?? ''} (somente consulta)`
+                  : isEditing
                   ? `Editar Cliente: ${clientToEdit?.codcli ?? gatekeeperEditInfo?.id ?? ''}`
                   : 'Cadastrar Novo Cliente'}
               </h4>
@@ -1287,7 +1296,13 @@ export default function ClientFormModal({
                     </div>
                   ) : (
                     <>
-                      {renderTabContent()}
+                      {somenteLeitura ? (
+                        <fieldset disabled className="contents">
+                          {renderTabContent()}
+                        </fieldset>
+                      ) : (
+                        renderTabContent()
+                      )}
                       {/* Mostrar erros do campo ativo */}
                       {Object.keys(errors).length > 0 && (
                         <div className="mt-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md">
@@ -1326,13 +1341,25 @@ export default function ClientFormModal({
 
           {/* Rodapé */}
           <div className="flex-shrink-0 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-zinc-800 p-6">
-            <FormFooter
-              onSubmit={handleFormSubmit}
-              onClear={() => reset()}
-              isSaving={isSubmitting}
-              hasChanges={true}
-              submitText={isEditing ? 'Salvar Alterações' : 'Cadastrar'}
-            />
+            {somenteLeitura ? (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-md text-sm bg-gray-200 hover:bg-gray-300 dark:bg-zinc-700 dark:hover:bg-zinc-600"
+                >
+                  Fechar
+                </button>
+              </div>
+            ) : (
+              <FormFooter
+                onSubmit={handleFormSubmit}
+                onClear={() => reset()}
+                isSaving={isSubmitting}
+                hasChanges={true}
+                submitText={isEditing ? 'Salvar Alterações' : 'Cadastrar'}
+              />
+            )}
           </div>
         </FormProvider>
 
