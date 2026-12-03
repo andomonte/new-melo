@@ -16,8 +16,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Autocomplete } from '@/components/common/Autocomplete';
 import { mascaraInputBRL, desmascarar } from '@/utils/monetario';
-import { calcularValoresNota, dividirParcelas } from '@/lib/nfse/calculoNota';
+import { calcularValoresNota } from '@/lib/nfse/calculoNota';
+import CamposCobranca, { corpoCobranca, erroCobranca, novaCobranca } from './CamposCobranca';
 import ModalBuscaAdn from './ModalBuscaAdn';
+import DataTable from '@/components/common/DataTablePadrao';
+import { filtrarOrdenar, paginar, type ConfigGrade, type Filtro, type Ordem } from './filtroGrade';
 
 const API = '/api/nfse';
 const moeda = (v: any) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
@@ -26,13 +29,8 @@ const dataBR = (s?: string | null) => {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '-';
 };
 const hojeISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Manaus' });
-const somarDias = (iso: string, dias: number) => {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + dias)).toISOString().slice(0, 10);
-};
 const primeiroDiaMes = () => `${hojeISO().slice(0, 8)}01`;
 const pct = (s: string) => Math.max(0, parseFloat(String(s || '').replace(',', '.')) || 0);
-const lerPrazos = (s: string) => String(s || '').split(/[^0-9]+/).filter(Boolean).map(Number);
 
 const th = 'px-2 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap';
 const td = 'px-2 py-1.5 text-sm whitespace-nowrap';
@@ -49,10 +47,37 @@ interface NotaLista {
   descr: string; sen_codigo: string; qtd_titulos: number; recebido: number;
 }
 
-const FORMAS_MELO = [
-  { v: 'CARTEIRA', l: 'Carteira' }, { v: 'RECIBO', l: 'Recibo' },
-  { v: 'CARTAO', l: 'Cartão' }, { v: 'PROMISSORIA', l: 'Promissória' },
-];
+// ---------------------------------------------------------------- grade (DataTablePadrao)
+// A API devolve até 1.000 notas do filtro (período, situação, busca); filtro por coluna,
+// ordenação e paginação são feitos em memória (filtroGrade.ts), como nas Tomadas.
+
+const HEADERS = ['ações', 'nroform', 'chave', 'dtemissao', 'data', 'competencia', 'nome_cliente', 'descr',
+  'valor_servico', 'issqn_valor', 'retencoes', 'valor_liquido', 'titulos', 'situacao'];
+const ROTULOS: Record<string, string> = {
+  ações: 'Ações', nroform: 'Nº', chave: 'Verificação / chave', dtemissao: 'Emissão', data: 'Lançamento',
+  competencia: 'Compet.', nome_cliente: 'Cliente', descr: 'Serviço', valor_servico: 'Valor serviço',
+  issqn_valor: 'ISS', retencoes: 'Retenções', valor_liquido: 'Líquido', titulos: 'Títulos', situacao: 'Situação',
+};
+const SITUACOES = [{ value: 'ativas', label: 'Ativas' }, { value: 'canceladas', label: 'Canceladas' }];
+const textoTitulos = (n: NotaLista) => (n.qtd_titulos > 0 ? String(n.qtd_titulos) : n.cancel === 'S' ? '' : 'sem cobrança');
+const CONFIG: ConfigGrade<NotaLista> = {
+  valor: (n, campo) => {
+    switch (campo) {
+      case 'chave': return n.chave_acesso || n.verificacao || '';
+      case 'dtemissao': return String(n.dtemissao || '').slice(0, 10);
+      case 'data': return String(n.data || '').slice(0, 10);
+      case 'nome_cliente': return n.nome_cliente || n.codcli || '';
+      case 'descr': return `${n.sen_codigo ? `${n.sen_codigo} · ` : ''}${n.descr || ''}`;
+      case 'titulos': return textoTitulos(n);
+      case 'situacao': return n.cancel === 'S' ? 'Cancelada' : 'Ativa';
+      case 'valor_servico': case 'issqn_valor': case 'retencoes': case 'valor_liquido': return Number((n as any)[campo] || 0);
+      default: return (n as any)[campo] ?? '';
+    }
+  },
+  numericas: ['valor_servico', 'issqn_valor', 'retencoes', 'valor_liquido'],
+  datas: ['dtemissao', 'data'],
+  ignorar: ['situacao', 'ações'],
+};
 
 export default function NotasServico() {
   // Modelo novo de acessos: some a ação que o usuário não tem (os demais: como hoje).
@@ -65,28 +90,31 @@ export default function NotasServico() {
   const [situacao, setSituacao] = useState<'ativas' | 'canceladas' | 'todas'>('ativas');
   const [busca, setBusca] = useState('');
   const [notas, setNotas] = useState<NotaLista[]>([]);
-  const [totais, setTotais] = useState<any>(null);
-  const [pagina, setPagina] = useState(1);
-  const [totalPaginas, setTotalPaginas] = useState(1);
+  const [limitado, setLimitado] = useState(false);
   const [carregando, setCarregando] = useState(false);
   const [lancarAberto, setLancarAberto] = useState(false);
   const [detalhe, setDetalhe] = useState<string | null>(null);
   const [adnAberto, setAdnAberto] = useState(false);
+  const [filtros, setFiltros] = useState<Filtro[]>([]);
+  const [ordem, setOrdem] = useState<Ordem>(null);
+  const [pagina, setPagina] = useState(1);
+  const [porPagina, setPorPagina] = useState(50);
 
-  const carregar = useCallback(async (p = 1) => {
+  /** Busca no servidor. `q` sobrepõe a busca digitada (ex.: ao limpar). */
+  const carregar = useCallback(async (q?: string) => {
     setCarregando(true);
     try {
-      const q = new URLSearchParams({ base, situacao, page: String(p), limit: '100' });
-      if (de) q.set('de', de);
-      if (ate) q.set('ate', ate);
-      if (busca.trim()) q.set('q', busca.trim());
-      const r = await fetch(`${API}/notas?${q}`);
+      const p = new URLSearchParams({ base, situacao, page: '1', limit: '1000' });
+      if (de) p.set('de', de);
+      if (ate) p.set('ate', ate);
+      const termo = (q ?? busca).trim();
+      if (termo) p.set('q', termo);
+      const r = await fetch(`${API}/notas?${p}`);
       const j = await r.json();
       if (!r.ok) throw new Error(j?.erro || 'Erro ao buscar');
       setNotas(j.notas || []);
-      setTotais(j.totais || null);
-      setPagina(p);
-      setTotalPaginas(j.paginacao?.totalPaginas || 1);
+      setLimitado((j.paginacao?.total || 0) > (j.notas || []).length);
+      setPagina(1);
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -94,180 +122,146 @@ export default function NotasServico() {
     }
   }, [base, situacao, de, ate, busca]);
 
-  useEffect(() => { carregar(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { carregar(); }, [situacao]);
+
+  const filtradas = useMemo(() => filtrarOrdenar(notas, filtros, ordem, CONFIG), [notas, filtros, ordem]);
+  const totais = useMemo(() => filtradas.reduce((t, n) => {
+    t.qtd += 1; t.servico += Number(n.valor_servico || 0); t.iss += Number(n.issqn_valor || 0);
+    t.retencoes += Number(n.retencoes || 0); t.liquido += Number(n.valor_liquido || 0);
+    return t;
+  }, { qtd: 0, servico: 0, iss: 0, retencoes: 0, liquido: 0 }), [filtradas]);
+  const { meta, itens } = paginar(filtradas, pagina, porPagina);
+
+  const linhas = itens.map((n) => {
+    const cancelada = n.cancel === 'S';
+    const risco = cancelada ? 'text-red-600 line-through decoration-1 dark:text-red-400' : '';
+    return {
+      id: n.codfat,
+      ações: (
+        <div className="flex justify-center">
+          <button className={`${secundario} px-2 py-1 text-xs`} title="Abrir a nota" onClick={() => setDetalhe(n.codfat)}>
+            <Eye className="h-3.5 w-3.5" /> Abrir
+          </button>
+        </div>
+      ),
+      nroform: <span className={`font-mono ${risco}`}>{n.nroform}</span>,
+      chave: <span className="font-mono text-xs" title={n.chave_acesso || ''}>{n.chave_acesso ? `…${n.chave_acesso.slice(-12)}` : n.verificacao}</span>,
+      dtemissao: dataBR(n.dtemissao),
+      data: dataBR(n.data),
+      competencia: n.competencia || '-',
+      nome_cliente: <div className={`max-w-[240px] truncate text-left ${risco}`} title={n.nome_cliente}>{n.nome_cliente || n.codcli}</div>,
+      descr: <div className="max-w-[280px] truncate text-left" title={n.descr}>{n.sen_codigo ? `${n.sen_codigo} · ` : ''}{n.descr}</div>,
+      valor_servico: <div className="whitespace-nowrap text-right tabular-nums">{moeda(n.valor_servico)}</div>,
+      issqn_valor: (
+        <div className="whitespace-nowrap text-right tabular-nums">
+          {moeda(n.issqn_valor)}
+          {n.issqn_retido === 'S' && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">retido</span>}
+        </div>
+      ),
+      retencoes: <div className="whitespace-nowrap text-right tabular-nums">{moeda(n.retencoes)}</div>,
+      valor_liquido: <div className="whitespace-nowrap text-right font-medium tabular-nums">{moeda(n.valor_liquido)}</div>,
+      titulos: n.qtd_titulos > 0
+        ? <span className="whitespace-nowrap">{n.qtd_titulos}{n.recebido > 0 ? <span className="ml-1 text-xs text-green-700 dark:text-green-400">· rec. {moeda(n.recebido)}</span> : ''}</span>
+        : cancelada ? '-' : <span className="whitespace-nowrap text-xs text-amber-700 dark:text-amber-400">sem cobrança</span>,
+      situacao: cancelada
+        ? <span className="rounded bg-red-100 px-2 py-0.5 text-xs text-red-700 dark:bg-red-900/40 dark:text-red-300">Cancelada</span>
+        : <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800 dark:bg-green-900/40 dark:text-green-300">Ativa</span>,
+    };
+  });
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4 text-gray-900 dark:text-gray-100">
-      <div className="flex flex-wrap items-end gap-3">
-        <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold">
-          <Receipt className="h-5 w-5 text-blue-600" /> Notas de Serviço — Prestadas
-        </h1>
-        {pode('importar-adn') && (
-        <button className={secundario} onClick={() => setAdnAberto(true)} title="Buscar as NFS-e emitidas no portal nacional (ADN)">
-          <CloudDownload className="h-4 w-4" /> Buscar no portal
-        </button>
-        )}
-        {(pode('incluir') || pode('emitir-nfs-e')) && (
-        <button className={primario} onClick={() => setLancarAberto(true)}><Plus className="h-4 w-4" /> Nova nota</button>
-        )}
-      </div>
+    <div className="flex h-full flex-grow flex-col border border-gray-300 bg-white dark:bg-slate-900">
+      <main className="flex flex-1 flex-col overflow-hidden p-4 text-gray-900 dark:text-gray-100">
+        <header className="mb-2 flex flex-wrap items-center justify-between gap-2 px-2">
+          <div>
+            <h1 className="flex items-center gap-2 text-lg font-bold text-[#347AB6] dark:text-gray-200">
+              <Receipt className="h-5 w-5" /> Notas de Serviço — Prestadas
+            </h1>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Notas de serviço emitidas pela empresa. Emita ou lance a nota e gere os títulos a receber.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {pode('importar-adn') && (
+              <button className={secundario} onClick={() => setAdnAberto(true)} title="Buscar as NFS-e emitidas no portal nacional (ADN)">
+                <CloudDownload className="h-4 w-4" /> Buscar no portal
+              </button>
+            )}
+            {(pode('incluir') || pode('emitir-nfs-e')) && (
+              <button className={primario} onClick={() => setLancarAberto(true)}><Plus className="h-4 w-4" /> Nova nota</button>
+            )}
+          </div>
+        </header>
 
-      {/* Filtros */}
-      <div className="flex flex-wrap items-end gap-3 rounded-md border border-gray-200 p-3 dark:border-zinc-700">
-        <div>
-          <Label>Período por</Label>
-          <select className="block h-9 rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
-            value={base} onChange={(e) => setBase(e.target.value as any)}>
-            <option value="emissao">Emissão</option>
-            <option value="lancamento">Lançamento</option>
-          </select>
-        </div>
-        <div><Label>De</Label><Input type="date" value={de} onChange={(e) => setDe(e.target.value)} /></div>
-        <div><Label>Até</Label><Input type="date" value={ate} onChange={(e) => setAte(e.target.value)} /></div>
-        <div>
-          <Label>Situação</Label>
-          <select className="block h-9 rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
-            value={situacao} onChange={(e) => setSituacao(e.target.value as any)}>
-            <option value="ativas">Ativas</option>
-            <option value="canceladas">Canceladas</option>
-            <option value="todas">Todas</option>
-          </select>
-        </div>
-        <div className="min-w-[260px] flex-1">
-          <Label>Buscar</Label>
-          <Input placeholder="Nº, verificação, cliente ou discriminação" value={busca}
-            onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && carregar(1)} />
-        </div>
-        <button className={primario} onClick={() => carregar(1)} disabled={carregando}>
-          {carregando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Pesquisar
-        </button>
-      </div>
-
-      {/* Totais */}
-      {totais && (
-        <div className="flex flex-wrap gap-6 text-sm">
-          <span><b>{totais.qtd}</b> nota(s)</span>
+        <div className="mb-2 flex flex-wrap gap-6 px-2 text-sm">
+          <span><b>{totais.qtd}</b> nota(s){filtradas.length !== notas.length ? ` de ${notas.length}` : ''}</span>
           <span>Serviços: <b>{moeda(totais.servico)}</b></span>
           <span>ISS: <b>{moeda(totais.iss)}</b></span>
           <span>Retenções: <b>{moeda(totais.retencoes)}</b></span>
           <span>Líquido: <b className="text-green-700 dark:text-green-400">{moeda(totais.liquido)}</b></span>
+          {limitado && <span className="text-amber-700 dark:text-amber-400">Mostrando as 1.000 mais recentes — reduza o período.</span>}
         </div>
-      )}
 
-      {/* Tabela */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-md border border-gray-200 dark:border-zinc-700">
-        <table className="w-full">
-          <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-zinc-800">
-            <tr>
-              <th className={th}>Nº</th><th className={th}>Verificação / chave</th><th className={th}>Emissão</th>
-              <th className={th}>Compet.</th><th className={th}>Cliente</th><th className={th}>Serviço</th>
-              <th className={`${th} ${num}`}>Valor serviço</th><th className={`${th} ${num}`}>ISS</th>
-              <th className={`${th} ${num}`}>Retenções</th><th className={`${th} ${num}`}>Líquido</th>
-              <th className={th}>Títulos</th><th className={th}>Situação</th><th className={th} />
-            </tr>
-          </thead>
-          <tbody>
-            {!carregando && notas.length === 0 && (
-              <tr><td colSpan={13} className="p-8 text-center text-sm text-gray-500">Nenhuma nota no período.</td></tr>
-            )}
-            {notas.map((n) => (
-              <tr key={n.codfat} className={`border-t border-gray-100 hover:bg-blue-50 dark:border-zinc-700 dark:hover:bg-zinc-700/60 ${n.cancel === 'S' ? 'text-red-600 line-through decoration-1 dark:text-red-400' : ''}`}>
-                <td className={`${td} font-mono`}>{n.nroform}</td>
-                <td className={`${td} font-mono text-xs`} title={n.chave_acesso || ''}>{n.chave_acesso ? `…${n.chave_acesso.slice(-12)}` : n.verificacao}</td>
-                <td className={td}>{dataBR(n.dtemissao)}</td>
-                <td className={td}>{n.competencia || '-'}</td>
-                <td className={`${td} max-w-[220px] truncate`} title={n.nome_cliente}>{n.nome_cliente || n.codcli}</td>
-                <td className={`${td} max-w-[220px] truncate`} title={n.descr}>{n.sen_codigo ? `${n.sen_codigo} · ` : ''}{n.descr}</td>
-                <td className={`${td} ${num}`}>{moeda(n.valor_servico)}</td>
-                <td className={`${td} ${num}`}>
-                  {moeda(n.issqn_valor)}
-                  {n.issqn_retido === 'S' && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">retido</span>}
-                </td>
-                <td className={`${td} ${num}`}>{moeda(n.retencoes)}</td>
-                <td className={`${td} ${num} font-semibold`}>{moeda(n.valor_liquido)}</td>
-                <td className={td}>
-                  {n.qtd_titulos > 0
-                    ? <span>{n.qtd_titulos}{n.recebido > 0 ? <span className="ml-1 text-xs text-green-700 dark:text-green-400">· rec. {moeda(n.recebido)}</span> : ''}</span>
-                    : n.cancel === 'S' ? '-' : <span className="text-xs text-amber-700 dark:text-amber-400">sem cobrança</span>}
-                </td>
-                <td className={td}>{n.cancel === 'S' ? 'Cancelada' : 'Ativa'}</td>
-                <td className={td}>
-                  <button className={`${secundario} px-2 py-1 text-xs no-underline`} onClick={() => setDetalhe(n.codfat)}>
-                    <Eye className="h-3.5 w-3.5" /> Abrir
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {totalPaginas > 1 && (
-        <div className="flex items-center justify-end gap-2 text-sm">
-          <button className={secundario} disabled={pagina <= 1 || carregando} onClick={() => carregar(pagina - 1)}>Anterior</button>
-          <span>Página {pagina} de {totalPaginas}</span>
-          <button className={secundario} disabled={pagina >= totalPaginas || carregando} onClick={() => carregar(pagina + 1)}>Próxima</button>
+        <div className="flex min-h-20 flex-1 flex-col">
+          <DataTable
+            screenKey="financeiro-nfse-prestadas"
+            userName={user?.usuario}
+            carregando={carregando}
+            headers={HEADERS}
+            columnLabels={ROTULOS}
+            rows={linhas}
+            meta={meta}
+            getRowKey={(r: any) => String(r.id)}
+            semColunaDeAcaoPadrao
+            mostrarFiltrosSempre
+            nonsortableColumns={['ações']}
+            ordenacaoServidor
+            onSort={(col, dir) => setOrdem({ col, dir })}
+            onFiltroChange={(f) => { setFiltros(f); setPagina(1); }}
+            onLimparFiltros={() => { setFiltros([]); setBusca(''); setPagina(1); carregar(''); }}
+            statusFilterColumn="situacao"
+            statusFilterOptions={SITUACOES}
+            statusFilterValue={situacao === 'todas' ? '' : situacao}
+            onStatusFilterChange={(v) => setSituacao((v || 'todas') as any)}
+            onPageChange={(p) => setPagina(p)}
+            onPerPageChange={(pp) => { setPorPagina(pp); setPagina(1); }}
+            searchValue={busca}
+            onSearch={(e) => setBusca(e.target.value)}
+            onSearchKeyDown={(e) => { if (e.key === 'Enter') carregar(); }}
+            searchInputPlaceholder="Nº, verificação, cliente ou discriminação (Enter)"
+            searchCompacto
+            headerLeftSlot={
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select className="h-8 rounded-md border border-gray-300 bg-white px-2 text-xs dark:border-zinc-600 dark:bg-zinc-800"
+                  value={base} onChange={(e) => setBase(e.target.value as any)}
+                  title="Emissão: data da nota. Lançamento: dia em que a nota entrou no sistema (lançada, emitida ou importada).">
+                  <option value="emissao">Emissão</option>
+                  <option value="lancamento">Lançamento</option>
+                </select>
+                <span className="text-gray-600 dark:text-gray-300">de</span>
+                <Input type="date" className="h-8 w-36 text-xs" value={de} onChange={(e) => setDe(e.target.value)} />
+                <span className="text-gray-600 dark:text-gray-300">até</span>
+                <Input type="date" className="h-8 w-36 text-xs" value={ate} onChange={(e) => setAte(e.target.value)} />
+                <button className={`${primario} h-8 text-xs`} onClick={() => carregar()} disabled={carregando}>
+                  {carregando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Pesquisar
+                </button>
+              </div>
+            }
+            noDataMessage={carregando ? 'Carregando…' : 'Nenhuma nota no período.'}
+          />
         </div>
-      )}
+      </main>
 
       {lancarAberto && (
         <ModalLancar onFechar={() => setLancarAberto(false)}
-          onSalvo={(codfat) => { setLancarAberto(false); carregar(1); setDetalhe(codfat); }} />
+          onSalvo={(codfat) => { setLancarAberto(false); carregar(); setDetalhe(codfat); }} />
       )}
       {adnAberto && (
-        <ModalBuscaAdn usuario={usuario} onFechar={() => setAdnAberto(false)} onImportou={() => carregar(1)} />
+        <ModalBuscaAdn usuario={usuario} onFechar={() => setAdnAberto(false)} onImportou={() => carregar()} />
       )}
       {detalhe && (
-        <ModalDetalhe codfat={detalhe} usuario={usuario} onFechar={() => setDetalhe(null)} onAlterado={() => carregar(pagina)} />
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- cobrança (bloco reutilizado)
-
-function CamposCobranca({ valor, emissao, cob, setCob }: {
-  valor: number; emissao: string;
-  cob: { banco: string; forma: string; prazos: string };
-  setCob: (c: { banco: string; forma: string; prazos: string }) => void;
-}) {
-  const [bancos, setBancos] = useState<{ banco: string; nome: string }[]>([]);
-  useEffect(() => {
-    fetch(`${API}/bancos`).then((r) => r.json()).then((j) => setBancos(j.bancos || [])).catch(() => undefined);
-  }, []);
-  const prazos = lerPrazos(cob.prazos);
-  const parcelas = prazos.length ? dividirParcelas(valor, prazos.length) : [];
-  return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div>
-          <Label>Banco de cobrança</Label>
-          <select className="block h-9 w-full rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
-            value={cob.banco} onChange={(e) => setCob({ ...cob, banco: e.target.value })}>
-            {bancos.map((b) => <option key={b.banco} value={b.banco}>{b.nome}{b.banco === '5' ? ' (cobrança própria)' : ' (boleto)'}</option>)}
-          </select>
-        </div>
-        {cob.banco === '5' && (
-          <div>
-            <Label>Forma</Label>
-            <select className="block h-9 w-full rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
-              value={cob.forma} onChange={(e) => setCob({ ...cob, forma: e.target.value })}>
-              {FORMAS_MELO.map((f) => <option key={f.v} value={f.v}>{f.l}</option>)}
-            </select>
-          </div>
-        )}
-        <div>
-          <Label>Prazos (dias)</Label>
-          <Input value={cob.prazos} placeholder="Ex.: 30/60/90 (0 = à vista)" onChange={(e) => setCob({ ...cob, prazos: e.target.value })} />
-        </div>
-      </div>
-      {parcelas.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-xs">
-          {parcelas.map((v, i) => (
-            <span key={i} className="rounded border border-gray-200 px-2 py-1 dark:border-zinc-700">
-              {String.fromCharCode(65 + i)} · venc. {dataBR(somarDias(emissao, prazos[i]))} · {moeda(v)}
-            </span>
-          ))}
-        </div>
+        <ModalDetalhe codfat={detalhe} usuario={usuario} onFechar={() => setDetalhe(null)} onAlterado={() => carregar()} />
       )}
     </div>
   );
@@ -284,7 +278,7 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
     aliquota_pis: '', aliquota_cofins: '', aliquota_ir: '', aliquota_inss: '', aliquota_csll: '', outros_valor: '', obs: '',
   });
   const [gerarCobranca, setGerarCobranca] = useState(true);
-  const [cob, setCob] = useState({ banco: '5', forma: 'CARTEIRA', prazos: '30' });
+  const [cob, setCob] = useState(novaCobranca);
   const [gravando, setGravando] = useState(false);
   const [modo, setModo] = useState<'emitir' | 'lancar'>('emitir');
   const [config, setConfig] = useState<{ emissao: 'PRODUCAO' | 'RESTRITA'; serie: string; certificadoTeste: boolean } | null>(null);
@@ -305,6 +299,8 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
   }), [f]);
 
   const salvar = async () => {
+    const erroCob = gerarCobranca && !emitir ? erroCobranca(cob) : null;
+    if (erroCob) { toast.error(erroCob); return; }
     if (emitir && producao && !window.confirm(`Emitir a NFS-e de ${moeda(v.valor_servico)} no ambiente de PRODUÇÃO? A nota terá valor fiscal.`)) return;
     setGravando(true);
     setErrosSefin([]);
@@ -320,7 +316,7 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
       };
       // emissão: o título a receber é gerado depois, manualmente, no detalhe da nota
       const cobranca = gerarCobranca && !emitir
-        ? { banco: cob.banco, forma: cob.banco === '5' ? cob.forma : null, prazos: lerPrazos(cob.prazos) }
+        ? corpoCobranca(cob)
         : null;
       const r = await fetch(`${API}/notas${emitir ? '/emitir' : ''}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nota, cobranca }),
@@ -478,7 +474,7 @@ function ModalLancar({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: (co
               <input type="checkbox" checked={gerarCobranca} onChange={(e) => setGerarCobranca(e.target.checked)} />
               Gerar os títulos a receber agora (valor líquido)
             </label>
-            {gerarCobranca && <CamposCobranca valor={v.valor_liquido} emissao={hojeISO()} cob={cob} setCob={setCob} />}
+            {gerarCobranca && <CamposCobranca valor={v.valor_liquido} cob={cob} setCob={setCob} />}
           </div>
           )}
 
@@ -508,7 +504,7 @@ function ModalDetalhe({ codfat, usuario, onFechar, onAlterado }: {
   const [d, setD] = useState<any>(null);
   const [carregando, setCarregando] = useState(true);
   const [modo, setModo] = useState<'ver' | 'cobranca' | 'cancelar'>('ver');
-  const [cob, setCob] = useState({ banco: '5', forma: 'CARTEIRA', prazos: '30' });
+  const [cob, setCob] = useState(novaCobranca);
   const [motivo, setMotivo] = useState('');
   const [cMotivo, setCMotivo] = useState<'1' | '2' | '9'>('1');
   const [gravando, setGravando] = useState(false);
@@ -621,12 +617,11 @@ function ModalDetalhe({ codfat, usuario, onFechar, onAlterado }: {
 
             {modo === 'cobranca' && (
               <div className="rounded-md border border-blue-200 p-3 dark:border-blue-900">
-                <CamposCobranca valor={Number(n.totalfat)} emissao={n.data || hojeISO()} cob={cob} setCob={setCob} />
+                <CamposCobranca valor={Number(n.totalfat)} cob={cob} setCob={setCob} />
                 <div className="mt-3 flex justify-end gap-2">
                   <button className={secundario} onClick={() => setModo('ver')} disabled={gravando}>Voltar</button>
-                  <button className={primario} disabled={gravando}
-                    onClick={() => acao(`${API}/notas/${codfat}/titulos`,
-                      { banco: cob.banco, forma: cob.banco === '5' ? cob.forma : null, prazos: lerPrazos(cob.prazos) }, 'Títulos gerados.')}>
+                  <button className={primario} disabled={gravando || !!erroCobranca(cob)} title={erroCobranca(cob) || ''}
+                    onClick={() => acao(`${API}/notas/${codfat}/titulos`, corpoCobranca(cob), 'Títulos gerados.')}>
                     {gravando && <Loader2 className="h-4 w-4 animate-spin" />} Gerar títulos
                   </button>
                 </div>

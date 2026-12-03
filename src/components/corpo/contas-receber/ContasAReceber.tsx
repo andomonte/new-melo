@@ -36,7 +36,7 @@ import { mascaraInputBRL, desmascarar } from '@/utils/monetario';
 import SelectPadrao from '@/components/common/SelectPadrao';
 import { OPCOES_FORMA_FATURA, labelFormaFatura } from '@/lib/faturamento/formaFatura';
 import { carregarFeriados, getProximoDiaUtil } from '@/components/corpo/vendas/novaVenda/prazo';
-import { nomeBancoPorInterno } from '@/lib/faturamento/bancoCobranca';
+import { bancoInternoDbreceb, dropdownDeBancoInterno, nomeBancoPorInterno } from '@/lib/faturamento/bancoCobranca';
 import ModalRecebimentoTitulos from '@/components/corpo/contas-receber/ModalRecebimentoTitulos';
 import ModalBaixarJuros from '@/components/corpo/contas-receber/ModalBaixarJuros';
 import ModalBaixarJurosLote from '@/components/corpo/contas-receber/ModalBaixarJurosLote';
@@ -65,6 +65,16 @@ const BANCOS_NOVO_TITULO = [
   { value: '8', label: 'CITIBANK' },
   { value: '9', label: 'CAIXA ECONÔMICA' },
 ];
+/**
+ * Banco a gravar na EDIÇÃO do título: o select está no código da dbbanco_cobranca e
+ * dbreceb.banco guarda o código interno (ex.: MELO 5 → 9). Sem troca, não envia (mantém
+ * o gravado, inclusive código legado que não está na lista).
+ */
+const bancoParaGravar = (gravado: any, selecionado: string) => {
+  const original = gravado == null ? '' : String(gravado).trim();
+  if (!selecionado || selecionado === (dropdownDeBancoInterno(original) ?? original)) return undefined;
+  return bancoInternoDbreceb(selecionado) ?? selecionado;
+};
 // RURAL(4)/SAFRA(7)/CITIBANK(8): emissão de boleto suspensa (bloqueia salvar).
 const BANCOS_BOLETO_SUSPENSO = new Set(['4', '7', '8']);
 // MELO(5): forma só pode ser CARTEIRA(4)/PROMISSÓRIA(3)/RECIBO(1).
@@ -832,7 +842,9 @@ export default function ContasAReceber() {
       nro_doc: conta.nro_doc || '',
       codcli: conta.codcli?.toString() || '',
       rec_cof_id: conta.rec_cof_id?.toString() || '',
-      banco: conta.banco?.toString() || '',
+      // dbreceb.banco guarda o código INTERNO (9 = MELO); o select usa o código da
+      // dbbanco_cobranca (5 = MELO). Converte aqui e de volta ao salvar (handleEditar).
+      banco: dropdownDeBancoInterno(conta.banco) ?? (conta.banco?.toString() || ''),
       forma_fat: conta.forma_fat?.toString() || '',
       tipo: conta.tipo?.toString() || ''
     });
@@ -851,7 +863,7 @@ export default function ContasAReceber() {
         nro_doc: dadosEdicao.nro_doc || undefined,
         codcli: dadosEdicao.codcli ? parseInt(dadosEdicao.codcli) : undefined,
         rec_cof_id: dadosEdicao.rec_cof_id ? parseInt(dadosEdicao.rec_cof_id) : undefined,
-        banco: dadosEdicao.banco || undefined,
+        banco: bancoParaGravar(contaSelecionada.banco, dadosEdicao.banco),
         forma_fat: dadosEdicao.forma_fat || undefined,
         tipo: dadosEdicao.tipo || undefined
       });

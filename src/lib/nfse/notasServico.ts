@@ -80,7 +80,16 @@ export interface OpcoesCobranca {
   banco: string | number;     // dbbanco_cobranca (1..9)
   forma?: string | null;      // CARTEIRA | CARTAO | PROMISSORIA | RECIBO (só MELO)
   prazos: number[];           // dias a partir do lançamento (ex.: [30, 60, 90]); [0] = à vista
+  /** Vencimentos escolhidos na tela (yyyy-mm-dd), um por parcela. Quando vêm, valem no lugar dos prazos. */
+  vencimentos?: string[] | null;
 }
+
+const dataValida = (s: any) => {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] && +m[1] >= 2000;
+};
 
 /** Gera os títulos a receber da nota (dbreceb tipo 'S'). Recusa se já houver títulos ativos. */
 export async function gerarTitulosNfs(db: Consultavel, codfat: string, op: OpcoesCobranca) {
@@ -94,7 +103,9 @@ export async function gerarTitulosNfs(db: Consultavel, codfat: string, op: Opcoe
     [codfat])).rows[0].n;
   if (ja > 0) throw new NfsValidacaoError('Esta nota já tem títulos gerados.');
 
-  const prazos = (op.prazos || []).map((p) => Math.round(Number(p))).filter((p) => p >= 0);
+  const vencs = Array.isArray(op.vencimentos) ? op.vencimentos.map((v) => String(v || '').trim()) : [];
+  if (vencs.some((v) => !dataValida(v))) throw new NfsValidacaoError('Vencimento inválido.');
+  const prazos = vencs.length ? vencs.map(() => 0) : (op.prazos || []).map((p) => Math.round(Number(p))).filter((p) => p >= 0);
   if (!prazos.length) throw new NfsValidacaoError('Informe ao menos um prazo (em dias).');
   if (prazos.length > LETRAS.length) throw new NfsValidacaoError(`No máximo ${LETRAS.length} parcelas.`);
   const total = r2(nota.totalfat);
@@ -114,7 +125,7 @@ export async function gerarTitulosNfs(db: Consultavel, codfat: string, op: Opcoe
   const titulos: { cod_receb: string; nro_doc: string; vencimento: string; valor: number }[] = [];
   for (let i = 0; i < prazos.length; i++) {
     const cod = String((await db.query(`SELECT nextval('seq_cod_receb') AS n`)).rows[0].n).padStart(9, '0');
-    const venc = somarDias(emissao, prazos[i]);
+    const venc = vencs.length ? vencs[i] : somarDias(emissao, prazos[i]);
     const doc = `S${numero}${LETRAS[i]}`;
     const nroBanco = ehBoleto ? await proximoNroBanco(db, info.bancoInterno) : null;
     await db.query(
