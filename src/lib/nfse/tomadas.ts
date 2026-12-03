@@ -88,7 +88,20 @@ export async function detalheTomada(db: PoolClient | any, id: number | string) {
             COALESCE(p.valor_pago,0)::float AS valor_pago, COALESCE(p.paga,'N') AS paga, COALESCE(p.cancel,'N') AS cancel
        FROM nfs_tomada_titulo tt JOIN dbpgto p ON p.cod_pgto = tt.cod_pgto
       WHERE tt.doc_id = $1 ORDER BY p.dt_venc, p.nro_dup`, [d.id])).rows;
-  return { nota: d, valores: lida?.valores || null, codServicoMun: lida?.codServicoMun || null, titulos };
+  // Dados do prestador para cadastrar o fornecedor quando o CNPJ não está no cadastro.
+  const p = lida?.prestador;
+  let prestador: any = null;
+  if (p) {
+    const e = p.endereco || null;
+    const mun = e?.codMunicipio
+      ? (await db.query(`SELECT descricao, uf FROM dbmunicipio WHERE codmunicipio = $1 LIMIT 1`, [e.codMunicipio]).catch(() => ({ rows: [] }))).rows[0]
+      : null;
+    prestador = {
+      doc: p.doc, nome: p.nome, im: p.im || null, fone: p.fone || null, email: p.email || null,
+      endereco: e ? { ...e, cidade: mun?.descricao || null, uf: e.uf || mun?.uf || null } : null,
+    };
+  }
+  return { nota: d, valores: lida?.valores || null, codServicoMun: lida?.codServicoMun || null, prestador, titulos };
 }
 
 export interface GerarTituloTomada {

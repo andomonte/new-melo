@@ -77,6 +77,22 @@ export function Autocomplete({
     };
   }, [aberto, atualizarPosicao]);
 
+  // Dentro de um Dialog (Radix), o bloqueio de rolagem escuta wheel/touchmove no document e
+  // cancela o que vem de fora do modal — a lista (no body) não rolava com o mouse. Parando
+  // a propagação aqui, o evento não chega lá e a lista rola normalmente.
+  useEffect(() => {
+    if (!aberto) return;
+    const el = listaRef.current;
+    if (!el) return;
+    const parar = (e: Event) => e.stopPropagation();
+    el.addEventListener('wheel', parar);
+    el.addEventListener('touchmove', parar);
+    return () => {
+      el.removeEventListener('wheel', parar);
+      el.removeEventListener('touchmove', parar);
+    };
+  }, [aberto, carregando, opcoes]);
+
   // Reseta o destaque quando a lista de opções muda.
   useEffect(() => {
     setHighlight(-1);
@@ -307,7 +323,10 @@ export function Autocomplete({
       {aberto && !disabled && typeof document !== 'undefined' && createPortal(
         <div
           ref={listaRef}
-          style={posicao}
+          // Dentro de um Dialog (Radix) o body fica com pointer-events:none: sem o 'auto'
+          // a lista abria mas não aceitava clique. O data-* evita que o Dialog feche ao clicar.
+          data-autocomplete-lista=""
+          style={{ ...posicao, pointerEvents: 'auto' }}
           className="bg-popover border rounded-md shadow-md max-h-60 overflow-auto"
         >
           {carregando ? (
@@ -325,7 +344,15 @@ export function Autocomplete({
                   key={index}
                   type="button"
                   onMouseEnter={() => setHighlight(index)}
-                  onClick={() => handleSelect(opcao)}
+                  // Seleciona no mousedown e impede o foco de sair do campo: dentro de um
+                  // Dialog (Radix) o foco que vai para a lista (no body) é puxado de volta
+                  // para o modal e o clique se perdia — o cliente não era selecionado.
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    handleSelect(opcao);
+                  }}
+                  tabIndex={-1}
                   className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors ${
                     highlight === index || opcaoSelecionada?.value === opcao.value ? 'bg-accent' : ''
                   }`}

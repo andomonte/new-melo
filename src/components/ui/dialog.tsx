@@ -41,7 +41,8 @@ const DialogContent = React.forwardRef<
         const orig = (e as unknown as { detail?: { originalEvent?: Event } })
           .detail?.originalEvent;
         const target = (orig?.target ?? e.target) as HTMLElement | null;
-        if (target?.closest?.('[data-confirmacao-modal]')) {
+        // Idem para a lista do Autocomplete, que também sai em portal no body.
+        if (target?.closest?.('[data-confirmacao-modal], [data-autocomplete-lista]')) {
           e.preventDefault();
         }
         onInteractOutside?.(e);

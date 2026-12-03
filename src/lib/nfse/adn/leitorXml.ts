@@ -31,7 +31,15 @@ export interface NotaNacional {
   dhProc: string | null;
   dtEmissao: string | null;            // yyyy-mm-dd
   competencia: string | null;          // MM/AAAA
-  prestador: { doc: string | null; nome: string | null };
+  prestador: {
+    doc: string | null; nome: string | null;
+    /** Dados de cadastro (emit/enderNac da NFS-e, ou prest/end da DPS) — para cadastrar o fornecedor. */
+    im?: string | null; fone?: string | null; email?: string | null;
+    endereco?: {
+      logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null;
+      codMunicipio: string | null; uf: string | null; cep: string | null;
+    } | null;
+  };
   tomador: { doc: string | null; nome: string | null };
   intermediario: { doc: string | null };
   codServico: string | null;           // cTribNac (6 dígitos)
@@ -84,7 +92,26 @@ export async function lerDocumentoNacional(xml: string): Promise<NotaNacional | 
       dhProc: txt(inf.dhProc),
       dtEmissao: (txt(dps.dhEmi) || txt(inf.dhProc) || '').slice(0, 10) || null,
       competencia: competencia(txt(dps.dCompet)),
-      prestador: { doc: doc(dps.prest) || doc(inf.emit), nome: txt(dps.prest?.xNome) || txt(inf.emit?.xNome) },
+      prestador: {
+        doc: doc(dps.prest) || doc(inf.emit), nome: txt(dps.prest?.xNome) || txt(inf.emit?.xNome),
+        im: txt(inf.emit?.IM) || txt(dps.prest?.IM),
+        fone: txt(inf.emit?.fone) || txt(dps.prest?.fone),
+        email: txt(inf.emit?.email) || txt(dps.prest?.email),
+        endereco: (() => {
+          // NFS-e: emit/enderNac (xLgr, nro, xCpl, xBairro, cMun, UF, CEP).
+          // DPS: prest/end (xLgr, nro, xCpl, xBairro) + end/endNac (cMun, CEP).
+          const en = inf.emit?.enderNac;
+          const de = dps.prest?.end;
+          const e = en || de;
+          if (!e) return null;
+          return {
+            logradouro: txt(e.xLgr), numero: txt(e.nro), complemento: txt(e.xCpl), bairro: txt(e.xBairro),
+            codMunicipio: txt(e.cMun) || txt(de?.endNac?.cMun),
+            uf: txt(e.UF),
+            cep: txt(e.CEP) || txt(de?.endNac?.CEP),
+          };
+        })(),
+      },
       tomador: { doc: doc(dps.toma), nome: txt(dps.toma?.xNome) },
       intermediario: { doc: doc(dps.interm) },
       codServico: txt(caminho(dps, 'serv', 'cServ', 'cTribNac')),
