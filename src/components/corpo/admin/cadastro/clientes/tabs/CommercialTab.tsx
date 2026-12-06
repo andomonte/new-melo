@@ -75,6 +75,23 @@ interface Estatisticas {
   atrasoMedio: number;
 }
 
+interface TabelaPrecoOpcao {
+  tipo: number;
+  descricao: string;
+  ativa: 'S' | 'N';
+}
+
+// Usada só se o cadastro de tabelas não responder.
+const TABELAS_PRECO_PADRAO: TabelaPrecoOpcao[] = [
+  'BALCÃO', 'ZFM', 'INTERIOR', 'ALC', 'AMAZ. OCIDENTAL', 'FORA ESTADO', 'FORA ESTADO VAREJO', 'RORAIMA',
+].map((descricao, tipo) => ({ tipo, descricao, ativa: 'S' }));
+
+/** Tabelas ativas + a atual do cliente (mesmo inativa, para não sumir do campo). */
+const opcoesTabelaPreco = (tabelas: TabelaPrecoOpcao[], atual: string) =>
+  tabelas
+    .filter((t) => t.ativa === 'S' || String(t.tipo) === String(atual))
+    .map((t) => ({ value: String(t.tipo), label: `${t.tipo} - ${t.descricao}${t.ativa === 'N' ? ' (inativa)' : ''}` }));
+
 export function CommercialTab() {
   const {
     register,
@@ -82,6 +99,15 @@ export function CommercialTab() {
     getValues,
     formState: { errors },
   } = useFormContext();
+  const [tabelasPreco, setTabelasPreco] = useState<TabelaPrecoOpcao[]>(TABELAS_PRECO_PADRAO);
+  useEffect(() => {
+    let vivo = true;
+    fetch('/api/tabelas-preco')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (vivo && Array.isArray(j?.tabelas) && j.tabelas.length) setTabelasPreco(j.tabelas); })
+      .catch(() => undefined);
+    return () => { vivo = false; };
+  }, []);
   const [sellers, setSellers] = useState<Vendedor[]>([]);
   const [segmentos, setSegmentos] = useState<Segmento[]>([]);
   const [loading, setLoading] = useState(true);
@@ -366,9 +392,10 @@ export function CommercialTab() {
           />
         </div>
 
-        {/* Desconto Aplicado (Preço de Venda no Delphi) */}
+        {/* Tabela de preço do cliente (coluna prvenda; "Preço de Venda" no Delphi).
+            Opções do cadastro Tabelas de Preço: só as ativas, mais a atual do cliente. */}
         <div className={errors.precoVenda ? 'field-error' : ''}>
-          <Label>Desconto Aplicado<span className="text-red-500"> *</span></Label>
+          <Label>Tabela de preço<span className="text-red-500"> *</span></Label>
           <Controller
             control={control}
             name="precoVenda"
@@ -379,16 +406,7 @@ export function CommercialTab() {
                   onValueChange={field.onChange}
                   placeholder="Selecione"
                   required
-                  options={[
-                    { value: '0', label: '0 - BALCÃO' },
-                    { value: '1', label: '1 - ZFM' },
-                    { value: '2', label: '2 - INTERIOR' },
-                    { value: '3', label: '3 - ALC' },
-                    { value: '4', label: '4 - AMAZ. OCIDENTAL' },
-                    { value: '5', label: '5 - FORA ESTADO' },
-                    { value: '6', label: '6 - FORA ESTADO BALCÃO' },
-                    { value: '7', label: '7 - BOA VISTA' },
-                  ]}
+                  options={opcoesTabelaPreco(tabelasPreco, field.value || '0')}
                 />
                 {errors.precoVenda && (
                   <p className="text-xs text-red-600 dark:text-red-400 mt-1">

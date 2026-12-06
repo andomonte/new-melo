@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
+import { listarTabelasPreco } from '@/lib/produtos/tabelasPrecoServidor';
 
 /**
  * GET /api/produtos/politica-preco/[codprod]
@@ -72,11 +73,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       [codprod],
     );
 
+    // Tabelas criadas no cadastro (8+) usam o nome de lá.
+    const nomes = new Map((await listarTabelasPreco(client)).map((t) => [t.tipo, t.descricao]));
     const linhas = polRes.rows.map((r: any) => {
       const tp = parseInt(r.TIPOPRECO, 10);
       return {
         tipoPreco: tp,
-        tipoPrecoLabel: ROTULO_TIPO_PRECO[tp] ?? `Tipo ${tp}`,
+        tipoPrecoLabel: ROTULO_TIPO_PRECO[tp] ?? nomes.get(tp) ?? `Tipo ${tp}`,
         prcompra: base,
         margemLiquida: Number(r.MARGEMLIQUIDA || 0),
         icmsDevol: Number(r.ICMSDEVOL || 0),

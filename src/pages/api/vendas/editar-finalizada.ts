@@ -1,5 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { usuarioPossuiFuncao } from '@/lib/permissoes';
 
 /**
  * API para editar vendas finalizadas (não faturadas).
@@ -21,7 +23,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Método não permitido' });
   }
 
-  const { codvenda, itens, itensRemovidos, usuario } = req.body;
+  const { codvenda, itens, itensRemovidos } = req.body;
+  // Segurança: editar venda finalizada exige a função EVF; o usuário gravado é o da sessão.
+  const usuario = getUserFromRequest(req)?.login_user_login?.trim() || '';
+  if (!usuario) return res.status(401).json({ error: 'Usuário não identificado.' });
+  if (!(await usuarioPossuiFuncao(req, 'EVF'))) {
+    return res.status(403).json({ error: 'Sem permissão para editar venda finalizada (função EVF).' });
+  }
 
   if (!codvenda) {
     return res.status(400).json({ error: 'codvenda é obrigatório' });

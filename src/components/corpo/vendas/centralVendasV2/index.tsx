@@ -1110,6 +1110,7 @@ const VendasPage = () => {
       Object.keys(sessionStorage).forEach((k) => {
         if (k.startsWith('novaVendaV2_draft')) sessionStorage.removeItem(k);
       });
+      sessionStorage.removeItem('novaVendaV2_copiaAtualizarPrecos');
     } catch {}
     setNovaVendaKey((k) => k + 1);
     setModalNovaVenda(true);
@@ -1255,6 +1256,8 @@ const VendasPage = () => {
       };
 
       sessionStorage.setItem(userKey, JSON.stringify(draftData));
+      // A nova venda atualiza os preços copiados pela tabela atual do cliente.
+      sessionStorage.setItem('novaVendaV2_copiaAtualizarPrecos', '1');
       sessionStorage.setItem('centralV2_modalAberto', 'novaVenda');
       setModalNovaVenda(true);
     } catch (err) {
@@ -1316,6 +1319,7 @@ const VendasPage = () => {
         };
 
         sessionStorage.setItem(userKey, JSON.stringify(draftData));
+        sessionStorage.removeItem('novaVendaV2_copiaAtualizarPrecos'); // edição mantém o preço negociado
         sessionStorage.setItem('centralV2_modalAberto', 'novaVenda');
         setModalNovaVenda(true);
         return;
@@ -1489,6 +1493,21 @@ const VendasPage = () => {
         currency: 'BRL',
       }),
       status: (() => {
+        // Orçamento com solicitação de crédito ao Financeiro (Nova Venda V2 → "Solicitar Crédito")
+        const credito = (vendaItem as any).credito_situacao as string | null | undefined;
+        if ((vendaItem.tipoOrigem === 'SALVA' || vendaItem.tipoOrigem === 'SALVA2') && credito && credito !== 'UTILIZADA') {
+          const cfg: Record<string, [string, string]> = {
+            PENDENTE: ['Aguardando crédito', 'text-sky-800 bg-sky-100 dark:text-sky-100 dark:bg-sky-900/50'],
+            APROVADA: ['Crédito aprovado', 'text-green-800 bg-green-100 dark:text-green-100 dark:bg-green-900/50'],
+            RECUSADA: ['Crédito recusado', 'text-red-800 bg-red-100 dark:text-red-100 dark:bg-red-900/50'],
+          };
+          const [txt, cor] = cfg[credito] || [credito, 'text-gray-800 bg-gray-100'];
+          return (
+            <span className={`px-2.5 py-1 text-sm font-semibold rounded-full ${cor}`} title="Orçamento com solicitação de crédito ao Financeiro">
+              {txt}
+            </span>
+          );
+        }
         if (vendaItem.tipoOrigem === 'SALVA') {
           return (
             <span className="px-2.5 py-1 text-sm font-semibold text-amber-800 bg-amber-100 dark:text-amber-100 dark:bg-amber-900/50 rounded-full">
@@ -1765,7 +1784,7 @@ const VendasPage = () => {
                       title="Analisar e desbloquear venda"
                     >
                       <Lock className="mr-2 text-amber-500" size={16} />
-                      Desbloquear Venda
+                      Analisar e Desbloquear Venda
                     </button>
                   )}
 

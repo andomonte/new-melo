@@ -186,6 +186,32 @@ export function calcularMargemPorPreco(
   return roundHalfAway((((precoVenda - ipiVal - iiVal) * (fator / 100) - custo) / custo) * 100, 2);
 }
 
+/**
+ * A fórmula depende do CÓDIGO da tabela (3/4/5 "fora do estado", 7 sem IPI, 0/1/2/7 sem II).
+ * Tabela criada no cadastro (código 8+) calcula como a tabela indicada em
+ * cad_tabela_preco.calculo_como (a tabela de origem do preenchimento); 0–7 calculam como elas mesmas.
+ * Devolve a função tipo → tipo da regra. Sem o cadastro (migration 111/112), identidade.
+ */
+export async function carregarRegraCalculo(
+  client: PoolClient,
+  schema?: string,
+): Promise<(tipo: number) => number> {
+  const tabela = schema ? `${schema}.cad_tabela_preco` : 'cad_tabela_preco';
+  try {
+    const ok = await client.query(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = COALESCE($1, current_schema()) AND table_name = 'cad_tabela_preco' AND column_name = 'calculo_como'`,
+      [schema ?? null],
+    );
+    if (!ok.rows.length) return (t) => t;
+    const r = await client.query(`SELECT tipo, calculo_como FROM ${tabela} WHERE tipo > 7 AND calculo_como IS NOT NULL`);
+    const mapa = new Map<number, number>(r.rows.map((x: any) => [Number(x.tipo), Number(x.calculo_como)]));
+    return (t) => (t > 7 ? mapa.get(t) ?? t : t);
+  } catch {
+    return (t) => t;
+  }
+}
+
 // --- FUNÇÕES PRINCIPAIS ---
 
 /**
@@ -242,6 +268,10 @@ export async function recalcularPrecosProduto(
 
   // 2. Recalcular o preço de cada faixa reusando margem + alíquotas gravadas
   const formacoesAtualizadas: FormacaoPreco[] = [];
+  // Tabelas 8+ calculam como a tabela de origem (cad_tabela_preco.calculo_como).
+  const regra = existentes.rows.some((r: any) => parseInt(r.TIPOPRECO, 10) > 7)
+    ? await carregarRegraCalculo(client, schema)
+    : (t: number) => t;
 
   for (const reg of existentes.rows) {
     const form: ComponentesPreco = {
@@ -257,7 +287,7 @@ export async function recalcularPrecosProduto(
       ICMSDEVOL: parseFloat(reg.ICMSDEVOL || 0),
     };
 
-    const preco = calcularPrecoVenda(base, form, prodCtx);
+    const preco = calcularPrecoVenda(base, { ...form, TIPOPRECO: regra(form.TIPOPRECO) }, prodCtx);
     if (preco == null) continue;
     const precoFinal = Number(preco.toFixed(2));
 

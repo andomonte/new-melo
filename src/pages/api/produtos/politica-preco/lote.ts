@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { atualizarFaixaPreco, FaixaInexistenteError } from '@/lib/produtos/politicaPreco';
+import { listarTabelasPreco } from '@/lib/produtos/tabelasPrecoServidor';
 
 /**
  * POST /api/produtos/politica-preco/lote
@@ -32,18 +33,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: `Máximo de ${MAX_PRODUTOS} produtos por vez.` });
   }
   if (Number.isNaN(margem)) return res.status(400).json({ error: 'Informe a margem.' });
-  if (!todos && (Number.isNaN(tp) || tp < 0 || tp > 7)) {
+  if (!todos && (!Number.isInteger(tp) || tp < 0 || tp > 9)) {
     return res.status(400).json({ error: 'Informe a TABELA que deseja atualizar.' });
   }
 
   const cookies = parseCookies({ req });
   const filial = cookies.filial_melo || cookies.filial || 'MANAUS';
-  const faixas = todos ? [0, 1, 2, 3, 4, 5, 6, 7] : [tp];
 
   let client;
   try {
     const pool = await getPgPoolPorNomeFilial(filial);
     client = await pool.connect();
+    // TODOS = as tabelas do cadastro (Tabelas de Preço), não só as 8 fixas.
+    const faixas = todos ? (await listarTabelasPreco(client)).map((t) => t.tipo) : [tp];
     await client.query('BEGIN');
 
     // Só as faixas que existem (evita uma consulta por faixa ausente).

@@ -108,6 +108,7 @@ function sql(m: Montagem, p: ParamsBuscaProduto) {
   const texto = `
     WITH cand AS (
       SELECT p.codprod, p.ref, p.codgpe, p.aplic_extendida, p.dolar, p.codgpp, p.curva,
+             p.prcompra, p.txdolarcompra,
              m.descr AS marca, ${REF_NORM} AS refnorm
         FROM dbprod p
         JOIN dbmarcas m ON m.codmarca = p.codmarca
@@ -150,6 +151,9 @@ function sql(m: Montagem, p: ParamsBuscaProduto) {
       COALESCE(cap.qtdreservada, 0) AS qtdreservada,
       COALESCE(cap.qtest, 0) - COALESCE(cap.qtdreservada, 0) AS qtddisponivel,
       c.dolar,
+      -- custo em R$ (regra de preço da venda: margem mínima = custo × (1 + margem da tabela))
+      ROUND(COALESCE(c.prcompra, 0) * CASE WHEN c.dolar = 'S' AND COALESCE(c.txdolarcompra, 0) > 0
+                                           THEN c.txdolarcompra ELSE 1 END, 2) AS "CUSTO",
       c.marca AS "MARCA",
       fp.precovenda AS "PRECOVENDA",
       kb.preco_kickback AS "PRECO_KICKBACK",

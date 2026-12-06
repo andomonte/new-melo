@@ -3,6 +3,10 @@ import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { CTE_CREDITO_TEMPORARIO, exprSaldoComCredito } from '@/lib/vendas/creditoTemporario';
+
+// Saldo da venda: DIFERENCA soma o crédito; TOTAL vale o maior (o crédito sozinho cobre a venda).
+const SALDO_COM_CREDITO = exprSaldoComCredito('(COALESCE(c.limite, 0) - COALESCE(c.debito, 0))');
 
 export default async function handler(
   req: NextApiRequest,
@@ -42,8 +46,8 @@ export default async function handler(
     nome: `NULLIF(btrim(c.nome), '')`,
     documento: `NULLIF(btrim(c.cpfcgc::text), '')`,
     nomefantasia: `NULLIF(btrim(c.nomefant), '')`, // troque p/ c.nomefantasia se esse for o nome real
-    // saldo disponível = (limite - débito) + crédito temporário
-    saldo: `(COALESCE(c.limite, 0) - COALESCE(c.debito, 0) + COALESCE(cred.temp_credito, 0))`,
+    // saldo disponível = (limite - débito) com o crédito temporário (lib/vendas/creditoTemporario)
+    saldo: SALDO_COM_CREDITO,
   };
 
   const orderByKey = String(order_by ?? '').toLowerCase(); // ex.: "nomefantasia"
@@ -67,17 +71,13 @@ export default async function handler(
       campoBusca = 'uf';
       result = await client.query(
         `
-        WITH cred AS (
-          SELECT ct.codcli, GREATEST(SUM(GREATEST(ct.limite - ct.limite_usado, 0)), 0) AS temp_credito
-          FROM dbclien_creditotmp ct WHERE COALESCE(ct.status, '') <> 'F' AND ct.datavencimento >= NOW()
-          GROUP BY ct.codcli
-        )
+        WITH ${CTE_CREDITO_TEMPORARIO}
         SELECT c.*,
           (EXISTS (SELECT 1 FROM kickback k WHERE k.codcli = c.codcli) AND EXISTS (SELECT 1 FROM cliente_kickback ck WHERE ck.codcli = c.codcli)) AS kickback,
           COALESCE(c.limite, 0) AS limite_total, COALESCE(c.debito, 0) AS debito_atual,
           (COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) AS limite_base,
           COALESCE(cred.temp_credito, 0) AS credito_temporario_disponivel,
-          ((COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) + COALESCE(cred.temp_credito, 0)) AS limite_disponivel
+          ${SALDO_COM_CREDITO} AS limite_disponivel
         FROM dbclien c LEFT JOIN cred ON cred.codcli = c.codcli
         WHERE UPPER(c.uf) = UPPER($1)
         ORDER BY c.nome ASC OFFSET $2 LIMIT $3
@@ -90,17 +90,13 @@ export default async function handler(
       const termoNumeros = termo.replace(/\D/g, '');
       result = await client.query(
         `
-        WITH cred AS (
-          SELECT ct.codcli, GREATEST(SUM(GREATEST(ct.limite - ct.limite_usado, 0)), 0) AS temp_credito
-          FROM dbclien_creditotmp ct WHERE COALESCE(ct.status, '') <> 'F' AND ct.datavencimento >= NOW()
-          GROUP BY ct.codcli
-        )
+        WITH ${CTE_CREDITO_TEMPORARIO}
         SELECT c.*,
           (EXISTS (SELECT 1 FROM kickback k WHERE k.codcli = c.codcli) AND EXISTS (SELECT 1 FROM cliente_kickback ck WHERE ck.codcli = c.codcli)) AS kickback,
           COALESCE(c.limite, 0) AS limite_total, COALESCE(c.debito, 0) AS debito_atual,
           (COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) AS limite_base,
           COALESCE(cred.temp_credito, 0) AS credito_temporario_disponivel,
-          ((COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) + COALESCE(cred.temp_credito, 0)) AS limite_disponivel
+          ${SALDO_COM_CREDITO} AS limite_disponivel
         FROM dbclien c LEFT JOIN cred ON cred.codcli = c.codcli
         WHERE REPLACE(REPLACE(REPLACE(c.cpfcgc::text, '.', ''), '-', ''), '/', '') ILIKE $1
         ORDER BY c.nome ASC OFFSET $2 LIMIT $3
@@ -112,15 +108,7 @@ export default async function handler(
       // ====== SOMENTE CODCLI (prefixo) ======
       result = await client.query(
         `
-        WITH cred AS (
-          SELECT
-            ct.codcli,
-            GREATEST(SUM(GREATEST(ct.limite - ct.limite_usado, 0)), 0) AS temp_credito
-          FROM dbclien_creditotmp ct
-          WHERE COALESCE(ct.status, '') <> 'F'
-            AND ct.datavencimento >= NOW()
-          GROUP BY ct.codcli
-        )
+        WITH ${CTE_CREDITO_TEMPORARIO}
         SELECT
           c.*,
           (
@@ -132,7 +120,7 @@ export default async function handler(
           COALESCE(c.debito, 0)                           AS debito_atual,
           (COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) AS limite_base,
           COALESCE(cred.temp_credito, 0)                  AS credito_temporario_disponivel,
-          ((COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) + COALESCE(cred.temp_credito, 0)) AS limite_disponivel
+          ${SALDO_COM_CREDITO} AS limite_disponivel
         FROM dbclien c
         LEFT JOIN cred ON cred.codcli = c.codcli
         WHERE c.codcli::text ILIKE $1
@@ -150,15 +138,7 @@ export default async function handler(
       // ====== NOME, CPFCGC e CODCLI (prefixo) ======
       result = await client.query(
         `
-        WITH cred AS (
-          SELECT
-            ct.codcli,
-            GREATEST(SUM(GREATEST(ct.limite - ct.limite_usado, 0)), 0) AS temp_credito
-          FROM dbclien_creditotmp ct
-          WHERE COALESCE(ct.status, '') <> 'F'
-            AND ct.datavencimento >= NOW()
-          GROUP BY ct.codcli
-        )
+        WITH ${CTE_CREDITO_TEMPORARIO}
         SELECT
           c.*,
           (
@@ -170,7 +150,7 @@ export default async function handler(
           COALESCE(c.debito, 0)                           AS debito_atual,
           (COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) AS limite_base,
           COALESCE(cred.temp_credito, 0)                  AS credito_temporario_disponivel,
-          ((COALESCE(c.limite, 0) - COALESCE(c.debito, 0)) + COALESCE(cred.temp_credito, 0)) AS limite_disponivel
+          ${SALDO_COM_CREDITO} AS limite_disponivel
         FROM dbclien c
         LEFT JOIN cred ON cred.codcli = c.codcli
         WHERE c.nome         ILIKE $1

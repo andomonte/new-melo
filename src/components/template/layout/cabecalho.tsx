@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState, useCallback } from 'react';
-import { Menu, X, LockOpen, Tag, ShoppingCart, BarChart3, Receipt, DollarSign, Settings2, Package, Users, FileText, Truck, Star } from 'lucide-react';
+import { Menu, X, LockOpen, Tag, ShoppingCart, BarChart3, Receipt, DollarSign, Settings2, Package, Users, FileText, Truck, Star, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import PerfilPagina from '@/components/template/perfil';
 import { AuthContext } from '@/contexts/authContexts';
@@ -22,6 +22,7 @@ const LayoutPagina: React.FC<LayoutPaginaProps> = ({
   const perfilUser = user;
   const router = useRouter();
   const [vendasBloqueadas, setVendasBloqueadas] = useState(0);
+  const [solicitacoesCredito, setSolicitacoesCredito] = useState(0);
   const [promoAlerta, setPromoAlerta] = useState<{ total: number; msg: string }>({ total: 0, msg: '' });
   const [showAtalhoConfig, setShowAtalhoConfig] = useState(false);
 
@@ -84,6 +85,24 @@ const LayoutPagina: React.FC<LayoutPaginaProps> = ({
     } catch { /* ignora */ }
   }, [temDBV, isAdmin, user?.codusr]);
 
+  // Solicitações de crédito da venda aguardando o Financeiro (CLI_FIN ou CLI_FIN_RES)
+  const podeLiberarCredito = user?.funcoes?.some((f: any) => ['CLI_FIN', 'CLI_FIN_RES'].includes(typeof f === 'string' ? f : f?.sigla));
+  const fetchSolicitacoesCredito = useCallback(async () => {
+    if (!podeLiberarCredito) return;
+    try {
+      const resp = await fetch('/api/vendas/solicitacao-credito?pendentes=1');
+      const data = await resp.json();
+      setSolicitacoesCredito(Number(data?.total || 0));
+    } catch { /* ignora */ }
+  }, [podeLiberarCredito]);
+
+  // A tela do Financeiro avisa quando aprova/recusa, para o número cair na hora
+  useEffect(() => {
+    const atualizar = () => { fetchSolicitacoesCredito(); };
+    window.addEventListener('solicitacaoCredito:atualizar', atualizar);
+    return () => window.removeEventListener('solicitacaoCredito:atualizar', atualizar);
+  }, [fetchSolicitacoesCredito]);
+
   // Buscar notificações de promoção (expirando por data ou estoque acabando)
   const fetchPromoAlerta = useCallback(async () => {
     try {
@@ -114,9 +133,10 @@ const LayoutPagina: React.FC<LayoutPaginaProps> = ({
   useEffect(() => {
     fetchBloqueadas();
     fetchPromoAlerta();
-    const interval = setInterval(() => { fetchBloqueadas(); fetchPromoAlerta(); }, 60000);
+    fetchSolicitacoesCredito();
+    const interval = setInterval(() => { fetchBloqueadas(); fetchPromoAlerta(); fetchSolicitacoesCredito(); }, 60000);
     return () => clearInterval(interval);
-  }, [fetchBloqueadas, fetchPromoAlerta]);
+  }, [fetchBloqueadas, fetchPromoAlerta, fetchSolicitacoesCredito]);
 
   return (
     <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden">
@@ -205,6 +225,26 @@ const LayoutPagina: React.FC<LayoutPaginaProps> = ({
                 <Tag size={20} className="text-yellow-300" />
                 <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] flex items-center justify-center bg-yellow-500 text-black text-[10px] font-bold rounded-full px-1">
                   {promoAlerta.total > 99 ? '99+' : promoAlerta.total}
+                </span>
+              </button>
+            ) : null}
+            {/* Notificação de solicitações de crédito (Financeiro) */}
+            {podeLiberarCredito && solicitacoesCredito > 0 ? (
+              <button
+                onClick={() => {
+                  if (window.location.pathname.includes('creditoTemporario')) {
+                    window.dispatchEvent(new CustomEvent('creditoTemp:abrirSolicitacoes'));
+                  } else {
+                    sessionStorage.setItem('creditoTemp_abaSolicitacoes', '1');
+                    router.push('/admin/cadastros/creditoTemporario');
+                  }
+                }}
+                className="relative p-2 rounded-lg hover:bg-white/10 transition-colors"
+                title={`${solicitacoesCredito} solicitação(ões) de crédito aguardando o Financeiro`}
+              >
+                <Wallet size={20} className="text-white" />
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] flex items-center justify-center bg-orange-500 text-white text-[10px] font-bold rounded-full px-1">
+                  {solicitacoesCredito > 99 ? '99+' : solicitacoesCredito}
                 </span>
               </button>
             ) : null}

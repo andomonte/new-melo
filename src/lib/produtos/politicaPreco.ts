@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import {
   calcularMargemPorPreco,
   calcularPrecoVenda,
+  carregarRegraCalculo,
   DBPRECO_COLUMNS,
   TIPOS_PRECO,
   type ComponentesPreco,
@@ -77,8 +78,10 @@ export async function atualizarFaixaPreco(
     throw new FaixaInexistenteError(`Produto ${codprod} sem a faixa ${ROTULO_TIPO_PRECO[tipoPreco] ?? tipoPreco}`);
   }
   const f = fRes.rows[0];
+  // Tabela 8+ calcula como a tabela de origem (cad_tabela_preco.calculo_como).
+  const regra = tipoPreco > 7 ? await carregarRegraCalculo(client) : (t: number) => t;
   const comp: Omit<ComponentesPreco, 'MARGEMLIQUIDA'> = {
-    TIPOPRECO: tipoPreco,
+    TIPOPRECO: regra(tipoPreco),
     IPI: Number(f.IPI || 0),
     DCI: Number(f.DCI || 0),
     ICMS: Number(f.ICMS || 0),

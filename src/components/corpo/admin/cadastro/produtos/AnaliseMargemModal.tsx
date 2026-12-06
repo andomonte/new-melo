@@ -44,8 +44,8 @@ interface LinhaPolitica {
 
 type Campo = 'MARGEM' | 'PRECO';
 
-// Tabelas de preço (Delphi NAVEGA_TIPO_PRECO).
-const TABELAS: { id: number; label: string }[] = [
+// Tabelas de preço (Delphi NAVEGA_TIPO_PRECO). Padrão; a lista real vem do cadastro (/api/tabelas-preco).
+const TABELAS_PADRAO: { id: number; label: string }[] = [
   { id: 0, label: 'BALCÃO' },
   { id: 1, label: 'ZFM' },
   { id: 2, label: 'INTERIOR' },
@@ -88,6 +88,18 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
 
   const [busca, setBusca] = useState('');
   const [debouncedBusca] = useDebounce(busca, 400);
+  const [TABELAS, setTabelas] = useState(TABELAS_PADRAO);
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/tabelas-preco')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (Array.isArray(j?.tabelas) && j.tabelas.length) {
+          setTabelas(j.tabelas.map((t: any) => ({ id: Number(t.tipo), label: String(t.descricao) })));
+        }
+      })
+      .catch(() => undefined);
+  }, [isOpen]);
   const [produtos, setProdutos] = useState<ProdutoLista[]>([]);
   const [loadingProdutos, setLoadingProdutos] = useState(false);
 
@@ -274,7 +286,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
     if (tabelaLote === '') return setErro('Informe a TABELA que deseja atualizar.');
     const margem = parseNum(margemLote);
     if (Number.isNaN(margem)) return setErro('Informe a margem.');
-    const nomeTabela = tabelaLote === 'TODOS' ? 'todas as tabelas' : `a tabela ${TABELAS[Number(tabelaLote)].label}`;
+    const nomeTabela = tabelaLote === 'TODOS' ? 'todas as tabelas' : `a tabela ${(TABELAS.find((x) => x.id === Number(tabelaLote))?.label ?? tabelaLote)}`;
     if (!window.confirm(`Aplicar margem de ${num2(margem)}% em ${nomeTabela} de ${cods.length} produto(s)?\nO preço de venda será recalculado e gravado.`)) return;
     setProcessandoLote(true);
     setErro(null);
@@ -335,7 +347,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
         }));
         nome = 'tabela-preco-todas';
       } else {
-        const t = TABELAS[Number(tabelaLote)];
+        const t = TABELAS.find((x) => x.id === Number(tabelaLote)) ?? { id: Number(tabelaLote), label: `TABELA ${tabelaLote}` };
         linhas = lista.map((p) => ({ ...base(p), TABELA: t.label, PRECOVENDA: Number(p.precos?.[t.id] || 0) }));
         nome = `tabela-preco-${t.label.toLowerCase().replace(/[^a-z]+/g, '-')}`;
       }

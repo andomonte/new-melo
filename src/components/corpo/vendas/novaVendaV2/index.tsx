@@ -3,8 +3,9 @@
 import React, { useState, useEffect, useCallback, useRef, useContext, useMemo } from 'react';
 import {
   X, Loader2, Plus, Trash2, Keyboard, ShoppingCart,
-  CheckCircle, AlertTriangle, Search,
+  CheckCircle, AlertTriangle, Search, Send, Clock,
 } from 'lucide-react';
+import ModalSolicitarCredito, { type SolicitacaoCredito, type MotivoCredito } from './ModalSolicitarCredito';
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent,
   ContextMenuItem, ContextMenuSeparator, ContextMenuLabel,
@@ -26,6 +27,31 @@ import ModalHistoricoProduto from '../bloqueadas/ModalHistoricoProduto';
 import ModalPrazoParcelas from '../novaVenda/prazo';
 import { calcularIBSCBS as calcImposto } from '@/lib/calc_engine_ibs_cbs';
 import api from '@/components/services/api';
+import { useRegraTabelaPreco } from '@/hooks/useRegraTabelaPreco';
+import {
+  avaliarPreco,
+  precoComPromocao,
+  precoMargemMinima,
+  precoMinimoPermitido,
+  type ItemPreco,
+  type PermissaoPreco,
+} from '@/lib/vendas/regraPreco';
+
+/** Dados do item para a regra de preço (lib/vendas/regraPreco). */
+const itemParaRegra = (r: any): ItemPreco => {
+  const tabela = Number(r?.prvenda_original) || 0;
+  const promo = r?.promoAtiva && r?.promocao
+    ? precoComPromocao(tabela, r.promocao.tipo_desconto_item || r.promocao.tipo_desconto, r.promocao.valor_desconto_item ?? r.promocao.valor_desconto)
+    : null;
+  return {
+    precoTabela: tabela,
+    preco: Number(r?.prunit) || 0,
+    custo: Number(r?.custo ?? 0) || 0,
+    importado: (r?.origem || 'N') === 'S',
+    precoPromocao: promo,
+  };
+};
+const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -551,6 +577,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   }, [selectedArmazem, clienteSelecionado, buscaCliente, vendedorSel, buscaVendedor, operadorSel, buscaOperador, itensGrid, documento, prazo, prazosArray, fPagamento, transporteSel, valTransp, valTranspDec, obsFat, pedido, obs, requisicao, tipoMovimentacao, tipoOperacao, parcelasCartao]);
 
   // ---------- Completar dados do cliente se veio do draft ----------
+  const precosCopiaPendentesRef = useRef<string | null>(null);
   useEffect(() => {
     if (clienteSelecionado?.codcli && !clienteSelecionado.cpfcgc) {
       // Cliente veio do draft sem dados completos — buscar
@@ -567,11 +594,20 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               debito: Number(cli.DEBITO_ATUAL || cli.DEBITO || cli.debito || 0),
               saldo: Number(cli.LIMITE_DISPONIVEL || cli.limite_disponivel || 0),
               tipoPreco: (['BALCÃO','ZFM','INTERIOR','ALC','AMAZ. OCIDENTAL','FORA ESTADO','FORA ESTADO VAREJO','RORAIMA'][Number(cli.PRVENDA || cli.prvenda || 0)] || ''),
+              prvenda: String(cli.PRVENDA || cli.prvenda || '0'),
               codvend: cli.CODVEND || cli.codvend || prev?.codvend || '',
               diasAtrasado: 0,
               limiteAtraso: Number(cli.ATRASO || cli.atraso || 0),
               kickback: cli.KICKBACK || cli.kickback || false,
             }));
+            // Venda copiada: os itens trazem o preço da venda antiga — passa a valer o
+            // preço atual da tabela do cliente (na edição, o preço negociado fica).
+            let copia = false;
+            try {
+              copia = sessionStorage.getItem('novaVendaV2_copiaAtualizarPrecos') === '1';
+              sessionStorage.removeItem('novaVendaV2_copiaAtualizarPrecos');
+            } catch {}
+            if (copia) precosCopiaPendentesRef.current = String(cli.PRVENDA || cli.prvenda || '0');
           }
         })
         .catch(() => {});
@@ -602,6 +638,9 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     if (!user?.funcoes) return false;
     return user.funcoes.some((f: any) => (typeof f === 'string' ? f : f?.sigla) === 'MPV');
   }, [user]);
+  // Regra de preço: permissão do usuário + "Editar preço"/margens da tabela do cliente
+  const permPreco: PermissaoPreco = temMPV ? 'MPV' : temBPV ? 'BPV' : null;
+  const regraTabela = useRegraTabelaPreco(clienteSelecionado?.prvenda);
   const temTMO = useMemo(() => {
     if (!user?.funcoes) return false;
     return user.funcoes.some((f: any) => (typeof f === 'string' ? f : f?.sigla) === 'TMO');
@@ -1027,13 +1066,13 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     }
   }, [temPVO, prazoValidadeMax]);
 
-  const executarSalvarOrcamento = useCallback(async () => {
+  const executarSalvarOrcamento = useCallback(async (): Promise<{ ok: boolean; draft_id?: string; erro?: string }> => {
     setSalvarStep('montando');
     setSalvarMsg('Preparando os dados do orçamento...');
 
     const codcliSalvar = clienteSelecionado?.codcli || clienteSelecionado?.CODCLI || '';
-    if (!codcliSalvar) { setSalvarStep('erro'); setSalvarMsg('Selecione pelo menos um cliente.'); console.error('[SalvarOrc] clienteSelecionado:', clienteSelecionado); return; }
-    if (itensGrid.length === 0) { setSalvarStep('erro'); setSalvarMsg('Carrinho vazio.'); return; }
+    if (!codcliSalvar) { setSalvarStep('erro'); setSalvarMsg('Selecione pelo menos um cliente.'); console.error('[SalvarOrc] clienteSelecionado:', clienteSelecionado); return { ok: false, erro: 'Selecione pelo menos um cliente.' }; }
+    if (itensGrid.length === 0) { setSalvarStep('erro'); setSalvarMsg('Carrinho vazio.'); return { ok: false, erro: 'Carrinho vazio.' }; }
 
     try {
       const prazosPayload = prazosArray.map((p: any) => ({ data: p.dataVencimento, dia: Number(p.dias) }));
@@ -1079,7 +1118,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           codprod: it.codprod, ref: it.ref, descr: it.descr,
           qtd: it.qtd, quantidade: it.qtd, prunit: it.prunit, precoItemEditado: it.prunit,
           prvenda_original: it.prvenda_original, desconto: it.desconto_percentual || 0,
-          total_item: it.total_item, prcompra: it.prcompra || 0,
+          total_item: it.total_item, prcompra: it.prcompra || 0, custo: it.custo || 0,
           codmarca: it.codmarca || '', marca_nome: it.marca_nome || '', origem: it.origem || 'N',
           estoque: it.estoque || 0, arm_id: armId, ...(it.campos_fiscais || {}),
         })),
@@ -1096,15 +1135,17 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       });
       const data = await resp.json();
 
-      if (!resp.ok) { setSalvarStep('erro'); setSalvarMsg(data?.error || 'Falha ao salvar.'); return; }
+      if (!resp.ok) { setSalvarStep('erro'); setSalvarMsg(data?.error || 'Falha ao salvar.'); return { ok: false, erro: data?.error || 'Falha ao salvar.' }; }
 
       if (data?.draft_id) draftIdRef.current = data.draft_id;
       setSalvarResp(data);
       setSalvarStep('ok');
       setSalvarMsg('');
+      return { ok: true, draft_id: data?.draft_id ? String(data.draft_id) : undefined };
     } catch (err: any) {
       setSalvarStep('erro');
       setSalvarMsg(err?.message || 'Erro ao salvar orçamento');
+      return { ok: false, erro: err?.message || 'Erro ao salvar orçamento' };
     }
   }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, diasValidade]);
 
@@ -1125,7 +1166,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     try {
       const prazosPayload = prazosArray.map((p: any) => ({ data: p.dataVencimento, dia: Number(p.dias) }));
       const armId = Number(selectedArmazem?.value) || 1;
-      const temPrecoAbaixo = !temBPV && !temMPV && itensGrid.some(i => { const p = Number(i.prunit) || 0; const o = Number(i.prvenda_original) || 0; return o > 0 && p < o - 0.01; });
+      const temPrecoAbaixo = itensGrid.some(i => avaliarPreco(permPreco, regraTabela, itemParaRegra(i)).situacao === 'liberacao');
       const bloqueada = temPrecoAbaixo ? 'S' : '0';
 
       const payload = {
@@ -1210,7 +1251,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setEnvioStep('erro');
       setEnvioMsg(err?.response?.data?.error || err?.message || 'Erro ao finalizar venda');
     }
-  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, temBPV, temMPV]);
+  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, permPreco, regraTabela]);
 
   // ---------- Calcular impostos de um item ----------
   const calcularImpostoItem = useCallback(async (item: any) => {
@@ -1307,6 +1348,14 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     });
   }, [calcularImpostoItem]);
 
+  // Venda copiada: depois que o cliente foi completado, atualiza os preços pela tabela dele.
+  useEffect(() => {
+    const tipo = precosCopiaPendentesRef.current;
+    if (tipo === null || !clienteSelecionado?.cpfcgc) return;
+    precosCopiaPendentesRef.current = null;
+    atualizarPrecosCarrinho(tipo);
+  }, [clienteSelecionado, atualizarPrecosCarrinho]);
+
   const handleRemoverItem = useCallback((codprod: string) => {
     setItensGrid((prev) => prev.filter((r) => r.codprod !== codprod));
     toast({ title: `Item ${codprod} removido.` });
@@ -1320,6 +1369,16 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     const field = event.colDef.field;
     const rowIndex = event.rowIndex;
     if (rowIndex == null || !field) return;
+    // Regra de preço: abaixo do mínimo permitido volta para o mínimo (editar desativa a promoção)
+    let precoEditado = Math.max(Number(event.newValue) || 0, 0);
+    if (field === 'prunit' && event.data) {
+      const min = precoMinimoPermitido(permPreco, regraTabela, itemParaRegra({ ...event.data, promoAtiva: false }));
+      if (precoEditado < min - 0.005) {
+        const av = avaliarPreco(permPreco, regraTabela, { ...itemParaRegra({ ...event.data, promoAtiva: false }), preco: precoEditado });
+        toast({ title: `Preço ajustado para ${brl(min)}`, description: av.motivo, variant: 'destructive' });
+        precoEditado = min;
+      }
+    }
     setItensGrid((prev) => {
       const novos = [...prev];
       const row = { ...novos[rowIndex] };
@@ -1327,20 +1386,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       if (field === 'qtd') {
         row.qtd = Number(event.newValue) || 0;
       } else if (field === 'prunit') {
-        let novoPreco = Number(event.newValue) || 0;
-        // Nunca negativo
-        if (novoPreco < 0) novoPreco = 0;
-        // Regra de margem: sem MPV, corrige para o mínimo da margem
-        if (!temMPV) {
-          const prcompra = Number(row.prcompra) || 0;
-          const isImp = row.origem !== 'N';
-          const margemPerc = isImp ? 40 : 20;
-          const precoMinimo = prcompra > 0 ? prcompra * (1 + margemPerc / 100) : Number(row.prvenda_original) || 0;
-          if (precoMinimo > 0 && novoPreco < precoMinimo) {
-            novoPreco = precoMinimo;
-          }
-        }
-        row.prunit = novoPreco;
+        row.prunit = precoEditado;
       } else if (field === 'desconto_percentual') {
         row.desconto_percentual = Math.min(Math.max(Number(event.newValue) || 0, 0), 2);
       }
@@ -1366,11 +1412,8 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       const desc = Number(row.desconto_percentual) || 0;
       const precoEfetivo = row.prunit * (1 - desc / 100);
 
-      // Verificar margem: preço efetivo vs custo × (1 + margem%)
-      const prcompra = Number(row.prcompra) || 0;
-      const isImp = row.origem !== 'N';
-      const margemPerc = isImp ? 40 : 20;
-      const precoMinimo = prcompra > 0 ? prcompra * (1 + margemPerc / 100) : 0;
+      // Verificar margem: preço efetivo vs margem mínima da tabela do cliente
+      const precoMinimo = precoMargemMinima(regraTabela, Number(row.custo) || 0, (row.origem || 'N') === 'S') ?? 0;
 
       // Se preço efetivo ficou abaixo da margem, limitar o desconto
       if (precoMinimo > 0 && precoEfetivo < precoMinimo && desc > 0 && !temMPV) {
@@ -1391,13 +1434,13 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       const rowData = event.data;
       if (rowData) {
         const qtd = field === 'qtd' ? (Number(event.newValue) || 0) : rowData.qtd;
-        const prunit = field === 'prunit' ? (Number(event.newValue) || 0) : rowData.prunit;
+        const prunit = field === 'prunit' ? precoEditado : rowData.prunit;
         calcularImpostoItem({ ...rowData, qtd, prunit }).then(itemComImposto => {
           setItensGrid(prev => prev.map(r => r.codprod === rowData.codprod ? { ...r, impostos: itemComImposto.impostos, total_com_impostos: itemComImposto.total_com_impostos, campos_fiscais: itemComImposto.campos_fiscais } : r));
         });
       }
     }
-  }, [temMPV, clienteSelecionado, calcularImpostoItem]);
+  }, [temMPV, permPreco, regraTabela, toast, clienteSelecionado, calcularImpostoItem]);
 
   const ProdutoCellRenderer = useCallback((props: any) => {
     const d = props.data;
@@ -1562,6 +1605,69 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   }, [clienteSelecionado, totalVenda, fPagamento]);
 
   const clienteBloqueado = restricaoFinanceira?.passou === 'NOK';
+
+  // ---------- Solicitação de crédito ao Financeiro (migration 116) ----------
+  // Cliente com atraso / sem saldo para prazo: a venda vira orçamento e o vendedor pede o crédito.
+  // A aprovação cria um crédito temporário, que entra no saldo (buscarCliente) e no validarCredito.
+  const [solicitacaoCredito, setSolicitacaoCredito] = useState<SolicitacaoCredito | null>(null);
+  const [modalCreditoOpen, setModalCreditoOpen] = useState(false);
+  if (modalCreditoOpen) modaisAbertosRef.current = true; // atalhos da tela ficam parados com o modal aberto
+  const codcliCredito = String(clienteSelecionado?.codcli || clienteSelecionado?.CODCLI || '').trim();
+  const codcliCreditoRef = useRef('');
+  codcliCreditoRef.current = codcliCredito;
+  const situacaoCreditoAntRef = useRef<string | null>(null);
+
+  const carregarSolicitacaoCredito = useCallback(async (codcli: string) => {
+    try {
+      const r = await fetch(`/api/vendas/solicitacao-credito?codcli=${encodeURIComponent(codcli)}`);
+      const d = await r.json();
+      if (codcliCreditoRef.current !== codcli) return; // trocou de cliente no meio
+      setSolicitacaoCredito(d?.solicitacao || null);
+    } catch { /* sem aviso: só informativo */ }
+  }, []);
+
+  const recarregarSaldoCliente = useCallback(async (codcli: string) => {
+    try {
+      const res = await api.post('/api/vendas/postgresql/buscarCliente', { descricao: codcli, pagina: 0, tamanhoPagina: 1 });
+      const cli = (res.data?.data || [])[0];
+      if (!cli || String(cli.CODCLI || cli.codcli || '').trim() !== codcli) return;
+      const saldo = Number(cli.LIMITE_DISPONIVEL || cli.limite_disponivel || 0);
+      setClienteSelecionado((prev: any) => (prev && String(prev.codcli || '').trim() === codcli && Number(prev.saldo) !== saldo ? { ...prev, saldo } : prev));
+    } catch { /* mantém o saldo atual */ }
+  }, []);
+
+  useEffect(() => {
+    setSolicitacaoCredito(null);
+    situacaoCreditoAntRef.current = null;
+    if (codcliCredito) carregarSolicitacaoCredito(codcliCredito);
+  }, [codcliCredito, carregarSolicitacaoCredito]);
+
+  // Pendente: confere a cada 30 s se o Financeiro já respondeu
+  useEffect(() => {
+    if (solicitacaoCredito?.situacao !== 'PENDENTE' || !codcliCredito) return;
+    const t = setInterval(() => carregarSolicitacaoCredito(codcliCredito), 30000);
+    return () => clearInterval(t);
+  }, [solicitacaoCredito?.situacao, codcliCredito, carregarSolicitacaoCredito]);
+
+  // Aprovada: atualiza o saldo (o crédito temporário acabou de ser criado) e avisa
+  useEffect(() => {
+    const sit = solicitacaoCredito?.situacao || null;
+    const ant = situacaoCreditoAntRef.current;
+    situacaoCreditoAntRef.current = sit;
+    if (!solicitacaoCredito || !codcliCredito) return;
+    if (sit === 'APROVADA') {
+      recarregarSaldoCliente(codcliCredito);
+      if (ant === 'PENDENTE') {
+        toast({ title: 'Crédito aprovado pelo Financeiro', description: `R$ ${Number(solicitacaoCredito.valor_aprovado || 0).toFixed(2)} até ${String(solicitacaoCredito.validade || '').split('-').reverse().join('/')}. Já pode finalizar a venda.` });
+      }
+    } else if (sit === 'RECUSADA' && ant === 'PENDENTE') {
+      toast({ title: 'Solicitação de crédito recusada', description: solicitacaoCredito.resposta || '', variant: 'destructive' });
+    }
+  }, [solicitacaoCredito, codcliCredito, recarregarSaldoCliente, toast]);
+
+  const creditoAprovadoVigente = solicitacaoCredito?.situacao === 'APROVADA' && !!solicitacaoCredito.vigente;
+
+  // A solicitação vira UTILIZADA no servidor, quando a venda consome o crédito (finalizarVenda).
   const clienteTempAvista = useMemo(() => String(clienteSelecionado?.statusCli || '').trim() === '4', [clienteSelecionado]);
   const isClienteBalcao = useMemo(() => String(clienteSelecionado?.codcli || '').trim() === '99999', [clienteSelecionado]);
 
@@ -1731,30 +1837,53 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   const statusVenda = useMemo(() => {
     if (!clienteSelecionado || totalItens === 0) return 'RASCUNHO';
 
-    // Bloqueio financeiro: cliente com atraso ou sem crédito (cartão isenta)
-    if (!isCartaoCredito) {
+    // Bloqueio financeiro: cliente com atraso acima do permitido. Cartão e à vista isentam;
+    // crédito aprovado pelo Financeiro (ou temporário que cobre a venda: validarCredito OK) libera.
+    if (!isCartaoCredito && !isAvista && !creditoAprovadoVigente && restricaoFinanceira?.passou !== 'OK') {
       const diasAtraso = Number(clienteSelecionado.diasAtrasado || 0);
       const limAtraso = Number(clienteSelecionado.limiteAtraso || 0);
       if (diasAtraso > 0 && diasAtraso > limAtraso) return 'BLOQUEIO_FINANCEIRO';
     }
 
-    // Bloqueio por preço: sem BPV e sem MPV, algum item com preço abaixo da tabela
-    if (!temBPV && !temMPV) {
-      const temPrecoEditado = itensGrid.some(i => {
-        const prunit = Number(i.prunit) || 0;
-        const original = Number(i.prvenda_original) || 0;
-        return original > 0 && prunit < original - 0.01;
-      });
-      if (temPrecoEditado) return 'BLOQUEIO_PRECO';
-    }
+    // Bloqueio por preço: sem permissão, tabela "Editar preço" = S, preço reduzido até a margem
+    if (itensGrid.some(i => avaliarPreco(permPreco, regraTabela, itemParaRegra(i)).situacao === 'liberacao')) return 'BLOQUEIO_PRECO';
 
     return 'LIBERADA';
-  }, [clienteSelecionado, totalItens, itensGrid, temBPV, temMPV]);
+  }, [clienteSelecionado, totalItens, itensGrid, permPreco, regraTabela, isCartaoCredito, isAvista, creditoAprovadoVigente, restricaoFinanceira]);
+
+  // Solicitar crédito: atraso / sem saldo para prazo (o validarCredito recusa a prazo) e não é
+  // cliente balcão nem "somente à vista".
+  const restricaoDeCredito = restricaoFinanceira?.passou === 'NOK'
+    && ['Títulos Atrasados', 'Sem Crédito'].includes(String(restricaoFinanceira?.status || ''));
+  const atrasoAcimaPermitido = !!clienteSelecionado
+    && Number(clienteSelecionado.diasAtrasado || 0) > Math.max(Number(clienteSelecionado.limiteAtraso || 0), 0);
+  const semSaldoParaPrazo = totalVenda > 0 && saldoCliente < totalVenda;
+  const podeSolicitarCredito = !!clienteSelecionado && totalItens > 0 && totalVenda >= 30
+    && !isClienteBalcao && !avistaForcado
+    && (restricaoDeCredito || statusVenda === 'BLOQUEIO_FINANCEIRO' || semSaldoParaPrazo);
+  const temAtrasoParaCredito = restricaoFinanceira?.status === 'Títulos Atrasados' || (atrasoAcimaPermitido && !creditoAprovadoVigente);
+  const motivoCredito: MotivoCredito = temAtrasoParaCredito && semSaldoParaPrazo ? 'ATRASO_SALDO'
+    : temAtrasoParaCredito ? 'ATRASO' : 'SALDO';
+
+  // Item com preço que a regra não aceita (ex.: rascunho antigo, cliente trocado para tabela que não deixa reduzir)
+  const precoRecusado = useMemo(() => {
+    for (const i of itensGrid) {
+      const av = avaliarPreco(permPreco, regraTabela, itemParaRegra(i));
+      if (av.situacao === 'recusado') return `PREÇO NÃO PERMITIDO: ${i.ref || i.codprod} — ${av.motivo || ''}`.toUpperCase();
+    }
+    return null;
+  }, [itensGrid, permPreco, regraTabela]);
 
   // Mensagem de impedimento + disabled do botão — fonte única de verdade
   const MSG_BLOQUEIO_PRECO = 'PREÇO ABAIXO DA TABELA — SERÁ ENVIADA PARA ANÁLISE';
   const impedimentoVenda = useMemo(() => {
     if (!clienteSelecionado) return 'INFORME O CLIENTE';
+    if (clienteBloqueado && restricaoDeCredito && solicitacaoCredito?.situacao === 'PENDENTE') {
+      return `CRÉDITO SOLICITADO AO FINANCEIRO (Nº ${solicitacaoCredito.id}) — AGUARDANDO RESPOSTA`;
+    }
+    if (clienteBloqueado && restricaoDeCredito) {
+      return `${String(restricaoFinanceira?.status === 'Títulos Atrasados' ? 'CLIENTE COM TÍTULO EM ATRASO' : 'CRÉDITO INSUFICIENTE PARA PRAZO')} — SOLICITE CRÉDITO AO FINANCEIRO OU VENDA À VISTA / CARTÃO`;
+    }
     if (clienteBloqueado) return 'CLIENTE BLOQUEADO — CONSULTE O SETOR DE COBRANÇA';
     if (totalItens === 0) return 'ESCOLHA PRODUTOS!';
     if (totalVenda > 0 && totalVenda < 30) return 'VENDA MÍNIMA DE R$ 30,00';
@@ -1769,9 +1898,10 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     // sem prazo para cliente "Somente à vista".)
     if (isBoleto && prazoBloqueado) return `BOLETO NÃO PERMITIDO: ${prazoBloqueadoMsg || 'CLIENTE SOMENTE À VISTA'} — ESCOLHA OUTRA FORMA DE PAGAMENTO`;
     if (isBoleto && !prazo) return 'INFORME O PRAZO DO BOLETO';
+    if (precoRecusado) return precoRecusado;
     if (statusVenda === 'BLOQUEIO_PRECO') return MSG_BLOQUEIO_PRECO;
     return null;
-  }, [clienteSelecionado, clienteBloqueado, totalItens, totalVenda, isClienteBalcao, isAvista, isCartaoCredito, parcelasCartao, statusVenda, fPagamento, prazo, isBoleto, prazoBloqueado, prazoBloqueadoMsg]);
+  }, [clienteSelecionado, clienteBloqueado, totalItens, totalVenda, isClienteBalcao, isAvista, isCartaoCredito, parcelasCartao, statusVenda, fPagamento, prazo, isBoleto, prazoBloqueado, prazoBloqueadoMsg, precoRecusado, restricaoDeCredito, restricaoFinanceira, solicitacaoCredito]);
 
   // Só o bloqueio de preço deixa seguir (vira "Solicitar Desbloqueio"); qualquer outro
   // impedimento — inclusive forma de pagamento — trava os dois botões.
@@ -1942,7 +2072,24 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           ) : statusVenda === 'BLOQUEIO_FINANCEIRO' ? (
             <div className="px-4 py-2 bg-red-50 dark:bg-red-900/30 border-b border-red-200 dark:border-red-700 flex items-center gap-2">
               <AlertTriangle size={16} className="text-red-600 shrink-0" />
-              <span className="text-sm font-semibold text-red-800 dark:text-red-200">Cliente com restrição financeira — O cliente possui atraso acima do limite permitido. A venda será salva como orçamento com solicitação de crédito.</span>
+              <span className="text-sm font-semibold text-red-800 dark:text-red-200">Cliente com restrição financeira — O cliente possui atraso acima do limite permitido. Venda à vista / cartão, ou use “Solicitar Crédito”: a venda fica salva como orçamento e o pedido vai para o Financeiro.</span>
+            </div>
+          ) : null}
+          {solicitacaoCredito ? (
+            <div className={`px-4 py-1.5 border-b flex items-center gap-2 text-sm ${
+              solicitacaoCredito.situacao === 'PENDENTE' ? 'bg-sky-50 dark:bg-sky-900/30 border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200'
+              : solicitacaoCredito.situacao === 'APROVADA' ? 'bg-green-50 dark:bg-green-900/30 border-green-200 dark:border-green-800 text-green-800 dark:text-green-200'
+              : 'bg-red-50 dark:bg-red-900/30 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'}`}>
+              {solicitacaoCredito.situacao === 'PENDENTE' ? <Clock size={15} className="shrink-0" />
+                : solicitacaoCredito.situacao === 'APROVADA' ? <CheckCircle size={15} className="shrink-0" />
+                : <AlertTriangle size={15} className="shrink-0" />}
+              <span className="font-semibold">
+                {solicitacaoCredito.situacao === 'PENDENTE'
+                  ? `Crédito solicitado ao Financeiro (nº ${solicitacaoCredito.id}, R$ ${Number(solicitacaoCredito.valor_solicitado).toFixed(2)}${solicitacaoCredito.draft_id ? `, orçamento ${solicitacaoCredito.draft_id}` : ''}) — aguardando resposta.`
+                  : solicitacaoCredito.situacao === 'APROVADA'
+                    ? `Crédito aprovado pelo Financeiro: R$ ${Number(solicitacaoCredito.valor_aprovado || 0).toFixed(2)} até ${String(solicitacaoCredito.validade || '').split('-').reverse().join('/')}${solicitacaoCredito.resposta ? ` — ${solicitacaoCredito.resposta}` : ''}.`
+                    : `Solicitação de crédito nº ${solicitacaoCredito.id} recusada pelo Financeiro${solicitacaoCredito.resposta ? `: ${solicitacaoCredito.resposta}` : '.'}`}
+              </span>
             </div>
           ) : null}
 
@@ -2721,6 +2868,16 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                 >
                   Salvar Orçamento
                 </button>
+                {podeSolicitarCredito ? (
+                  <button
+                    onClick={() => setModalCreditoOpen(true)}
+                    title="Salva a venda como orçamento e pede a liberação de crédito ao Financeiro"
+                    className="px-4 py-1.5 text-xs font-bold rounded-md bg-red-600 hover:bg-red-700 text-white inline-flex items-center gap-1.5"
+                  >
+                    <Send size={13} />
+                    {solicitacaoCredito?.situacao === 'PENDENTE' ? 'Refazer Solicitação de Crédito' : 'Solicitar Crédito'}
+                  </button>
+                ) : null}
                 {statusVenda === 'BLOQUEIO_PRECO' ? (
                   <button
                     disabled={vendaBloqueada}
@@ -2847,6 +3004,31 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       </ContextMenuContent>
 
       {/* Modal Salvar Orçamento */}
+      <ModalSolicitarCredito
+        open={modalCreditoOpen}
+        onClose={() => setModalCreditoOpen(false)}
+        codcli={codcliCredito}
+        nomeCliente={String(clienteSelecionado?.nomefant || clienteSelecionado?.nome || '')}
+        totalVenda={totalVenda}
+        saldoCliente={saldoCliente}
+        diasAtraso={Number(clienteSelecionado?.diasAtrasado || 0)}
+        limiteAtraso={Number(clienteSelecionado?.limiteAtraso || 0)}
+        motivo={motivoCredito}
+        formaPagamento={fPagamento ? (opcoesFP.find(f => f.id === fPagamento)?.descricao || String(fPagamento)) : ''}
+        prazo={prazo || ''}
+        codvend={vendedorSel?.codigo ? String(vendedorSel.codigo) : null}
+        pendente={solicitacaoCredito?.situacao === 'PENDENTE' ? solicitacaoCredito : null}
+        salvarOrcamento={executarSalvarOrcamento}
+        onCriada={() => { if (codcliCredito) carregarSolicitacaoCredito(codcliCredito); }}
+        onConcluido={() => {
+          // Igual ao OK do "Salvar Orçamento": fecha a venda e volta à Central (orçamento "Aguardando crédito")
+          setModalCreditoOpen(false);
+          setSalvarOpen(false); setSalvarResp(null); setSalvarStep('validade');
+          vendaSalvaRef.current = true; try { Object.keys(sessionStorage).forEach(k => { if (k.startsWith('novaVendaV2_draft')) sessionStorage.removeItem(k); }); } catch {}
+          sessionStorage.removeItem('centralV2_modalAberto');
+          if (onSaved) onSaved();
+        }}
+      />
       {salvarOpen ? (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/40" onClick={() => { if (salvarStep === 'validade' || salvarStep === 'ok' || salvarStep === 'erro') { setSalvarOpen(false); setSalvarResp(null); setSalvarMsg(''); setSalvarStep('validade'); } }} />
@@ -3014,6 +3196,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         itensExistentes={itensGrid.map((i) => i.codprod)}
         armId={selectedArmazem?.value}
         tipoPreco={clienteSelecionado?.prvenda || '0'}
+        regraTabela={regraTabela}
       />
 
       {zoomProduto ? (

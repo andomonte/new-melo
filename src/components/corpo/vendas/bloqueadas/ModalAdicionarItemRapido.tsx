@@ -14,6 +14,14 @@ import api from '@/components/services/api';
 import ModalEquivalentes from './ModalEquivalentes';
 import ModalHistoricoProduto from './ModalHistoricoProduto';
 import Carregamento from '@/utils/carregamento';
+import {
+  avaliarPreco,
+  permissaoDasFuncoes,
+  precoMargemMinima,
+  precoMinimoPermitido,
+  regraPadrao,
+  type RegraTabela,
+} from '@/lib/vendas/regraPreco';
 
 interface ItemAdicionado {
   codprod: string;
@@ -26,6 +34,7 @@ interface ItemAdicionado {
   desconto_percentual: number;
   total_item: number;
   prcompra: number;
+  custo?: number; // R$ (dólar convertido) — regra de preço
   prcustoatual: number;
   margem: number;
   codmarca: string;
@@ -48,6 +57,8 @@ interface ModalAdicionarItemRapidoProps {
   itensExistentes: string[];
   armId?: string | number;
   tipoPreco?: string | number;
+  /** Regra da tabela do cliente (Editar preço + margens). Sem ela, a padrão do tipo. */
+  regraTabela?: RegraTabela;
 }
 
 const BATCH_SIZE = 50;
@@ -80,6 +91,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
   itensExistentes,
   armId,
   tipoPreco,
+  regraTabela,
 }) => {
   const { toast } = useToast();
   const { user } = useContext(AuthContext) as any;
@@ -91,6 +103,19 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
     if (!user?.funcoes) return false;
     return user.funcoes.some((f: any) => (typeof f === 'string' ? f : f?.sigla) === 'BPV');
   }, [user]);
+  const permPreco = useMemo(() => permissaoDasFuncoes(user?.funcoes), [user]);
+  const regra = useMemo(() => regraTabela ?? regraPadrao(Number(tipoPreco) || 0), [regraTabela, tipoPreco]);
+  /** Custo e mínimo permitido do produto da lista (regra de preço da venda). */
+  const precoRegra = useCallback((produto: any) => {
+    const precoTabela = Number(produto.prvenda) || 0;
+    const custo = Number(produto.custo) || 0;
+    const importado = (produto.dolar || 'N') === 'S';
+    return {
+      precoTabela, custo, importado,
+      minimo: precoMinimoPermitido(permPreco, regra, { precoTabela, custo, importado }),
+      margem: precoMargemMinima(regra, custo, importado) ?? 0,
+    };
+  }, [permPreco, regra]);
   const hasVDM = useMemo(() => {
     if (!user?.funcoes) return false;
     return user.funcoes.some((f: any) => (typeof f === 'string' ? f : f?.sigla) === 'VDM');
@@ -243,7 +268,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
         if (gpe === ultimoCodgpeRef.current) return;
         ultimoCodgpeRef.current = gpe;
         setLoadingEquiv(true);
-        api.post('/api/vendas/postgresql/produtoEquival', { CODGPE: gpe, PRVENDA: '0' })
+        api.post('/api/vendas/postgresql/produtoEquival', { CODGPE: gpe, PRVENDA: String(tipoPreco ?? '0') })
           .then(res => {
             const data = Array.isArray(res.data) ? res.data : res.data?.data || [];
             setEquivalentes(data.filter((e: any) => (e.CODPROD || e.codprod) !== produto.codprod));
@@ -268,7 +293,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
     }, 400);
 
     return () => { if (equivTimeoutRef.current) clearTimeout(equivTimeoutRef.current); };
-  }, [linhaSelecionada, listaProd]);
+  }, [linhaSelecionada, listaProd, tipoPreco]);
 
   // Ref dos filtros avançados para uso dentro de callbacks sem stale closure
   const filtrosAvancadosRef = useRef(filtrosAvancados);
@@ -310,6 +335,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
             estoque_disponivel: Number(p.QTDDISPONIVEL || p.qtddisponivel || p.estoque_disponivel || 0),
             prvenda: Number(p.PRECOVENDA || p.prvenda || p.precovenda || 0),
             prcompra: Number(p.PRCOMPRA || p.prcompra || 0),
+            custo: Number(p.CUSTO ?? p.custo ?? 0) || 0,
             prcustoatual: Number(p.prcustoatual || 0),
             dolar: p.DOLAR || p.dolar || 'N',
             codgpe: p.CODGPE || p.codgpe || '',
@@ -350,7 +376,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
       setLoadingMore(false);
       buscandoRef.current = false;
     }
-  }, [sortBy, sortDir, searchField]);
+  }, [sortBy, sortDir, searchField, tipoPreco, armId]); // tipoPreco/armId: senão a busca fica com a tabela de quando a tela abriu (sem cliente = 0)
 
   // Executar busca
   const executarBusca = useCallback((value: string) => {
@@ -447,14 +473,11 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
 
     const precoTabela = Number(produto.prvenda) || 0;
     let precoDigitado = precoPristineRef.current ? precoTabela : (parseInt(precoDigits || '0', 10) / 100) || precoTabela;
-    const prcompraVal = Number(produto.prcompra) || 0;
-    const isImportado = (produto.dolar || 'N') !== 'N';
-    const margemMinPerc = isImportado ? 40 : 20;
-    const precoMinimo = prcompraVal > 0 ? prcompraVal * (1 + margemMinPerc / 100) : 0;
-
-    if (!hasMPV && precoMinimo > 0 && precoDigitado < precoMinimo) {
-      precoDigitado = precoMinimo;
-      setAvisoInline(`Preço ajustado p/ margem ${margemMinPerc}%: R$ ${precoMinimo.toFixed(2)}`);
+    const rg = precoRegra(produto);
+    if (precoDigitado < rg.minimo - 0.005) {
+      const av = avaliarPreco(permPreco, regra, { precoTabela, preco: precoDigitado, custo: rg.custo, importado: rg.importado });
+      precoDigitado = rg.minimo;
+      setAvisoInline(`Preço ajustado: R$ ${rg.minimo.toFixed(2)} — ${av.motivo ?? ''}`);
     }
 
     const prunit = precoDigitado;
@@ -473,6 +496,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
       desconto_percentual: Math.round(descPerc * 100) / 100,
       total_item: prunit * qtd,
       prcompra,
+      custo: rg.custo,
       prcustoatual: Number(produto.prcustoatual) || 0,
       margem: Math.round(margem * 100) / 100,
       codmarca: produto.codmarca || '',
@@ -509,7 +533,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
       setLinhaSelecionada(nextIdx);
     }
     setTimeout(() => modalRef.current?.focus(), 100);
-  }, [listaProd, pedindoQtd, qtdInput, qtdPendInput, precoInput, hasMPV, naoGerarDemanda, onAdicionarItens, toast]);
+  }, [listaProd, pedindoQtd, qtdInput, qtdPendInput, precoInput, permPreco, regra, precoRegra, naoGerarDemanda, onAdicionarItens, toast]);
 
   // Abrir equivalentes do item selecionado
   const abrirEquivalentes = useCallback(() => {
@@ -1011,10 +1035,9 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                               <span className="text-[10px] text-gray-500">R$:</span>
                               {(() => {
                                 const pt = Number(produto.prvenda) || 0;
-                                const pc = Number(produto.prcompra) || 0;
-                                const isImp = (produto.dolar || 'N') !== 'N';
-                                const mmPerc = isImp ? 40 : 20;
-                                const pm = pc > 0 ? pc * (1 + mmPerc / 100) : 0;
+                                const rgp = precoRegra(produto);
+                                const pm = rgp.margem; // margem mínima (cor da borda)
+                                const pmin = rgp.minimo; // menor preço aceito para este vendedor
                                 const dig = parseFloat(String(precoInput).replace(',', '.')) || pt;
                                 const abaixoMin = pm > 0 && dig < pm;
                                 const abaixoTabela = dig < pt;
@@ -1036,11 +1059,12 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                                       onFocus={(ev) => ev.target.select()}
                                       onBlur={() => {
                                         const digitado = precoPristineRef.current ? pt : parseInt(precoDigits || '0', 10) / 100;
-                                        if (!hasMPV && pm > 0 && digitado < pm) {
-                                          setPrecoDigits(String(Math.round(pm * 100)));
+                                        if (digitado < pmin - 0.005) {
+                                          const av = avaliarPreco(permPreco, regra, { precoTabela: pt, preco: digitado, custo: rgp.custo, importado: rgp.importado });
+                                          setPrecoDigits(String(Math.round(pmin * 100)));
                                           precoPristineRef.current = false;
-                                          setPrecoInput(String(pm));
-                                          setAvisoInline(`Preço ajustado p/ margem ${mmPerc}%: R$ ${pm.toFixed(2)}`);
+                                          setPrecoInput(String(pmin));
+                                          setAvisoInline(`Preço ajustado: R$ ${pmin.toFixed(2)} — ${av.motivo ?? ''}`);
                                         } else {
                                           setPrecoInput(String(digitado));
                                           setAvisoInline('');
@@ -1139,7 +1163,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                                 <span className="text-[9px] text-gray-500 dark:text-gray-400 whitespace-nowrap">Não gerar demanda</span>
                               </label>
                               ) : null}
-                              {hasMPV && (() => { const pc = Number(produto.prcompra) || 0; const isImp = (produto.dolar || 'N') !== 'N'; const pm = pc > 0 ? pc * (1 + (isImp ? 40 : 20) / 100) : 0; const dig = parseFloat(String(precoInput).replace(',', '.')) || 0; return pm > 0 && dig < pm; })() ? <span className="text-[9px] text-emerald-600 font-bold">MPV</span> : null}
+                              {hasMPV && (() => { const pm = precoRegra(produto).margem; const dig = parseFloat(String(precoInput).replace(',', '.')) || 0; return pm > 0 && dig < pm; })() ? <span className="text-[9px] text-emerald-600 font-bold">MPV</span> : null}
                               {avisoInline ? <span className="text-[9px] font-semibold text-amber-600 dark:text-amber-400 ml-1">{avisoInline}</span> : null}
                               {adicionados.has(produto.codprod) ? (
                                 <button onClick={() => {

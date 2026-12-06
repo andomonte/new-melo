@@ -2,6 +2,7 @@
 // Replica a lógica exata: STATUS_CLIENTE + SEM_LIMITE_FINANCEIRO
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { avaliarCreditoNaVenda, creditoVigente } from '@/lib/vendas/creditoTemporario';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -42,16 +43,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const empRes = await client.query('SELECT uf FROM dadosempresa LIMIT 1');
     const ufEmpresa = String(empRes.rows[0]?.uf || 'AM').trim().toUpperCase();
 
-    // Crédito temporário
-    const credTmpRes = await client.query(
-      `SELECT COALESCE(SUM(GREATEST(limite - COALESCE(limite_usado, 0), 0)), 0) as credito_temp
-       FROM dbclien_creditotmp
-       WHERE codcli = $1
-         AND COALESCE(status, '') <> 'F'
-         AND datavencimento >= NOW()`,
-      [codcli],
-    );
-    const creditoTemp = Number(credTmpRes.rows[0]?.credito_temp || 0);
+    // Crédito temporário (lib/vendas/creditoTemporario): vale até o fim do dia do vencimento.
+    // TOTAL (Delphi): o crédito sozinho cobre a venda → libera atraso e falta de saldo.
+    // DIFERENCA: saldo normal + crédito cobrem a venda e o atraso fica liberado.
+    const cred = await creditoVigente(client, String(codcli));
+    const creditoTemp = cred?.disponivel || 0;
+    const avCredito = avaliarCreditoNaVenda(cred, limite - debito, valor);
 
     // Formas de pagamento que isentam verificação de crédito
     const fpNorm = fp.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -141,8 +138,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     if (temTituloAtrasado && !isentaCredito) {
       // Títulos atrasados bloqueiam venda a prazo, mas à vista/cartão pode vender
-      if (creditoTemp >= valor && valor > 0) {
-        // Passa — crédito temporário cobre
+      if (avCredito.liberaAtraso) {
+        // Passa — crédito temporário liberado pelo Financeiro
       } else {
         return res.status(200).json({
           passou: 'NOK',
@@ -156,14 +153,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // Crédito insuficiente (limite - debito < valor)
     // Só verifica se NÃO é à vista, cartão ou depósito
-    const saldoDisponivel = (limite - debito) + creditoTemp;
+    const saldoDisponivel = avCredito.saldoEfetivo;
 
     // Crédito insuficiente para venda a prazo
     if (!isentaCredito && valor > 0 && saldoDisponivel < valor) {
       const falta = valor - saldoDisponivel;
       return res.status(200).json({
         passou: 'NOK',
-        mensagem: `CRÉDITO INSUFICIENTE PARA VENDA A PRAZO. Limite disponível: R$ ${saldoDisponivel.toFixed(2)} | Total da venda: R$ ${valor.toFixed(2)} | Faltam: R$ ${falta.toFixed(2)}`,
+        mensagem: `${cred?.modo === 'TOTAL' && creditoTemp > 0 ? `CRÉDITO TEMPORÁRIO (R$ ${creditoTemp.toFixed(2)}) NÃO COBRE A VENDA. ` : ''}CRÉDITO INSUFICIENTE PARA VENDA A PRAZO. Limite disponível: R$ ${saldoDisponivel.toFixed(2)} | Total da venda: R$ ${valor.toFixed(2)} | Faltam: R$ ${falta.toFixed(2)}`,
         status: 'Sem Crédito',
         saldoDisponivel,
         creditoTemp,
@@ -184,6 +181,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       status: statusLabel,
       saldoDisponivel,
       creditoTemp,
+      creditoModo: cred?.modo || null,
       diasAtraso,
       claspgto,
     });

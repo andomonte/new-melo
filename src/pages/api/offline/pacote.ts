@@ -234,7 +234,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
              SELECT codcli, SUM(GREATEST(COALESCE(limite,0) - COALESCE(limite_usado,0), 0)) AS credito_tmp
                FROM dbclien_creditotmp
               WHERE codcli IN (SELECT codcli FROM c)
-                AND COALESCE(status,'') <> 'F' AND datavencimento >= NOW()
+                AND status = 'A' AND datavencimento::date >= CURRENT_DATE  -- vale até o fim do dia (lib/vendas/creditoTemporario)
               GROUP BY codcli
            ) ct ON ct.codcli = c.codcli
            LEFT JOIN (

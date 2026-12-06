@@ -1,6 +1,9 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { parseCookies } from 'nookies';
+import { historicoDescontos } from '@/lib/vendas/historicoDescontos';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { usuarioPossuiFuncao } from '@/lib/permissoes';
 
 /**
  * API para análise completa de uma venda bloqueada para liberação
@@ -106,7 +109,16 @@ export default async function handler(
 ) {
   // ---------- PATCH: Liberar ou Não Autorizar ----------
   if (req.method === 'PATCH') {
-    const { codvenda, resultado, usuario } = req.body;
+    const { codvenda, resultado } = req.body;
+    // Segurança: só quem tem a função DBV libera/recusa; o usuário gravado é o da sessão,
+    // nunca o que vem no corpo da requisição.
+    const usuario = getUserFromRequest(req)?.login_user_login?.trim() || '';
+    if (!usuario) {
+      return res.status(401).json({ error: 'Usuário não identificado.' });
+    }
+    if (!(await usuarioPossuiFuncao(req, 'DBV'))) {
+      return res.status(403).json({ error: 'Sem permissão para desbloquear vendas (função DBV).' });
+    }
     if (!codvenda || !resultado) {
       return res.status(400).json({ error: 'codvenda e resultado são obrigatórios' });
     }
@@ -118,9 +130,18 @@ export default async function handler(
 
       // Buscar dados da venda para atualização do débito
       const vendaInfo = await client.query(
-        'SELECT codcli, total FROM dbvenda WHERE codvenda = $1',
+        'SELECT codcli, total, status FROM dbvenda WHERE codvenda = $1 FOR UPDATE',
         [codvenda],
       );
+      if (!vendaInfo.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Venda não encontrada.' });
+      }
+      // Só venda bloqueada pode ser liberada ou recusada (evita cancelar/estornar venda já liberada ou faturada).
+      if (vendaInfo.rows[0].status !== 'B') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Esta venda não está bloqueada (já foi analisada por outra pessoa?).' });
+      }
       const vendaCodcli = vendaInfo.rows[0]?.codcli;
       const vendaTotal = Number(vendaInfo.rows[0]?.total || 0);
 
@@ -234,8 +255,11 @@ export default async function handler(
         v.limite as venda_limite,
         v.codvend,
         v.tele,
-        (SELECT COALESCE(u.nomeusr, vv.codvend, '') FROM dbvvend vv LEFT JOIN dbusuario u ON vv.codvend = u.codusr WHERE vv.codvenda = v.codvenda AND COALESCE(vv.operador, 'N') = 'N' LIMIT 1) as vendedor_nome,
-        (SELECT COALESCE(u.nomeusr, vv.codvend, '') FROM dbvvend vv LEFT JOIN dbusuario u ON vv.codvend = u.codusr WHERE vv.codvenda = v.codvenda AND vv.operador = 'S' LIMIT 1) as operador_nome
+        -- vendedor/operador: código em dbvvend, nome em dbvend (antes buscava em dbusuario e não achava)
+        COALESCE((SELECT vv.codvend FROM dbvvend vv WHERE vv.codvenda = v.codvenda AND COALESCE(vv.operador, 'N') = 'N' LIMIT 1), v.codvend) as vendedor_cod,
+        (SELECT d.nome FROM dbvend d WHERE d.codvend = COALESCE((SELECT vv.codvend FROM dbvvend vv WHERE vv.codvenda = v.codvenda AND COALESCE(vv.operador, 'N') = 'N' LIMIT 1), v.codvend)) as vendedor_nome,
+        (SELECT vv.codvend FROM dbvvend vv WHERE vv.codvenda = v.codvenda AND vv.operador = 'S' LIMIT 1) as operador_cod,
+        (SELECT d.nome FROM dbvvend vv JOIN dbvend d ON d.codvend = vv.codvend WHERE vv.codvenda = v.codvenda AND vv.operador = 'S' LIMIT 1) as operador_nome
       FROM dbvenda v
       WHERE v.codvenda = $1
     `;
@@ -256,7 +280,11 @@ export default async function handler(
         COALESCE(p.aplic_extendida, p.descr) as descr,
         i.qtd,
         i.prunit,
-        COALESCE(p.prvenda, i.prunit) as prvenda_original,
+        -- preço da TABELA DO CLIENTE (antes: dbprod.prvenda = ZFM)
+        COALESCE((SELECT MAX(f."PRECOVENDA") FROM dbformacaoprvenda f
+                   WHERE f."CODPROD" = i.codprod AND f."PRECOVENDA" > 0
+                     AND f."TIPOPRECO"::int::text = (SELECT NULLIF(btrim(c.prvenda), '') FROM dbclien c WHERE c.codcli = $2)),
+                 p.prvenda, i.prunit) as prvenda_original,
         COALESCE(i.desconto, 0) as desconto_valor,
         COALESCE(i.prcompra, p.prcompra, 0) as prcompra_raw,
         COALESCE(p.prcustoatual, 0) as prcustoatual,
@@ -290,7 +318,7 @@ export default async function handler(
         WHERE al.codvenda = i.codvenda AND ali.codprod = i.codprod AND ali.acao = 'ADICIONAR'
       ) THEN 0 ELSE 1 END, i.codprod
     `;
-    const resultItens = await client.query(queryItens, [codvenda]);
+    const resultItens = await client.query(queryItens, [codvenda, codcli]);
 
     const itens: ItemVendaAnalise[] = resultItens.rows.map((item) => {
       const qtd = Number(item.qtd) || 0;
@@ -620,8 +648,14 @@ export default async function handler(
       cliente_ativo: clienteAtivo,
     };
 
+    // 9. Histórico de descontos do vendedor e do cliente (12 meses)
+    const vendedorCod = String(venda.vendedor_cod || '').trim();
+    const histVendedor = await historicoDescontos(client, 'vendedor', vendedorCod, codvenda);
+    const histCliente = await historicoDescontos(client, 'cliente', codcli, codvenda);
+
     // Retornar resposta completa
     return res.status(200).json({
+      historico_descontos: { meses: 12, vendedor: histVendedor, cliente: histCliente },
       venda: {
         codvenda: venda.codvenda,
         nrovenda: venda.nrovenda,
@@ -633,7 +667,9 @@ export default async function handler(
         obs: venda.obs,
         obsfat: venda.obsfat,
         codvend: venda.codvend,
+        vendedor_cod: vendedorCod,
         vendedor_nome: venda.vendedor_nome || '',
+        operador_cod: venda.operador_cod || '',
         operador_nome: venda.operador_nome || '',
       },
       itens,

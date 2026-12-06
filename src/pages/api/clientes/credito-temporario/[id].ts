@@ -1,10 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
+import { getUserFromRequest } from '@/lib/authHelper';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { cancelarCredito, podeLiberarCredito } from '@/lib/vendas/creditoTemporario';
 
 /**
- * Crédito Temporário - operações por registro (id).
+ * Crédito Temporário - operações por registro (id). Exige CLI_FIN ou CLI_FIN_RES.
+ * Alteração e cancelamento ficam em dbclien_creditotmpaud (como no Delphi).
  *
  * DELETE -> cancela o crédito (status='C', igual ao Delphi)
  * PATCH  -> altera limite e/ou data de vencimento
@@ -25,32 +28,33 @@ export default async function handler(
   if (!idNum) {
     return res.status(400).json({ error: 'ID inválido.' });
   }
+  if (req.method !== 'DELETE' && req.method !== 'PATCH') {
+    res.setHeader('Allow', ['DELETE', 'PATCH']);
+    return res.status(405).json({ error: 'Método não permitido' });
+  }
+  if (!(await podeLiberarCredito(req))) {
+    return res.status(403).json({ error: 'Sem permissão para alterar crédito temporário (função CLI_FIN ou CLI_FIN_RES).' });
+  }
+  const usuario = getUserFromRequest(req)?.login_user_login?.trim() || '';
 
   const pool = await getPgPoolPorNomeFilial(filial);
+  const client = await pool.connect();
 
-  // ---------- CANCELAR ----------
-  if (req.method === 'DELETE') {
-    try {
-      const result = await pool.query(
-        "UPDATE dbclien_creditotmp SET status = 'C' WHERE id = $1 AND status = 'A' RETURNING id",
-        [idNum],
-      );
-      if (result.rows.length === 0) {
+  try {
+    // ---------- CANCELAR ----------
+    if (req.method === 'DELETE') {
+      await client.query('BEGIN');
+      const ok = await cancelarCredito(client, idNum, usuario);
+      await client.query(ok ? 'COMMIT' : 'ROLLBACK');
+      if (!ok) {
         return res
           .status(404)
           .json({ error: 'Não existe crédito temporário ativo a ser removido.' });
       }
       return res.status(200).json({ ok: true, id: idNum });
-    } catch (error: any) {
-      console.error('Erro ao remover crédito temporário:', error.message);
-      return res
-        .status(500)
-        .json({ error: 'Erro ao remover crédito temporário', detail: error.message });
     }
-  }
 
-  // ---------- ALTERAR ----------
-  if (req.method === 'PATCH') {
+    // ---------- ALTERAR ----------
     const { limite, datavencimento } = req.body || {};
     const sets: string[] = [];
     const values: any[] = [];
@@ -66,14 +70,13 @@ export default async function handler(
     }
 
     if (datavencimento) {
-      const venc = new Date(`${String(datavencimento).slice(0, 10)}T00:00:00`);
-      const hoje = new Date();
-      hoje.setHours(0, 0, 0, 0);
-      if (isNaN(venc.getTime()) || venc < hoje) {
+      const venc = String(datavencimento).slice(0, 10);
+      const dt = await client.query('SELECT $1::date >= CURRENT_DATE AS ok', [venc]).catch(() => null);
+      if (!dt?.rows[0]?.ok) {
         return res.status(400).json({ error: 'Data de vencimento incorreta.' });
       }
-      sets.push(`datavencimento = $${i++}`);
-      values.push(venc);
+      sets.push(`datavencimento = $${i++}::timestamp`);
+      values.push(`${venc} 00:00:00`);
     }
 
     if (sets.length === 0) {
@@ -81,27 +84,40 @@ export default async function handler(
     }
 
     values.push(idNum);
-    try {
-      const result = await pool.query(
-        `UPDATE dbclien_creditotmp SET ${sets.join(', ')}
-          WHERE id = $${i} AND status = 'A'
-          RETURNING id, codcli, data, datavencimento, limite, limite_usado, status`,
-        values,
-      );
-      if (result.rows.length === 0) {
-        return res
-          .status(404)
-          .json({ error: 'Crédito temporário ativo não encontrado.' });
-      }
-      return res.status(200).json(serializeBigInt(result.rows[0]));
-    } catch (error: any) {
-      console.error('Erro ao alterar crédito temporário:', error.message);
+    await client.query('BEGIN');
+    const antes = await client.query(
+      `SELECT id, codcli, datavencimento, limite, limite_usado, modo FROM dbclien_creditotmp WHERE id = $1 AND status = 'A' FOR UPDATE`,
+      [idNum],
+    );
+    if (!antes.rows.length) {
+      await client.query('ROLLBACK');
       return res
-        .status(500)
-        .json({ error: 'Erro ao alterar crédito temporário', detail: error.message });
+        .status(404)
+        .json({ error: 'Crédito temporário ativo não encontrado.' });
     }
+    const result = await client.query(
+      `UPDATE dbclien_creditotmp SET ${sets.join(', ')}
+        WHERE id = $${i} AND status = 'A'
+        RETURNING id, codcli, data, datavencimento, limite, limite_usado, status, modo`,
+      values,
+    );
+    const a = antes.rows[0];
+    const d = result.rows[0];
+    await client.query(
+      `INSERT INTO dbclien_creditotmpaud
+         (credito_id, codcli, usuario, acao, datavencimento, limite, modo, datavencimentoant, limiteant, limite_usadoant, modoant, status, origem)
+       VALUES ($1, $2, $3, 'ALTERADO', $4, $5, $6, $7, $8, $9, $10, 'A', 'Tela Crédito Temporário')`,
+      [a.id, a.codcli, usuario.slice(0, 30), d.datavencimento, d.limite, d.modo, a.datavencimento, a.limite, a.limite_usado, a.modo],
+    );
+    await client.query('COMMIT');
+    return res.status(200).json(serializeBigInt(d));
+  } catch (error: any) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('Erro no crédito temporário:', error.message);
+    return res
+      .status(500)
+      .json({ error: 'Erro no crédito temporário', detail: error.message });
+  } finally {
+    client.release();
   }
-
-  res.setHeader('Allow', ['DELETE', 'PATCH']);
-  return res.status(405).json({ error: 'Método não permitido' });
 }

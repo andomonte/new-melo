@@ -123,14 +123,125 @@ interface AnaliseData {
     obs: string;
     obsfat: string;
     codvend: string;
+    vendedor_cod?: string;
+    vendedor_nome?: string;
+    operador_cod?: string;
+    operador_nome?: string;
   };
   itens: ItemVenda[];
   cliente: AnaliseCliente;
+  historico_descontos?: { meses: number; vendedor: HistoricoDescontos; cliente: HistoricoDescontos };
   resumo_desconto: {
     total_desconto: number;
     percentual_medio: number;
     maior_desconto_percentual: number;
   };
+}
+
+interface HistoricoDescontos {
+  vendas: number;
+  vendas_com_desconto: number;
+  percentual_vendas_com_desconto: number;
+  desconto_total: number;
+  desconto_medio: number;
+  maior_desconto: number;
+  bloqueadas: number;
+  liberadas: number;
+  nao_autorizadas: number;
+  reducoes_registradas: number;
+  ultimas: { codvenda: string; data: string | null; nome: string; total: number; desconto: number; percentual: number }[];
+}
+
+const fmtR$ = (v: number) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmtPct = (v: number) => `${(Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+
+/** Linha-resumo do histórico de descontos (vendedor ou cliente) no topo da análise. */
+function ResumoDescontos({ titulo, h, onVer }: { titulo: string; h?: HistoricoDescontos; onVer: () => void }) {
+  if (!h) return null;
+  const decisoes = h.liberadas + h.nao_autorizadas;
+  return (
+    <button
+      type="button"
+      onClick={onVer}
+      title="F6 - Ver histórico de descontos"
+      className="flex-1 text-left bg-white dark:bg-zinc-900 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 hover:border-blue-400 text-xs text-gray-700 dark:text-gray-300"
+    >
+      <span className="font-semibold text-gray-900 dark:text-gray-100">{titulo}</span>
+      {h.vendas === 0 ? (
+        <span className="ml-2 text-gray-400">sem vendas no período</span>
+      ) : (
+        <>
+          <span className="ml-2">
+            desconto em <b className={h.percentual_vendas_com_desconto >= 50 ? 'text-red-600' : h.percentual_vendas_com_desconto >= 20 ? 'text-orange-600' : 'text-green-700'}>
+              {h.vendas_com_desconto} de {h.vendas}
+            </b> vendas ({fmtPct(h.percentual_vendas_com_desconto)})
+          </span>
+          {h.vendas_com_desconto > 0 ? (
+            <span className="ml-2">· médio <b>{fmtPct(h.desconto_medio)}</b> · maior {fmtPct(h.maior_desconto)} · total {fmtR$(h.desconto_total)}</span>
+          ) : null}
+          {decisoes > 0 ? (
+            <span className="ml-2">· liberações: <b className="text-green-700">{h.liberadas}</b> liberadas, <b className="text-red-600">{h.nao_autorizadas}</b> não autorizadas</span>
+          ) : null}
+        </>
+      )}
+    </button>
+  );
+}
+
+function TabelaDescontos({ titulo, colunaNome, h }: { titulo: string; colunaNome: string; h?: HistoricoDescontos }) {
+  if (!h) return null;
+  const cards: [string, string][] = [
+    ['Vendas no período', String(h.vendas)],
+    ['Com desconto', `${h.vendas_com_desconto} (${fmtPct(h.percentual_vendas_com_desconto)})`],
+    ['Desconto médio', fmtPct(h.desconto_medio)],
+    ['Maior desconto', fmtPct(h.maior_desconto)],
+    ['Total concedido', fmtR$(h.desconto_total)],
+    ['Bloqueadas / Liberadas / Não aut.', `${h.bloqueadas} / ${h.liberadas} / ${h.nao_autorizadas}`],
+  ];
+  return (
+    <div className="space-y-2">
+      <h4 className="text-sm font-bold text-gray-800 dark:text-gray-100">{titulo}</h4>
+      <div className="grid grid-cols-3 gap-2">
+        {cards.map(([k, v]) => (
+          <div key={k} className="bg-gray-50 dark:bg-zinc-800 rounded-lg p-2">
+            <p className="text-[10px] text-gray-500">{k}</p>
+            <p className="text-sm font-bold text-gray-800 dark:text-gray-200">{v}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-gray-500">Últimas vendas com desconto</p>
+      {h.ultimas.length === 0 ? (
+        <p className="text-gray-500 text-center py-4 text-sm">Nenhuma venda com desconto no período.</p>
+      ) : (
+        <div className="overflow-auto max-h-64">
+          <table className="min-w-full divide-y divide-gray-200 dark:divide-zinc-700 text-xs">
+            <thead className="bg-gray-50 dark:bg-zinc-800 sticky top-0">
+              <tr>
+                <th className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">Venda</th>
+                <th className="px-2 py-1.5 text-center font-medium text-gray-500 uppercase">Data</th>
+                <th className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">{colunaNome}</th>
+                <th className="px-2 py-1.5 text-right font-medium text-gray-500 uppercase">Total</th>
+                <th className="px-2 py-1.5 text-right font-medium text-gray-500 uppercase">Desconto</th>
+                <th className="px-2 py-1.5 text-right font-medium text-gray-500 uppercase">%</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200 dark:divide-zinc-700">
+              {h.ultimas.map((u) => (
+                <tr key={u.codvenda}>
+                  <td className="px-2 py-1 text-gray-700 dark:text-gray-300">{u.codvenda}</td>
+                  <td className="px-2 py-1 text-center text-gray-700 dark:text-gray-300">{u.data ? new Date(u.data).toLocaleDateString('pt-BR') : '-'}</td>
+                  <td className="px-2 py-1 text-gray-700 dark:text-gray-300 truncate max-w-[180px]">{u.nome || '-'}</td>
+                  <td className="px-2 py-1 text-right text-gray-700 dark:text-gray-300">{fmtR$(u.total)}</td>
+                  <td className="px-2 py-1 text-right text-orange-600">{fmtR$(u.desconto)}</td>
+                  <td className="px-2 py-1 text-right font-semibold text-orange-600">{fmtPct(u.percentual)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface ModalAnaliseLiberacaoProps {
@@ -183,6 +294,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
   const [modalFinanceiro, setModalFinanceiro] = useState(false);
   const [modalHistorico, setModalHistorico] = useState(false);
   const [modalAlertas, setModalAlertas] = useState(false);
+  const [modalDescontos, setModalDescontos] = useState(false);
 
   const [modalEquivalentes, setModalEquivalentes] = useState(false);
   const [produtoEquivalente, setProdutoEquivalente] = useState<any>(null);
@@ -380,7 +492,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
   ], []);
 
   // ---------- Sync ref de modais abertos ----------
-  modaisAbertosRef.current = modalCliente || modalFinanceiro || modalHistorico || modalAlertas || !!zoomProduto || modalEquivalentes || modalHistProduto || confirmNaoAutorizar;
+  modaisAbertosRef.current = modalCliente || modalFinanceiro || modalHistorico || modalAlertas || modalDescontos || !!zoomProduto || modalEquivalentes || modalHistProduto || confirmNaoAutorizar;
 
   const restaurarFocoGrid = useCallback(() => {
     setTimeout(() => {
@@ -460,6 +572,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
       else if (e.key === 'F3') { e.preventDefault(); setModalFinanceiro(true); }
       else if (e.key === 'F4') { e.preventDefault(); setModalHistorico(true); }
       else if (e.key === 'F5') { e.preventDefault(); setModalAlertas(true); }
+      else if (e.key === 'F6') { e.preventDefault(); setModalDescontos(true); }
       else if (e.key === 'F9') {
         e.preventDefault(); e.stopImmediatePropagation();
         // Mesma lógica do zoom: focado no grid OU ultimaCelulaRef
@@ -570,7 +683,10 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
                     <div className="flex items-center gap-4 mt-1 text-sm text-gray-700 dark:text-gray-300">
                       <span><b>Cliente:</b> {data.cliente.codcli} - {data.cliente.nomefant || data.cliente.nome}</span>
                       <span><b>Data:</b> {formatDate(data.venda.data)}</span>
-                      <span><b>{data.venda.operador_nome ? 'Operador' : 'Vendedor'}:</b> {data.venda.operador_nome || data.venda.vendedor_nome || data.venda.codvend}</span>
+                      <span><b>Vendedor:</b> {[data.venda.vendedor_cod || data.venda.codvend, data.venda.vendedor_nome].filter(Boolean).join(' - ') || '-'}</span>
+                      {data.venda.operador_cod || data.venda.operador_nome ? (
+                        <span><b>Operador:</b> {[data.venda.operador_cod, data.venda.operador_nome].filter(Boolean).join(' - ')}</span>
+                      ) : null}
                       {data.cliente.cpfcgc ? <span><b>CNPJ/CPF:</b> {data.cliente.cpfcgc}</span> : null}
                       <span className={data.cliente.limite_disponivel > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}>
                         <b>Limite Disp.:</b> {formatCurrency(data.cliente.limite_disponivel)}
@@ -648,6 +764,20 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
                       ) : null}
                     </div>
                   </div>
+                  {data.historico_descontos ? (
+                    <div className="flex gap-3 mt-2">
+                      <ResumoDescontos
+                        titulo={`Vendedor ${data.venda.vendedor_nome || data.venda.vendedor_cod || ''} (${data.historico_descontos.meses} meses):`}
+                        h={data.historico_descontos.vendedor}
+                        onVer={() => setModalDescontos(true)}
+                      />
+                      <ResumoDescontos
+                        titulo={`Cliente (${data.historico_descontos.meses} meses):`}
+                        h={data.historico_descontos.cliente}
+                        onVer={() => setModalDescontos(true)}
+                      />
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Grid de itens (ocupa todo o espaço restante) */}
@@ -662,7 +792,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
                     <div className="flex items-center gap-3">
                       <span className="text-[10px] text-gray-400 dark:text-gray-500 flex items-center gap-1">
                         <Keyboard size={11} />
-                        F2 Cliente | F3 Financeiro | F4 Histórico | F5 Alertas | F9 Equiv. | F10 Hist. Produto | Ctrl+Z Zoom | Esc
+                        F2 Cliente | F3 Financeiro | F4 Histórico | F5 Alertas | F6 Descontos | F9 Equiv. | F10 Hist. Produto | Ctrl+Z Zoom | Esc
                       </span>
                       <button
                         onClick={() => setConfirmNaoAutorizar(true)}
@@ -1184,6 +1314,43 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+      ) : null}
+
+      {/* ========== Modal: Histórico de Descontos (F6) ========== */}
+      {data && modalDescontos && data.historico_descontos ? (
+        <div className="fixed inset-0 z-[60] bg-black/40 flex justify-center items-center p-8">
+          <div className="bg-white dark:bg-zinc-900 rounded-lg shadow-xl w-full max-w-6xl max-h-[85vh] flex flex-col">
+            <div className="flex justify-between items-center px-5 py-3 border-b border-gray-200 dark:border-zinc-700">
+              <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
+                <DollarSign size={18} /> Histórico de Descontos — últimos {data.historico_descontos.meses} meses
+              </h3>
+              <button onClick={() => setModalDescontos(false)} className="p-1 rounded hover:bg-gray-100 dark:hover:bg-zinc-700 text-gray-500">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <TabelaDescontos
+                titulo={`Vendedor: ${[data.venda.vendedor_cod, data.venda.vendedor_nome].filter(Boolean).join(' - ') || '-'}`}
+                colunaNome="Cliente"
+                h={data.historico_descontos.vendedor}
+              />
+              <TabelaDescontos
+                titulo={`Cliente: ${data.cliente.codcli} - ${data.cliente.nomefant || data.cliente.nome}`}
+                colunaNome="Vendedor"
+                h={data.historico_descontos.cliente}
+              />
+            </div>
+            <div className="px-5 py-2 border-t border-gray-200 dark:border-zinc-700 flex justify-between items-center gap-4">
+              <p className="text-[11px] text-gray-500">
+                Desconto = preço vendido abaixo do preço da tabela do cliente. Nas vendas antigas a comparação é com o preço
+                ATUAL da tabela (o item não guardava o preço da época); a partir de agora cada redução fica gravada com o preço do momento.
+              </p>
+              <button onClick={() => setModalDescontos(false)} className="px-4 py-1.5 text-sm rounded-lg border border-gray-300 dark:border-zinc-600 hover:bg-gray-50 dark:hover:bg-zinc-700 shrink-0">
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {/* ========== Modal: Pontos de Atenção ========== */}

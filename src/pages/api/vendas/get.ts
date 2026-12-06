@@ -514,7 +514,11 @@ async function queryOnlyDrafts(
         FROM jsonb_array_elements(COALESCE(d."payload"->'itens','[]'::jsonb)) i
       )                           AS "total",
       CASE WHEN d."tipo" = 'E' THEN 'SALVA2' ELSE 'SALVA' END AS "tipoOrigem",
-      d."label"
+      d."label",
+      -- Solicitação de crédito ao Financeiro feita com este orçamento (migration 116)
+      (SELECT s."situacao" FROM "vda_solicitacao_credito" s
+        WHERE s."draft_id" = CAST(d."draft_id" AS text) AND s."situacao" <> 'CANCELADA'
+        ORDER BY s."criado_em" DESC LIMIT 1) AS "credito_situacao"
     FROM "dbvenda_draft" d
     ${whereObj.where}
     ${orderSql ?? `ORDER BY d."updated_at" DESC, "codvenda" DESC`}
@@ -559,7 +563,11 @@ async function queryDraftsRaw(
         FROM jsonb_array_elements(COALESCE(d."payload"->'itens','[]'::jsonb)) i
       )                           AS "total",
       CASE WHEN d."tipo" = 'E' THEN 'SALVA2' ELSE 'SALVA' END AS "tipoOrigem",
-      d."label"
+      d."label",
+      -- Solicitação de crédito ao Financeiro feita com este orçamento (migration 116)
+      (SELECT s."situacao" FROM "vda_solicitacao_credito" s
+        WHERE s."draft_id" = CAST(d."draft_id" AS text) AND s."situacao" <> 'CANCELADA'
+        ORDER BY s."criado_em" DESC LIMIT 1) AS "credito_situacao"
     FROM "dbvenda_draft" d
     ${whereObj.where}
   `;

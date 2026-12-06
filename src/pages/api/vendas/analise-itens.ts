@@ -1,5 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { usuarioPossuiFuncao } from '@/lib/permissoes';
 
 /**
  * API para gerenciar itens de uma venda na análise de liberação.
@@ -48,12 +50,20 @@ async function getStatusVenda(client: any, codvenda: string): Promise<string | n
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Segurança: alterar itens na análise é do desbloqueio de venda (DBV); o usuário vem da sessão.
+  const sessao = getUserFromRequest(req)?.login_user_login?.trim() || '';
+  if (req.method === 'POST' || req.method === 'DELETE') {
+    if (!sessao) return res.status(401).json({ error: 'Usuário não identificado.' });
+    if (!(await usuarioPossuiFuncao(req, 'DBV'))) {
+      return res.status(403).json({ error: 'Sem permissão para alterar itens da venda em análise (função DBV).' });
+    }
+  }
   const pool = await getPgPoolFilial(req);
   const client = await pool.connect();
 
   try {
     if (req.method === 'POST') {
-      const { codvenda, codprod, qtd, prunit, prcompra, ref, descr, usuario } = req.body;
+      const { codvenda, codprod, qtd, prunit, prcompra, ref, descr } = req.body;
       if (!codvenda || !codprod) {
         return res.status(400).json({ error: 'codvenda e codprod são obrigatórios' });
       }
@@ -70,7 +80,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const quantidade = Number(qtd) || 1;
       const valorUnitario = Number(prunit) || 0;
       const custoCompra = Number(prcompra) || 0;
-      const user = usuario || 'SISTEMA';
+      const user = sessao;
 
       // Buscar ou criar análise
       const idAnalise = await getOrCreateAnalise(client, codvenda, user);
@@ -248,7 +258,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (req.method === 'DELETE') {
-      const { codvenda, codprod, usuario } = req.body;
+      const { codvenda, codprod } = req.body;
       if (!codvenda || !codprod) {
         return res.status(400).json({ error: 'codvenda e codprod são obrigatórios' });
       }
@@ -261,7 +271,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         });
       }
 
-      const user = usuario || 'SISTEMA';
+      const user = sessao;
       const idAnalise = await getOrCreateAnalise(client, codvenda, user);
 
       // Buscar dados antes de deletar

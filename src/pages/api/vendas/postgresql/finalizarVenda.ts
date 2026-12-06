@@ -2,6 +2,16 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { usuarioPossuiFuncao } from '@/lib/permissoes';
+import { consumirCredito, formaIsentaCredito } from '@/lib/vendas/creditoTemporario';
+import { marcarUtilizada } from '@/lib/vendas/solicitacaoCredito';
+import type { PermissaoPreco } from '@/lib/vendas/regraPreco';
+import {
+  conferirPrecosVenda,
+  mensagemRecusados,
+  registrarExcecoesPreco,
+} from '@/lib/vendas/regraPrecoServidor';
 
 /* ------------------------------------------------
  * Logger
@@ -852,6 +862,31 @@ export default async function handler(
     const pgPool = await getPgPoolPorNomeFilial(filial);
     pgClient = await pgPool.connect();
 
+    // Regra de preço (etapa 2 "Alteração Vendas"): confere cada item contra a tabela do cliente.
+    // Recusa o que a permissão do usuário não deixa; força liberação quando a regra exige.
+    const permissao: PermissaoPreco = (await usuarioPossuiFuncao(req, 'MPV'))
+      ? 'MPV'
+      : (await usuarioPossuiFuncao(req, 'BPV'))
+        ? 'BPV'
+        : null;
+    const conferencia = await conferirPrecosVenda(pgClient, h.codcli, body.itens as any[], permissao);
+    if (conferencia.recusados.length) {
+      log('preços recusados:', conferencia.recusados.map((c) => `${c.codprod} ${c.preco} (${c.avaliacao.motivo})`));
+      return res.status(400).json({
+        ok: false,
+        error: mensagemRecusados(conferencia),
+        recusados: conferencia.recusados.map((c) => ({
+          codprod: c.codprod, ref: c.ref, preco: c.preco, precoTabela: c.avaliacao.referencia,
+          precoMinimo: c.avaliacao.precoMinimo, motivo: c.avaliacao.motivo,
+        })),
+        traceId,
+      });
+    }
+    if (conferencia.liberacao && h.bloqueada !== 'S' && h.bloqueada !== '1') {
+      log('preço abaixo da tabela sem permissão → venda vai para liberação');
+      h.bloqueada = 'S';
+    }
+
     // Transação
     await pgClient.query('BEGIN');
 
@@ -908,6 +943,7 @@ export default async function handler(
     // POSTGRES
     await insertPgVenda(pgClient, ids, hPg, status, total, empresaData, filialTz);
     await insertPgItensAndStock(pgClient, ids, itensComImpostos);
+    await registrarExcecoesPreco(pgClient, ids.codvenda, conferencia, getUserFromRequest(req)?.login_user_login || String(h.codusr || ''));
     await insertPgPrazos(pgClient, ids.codvenda, body.prazos);
     await insertPgServImp(pgClient, ids, h, total, armForPrint);
 
@@ -922,6 +958,21 @@ export default async function handler(
         h.draft_id,
       ]);
       log('Draft excluído da tabela venda_draft:', h.draft_id);
+    }
+
+    // Crédito temporário: venda a prazo consome o crédito do cliente (como VENDAS.Inc_ItVenda
+    // no Delphi) — antes de somar o débito, para saber o saldo normal que a venda encontrou.
+    if (!formaIsentaCredito(h.formaPagamento || hPg.obsfat)) {
+      const cli = await pgClient.query(
+        'SELECT COALESCE(limite, 0) - COALESCE(debito, 0) AS saldo FROM dbclien WHERE codcli = $1',
+        [h.codcli],
+      );
+      const consumo = await consumirCredito(pgClient, String(h.codcli), total, Number(cli.rows[0]?.saldo || 0));
+      if (consumo) {
+        log('crédito temporário consumido:', JSON.stringify(consumo));
+        const temSolic = await pgClient.query(`SELECT to_regclass('vda_solicitacao_credito') IS NOT NULL AS ok`);
+        if (temSolic.rows[0]?.ok) await marcarUtilizada(pgClient, String(h.codcli), ids.codvenda);
+      }
     }
 
     // Incrementar débito do cliente
