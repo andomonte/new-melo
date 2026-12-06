@@ -4,10 +4,6 @@ import Carregamento from '@/utils/carregamento';
 import {
   ShoppingBag,
   LayoutDashboardIcon,
-  CheckCircle,
-  FileCheck,
-  Tv,
-  Printer,
   DiamondPlusIcon,
   BadgeDollarSignIcon,
   BoxesIcon,
@@ -15,40 +11,27 @@ import {
   ChartLineIcon,
   CircleDollarSignIcon,
   CogIcon,
-  GroupIcon,
   HandCoinsIcon,
   HandshakeIcon,
-  HexagonIcon,
   LandmarkIcon,
   ListCheckIcon,
   LockIcon,
   ShieldIcon,
   ShoppingBasketIcon,
-  SquareUserRoundIcon,
   Monitor,
   UserCheckIcon,
-  WalletIcon,
   WarehouseIcon,
-  Plus,
   Warehouse,
   Briefcase,
   LayoutDashboard,
   LockOpenIcon,
   Package,
-  FileText,
-  Search,
   PackageCheck,
-  MapPin,
   BookText,
   Upload,
-  ListCheck,
-  CreditCardIcon,
   UploadIcon,
   FileTextIcon,
-  Calculator,
-  RotateCcw,
-  TrendingUpIcon,
-  CalendarClock,
+  Truck,
 } from 'lucide-react';
 import {
   LiaFileInvoiceSolid,
@@ -82,6 +65,7 @@ import FormaPgtoPage from '../corpo/admin/cadastro/formaPgto';
 import LocacoesProdutoPage from '../corpo/admin/cadastro/locacoes';
 import TipoOperacaoFiscalPage from '../corpo/admin/cadastro/tipoOperacaoFiscal';
 import FormacaoPrecoVendaPage from '../corpo/admin/cadastro/formacao-preco';
+import TabelasPrecoPage from '../corpo/admin/cadastro/tabelasPreco';
 import LocaisPage from '../corpo/admin/cadastro/locais';
 //import CalculadoraTributariaManual from '@/components/corpo/admin/calculadora/CalculadoraTributariaManual';
 
@@ -150,7 +134,8 @@ const UnidadesMeloMain = lazy(() => import('@/components/corpo/comprador/Unidade
 
 // Relatórios / Config / Acessos / Estoque
 import Estoque from '@/components/corpo/admin/estoque';
-import { MENU_RELATORIOS_GERENCIAIS } from '@/components/corpo/relatorios/gerenciais';
+import { MENU_RELATORIOS_POR_GRUPO } from '@/components/corpo/relatorios/gerenciais';
+import { GRUPOS_RELATORIOS } from '@/lib/relatorios/gerenciais/catalogo';
 import Parametros from '@/components/corpo/admin/configuracoes/parametros';
 import Funcoes from '@/components/corpo/admin/controleAcesso/funcoes';
 import Filiais from '@/components/corpo/admin/controleAcesso/filiais';
@@ -179,6 +164,17 @@ import ArqOperadorCaixa from '../corpo/admin/financeiro/arquivos/operadorCaixa';
 import ArqServicos from '../corpo/admin/financeiro/arquivos/servicos';
 import { useAlertaDevolucoes } from '../corpo/comprador/Devolucao/useAlertaDevolucoes';
 
+
+// Ícone de cada grupo do menu Relatórios.
+const ICONE_GRUPO_RELATORIO: Record<string, React.ComponentType<any>> = {
+  Vendas: ShoppingBasketIcon,
+  Faturamento: LiaFileInvoiceDollarSolid,
+  'Vendedores e Comissão': HandCoinsIcon,
+  'Extratos de Produto': FileTextIcon,
+  Estoque: WarehouseIcon,
+  Compras: ShoppingBag,
+  Marcas: ChartLineIcon,
+};
 
 export const menus = [
   {
@@ -226,176 +222,158 @@ export const menus = [
         href: '',
         icon: DiamondPlusIcon,
         corpo: '',
+        // Agrupado em 05/12/2026 (3º nível). Os hrefs NÃO mudam: a permissão de tela (tb_telas) é por href.
         subItems: [
-          // Unidades de "Entrega em"/"Destinado para" das compras. Mantém o href
-          // /compras/unidades: a permissão de tela (tb_telas) é por href.
           {
-            name: 'Unidades Melo',
-            icon: WarehouseIcon,
-            href: '/compras/unidades',
-            corpo: UnidadesMeloMain,
-          },
-          {
-            name: 'Dados Empresa',
-            href: '/admin/cadastros/dadosEmpresa',
-            icon: Briefcase,
-            corpo: DadosEmpresa,
-          },
-          {
-            name: 'Clientes',
-            href: '/admin/cadastros/clientes',
+            name: 'Pessoas',
             icon: HandshakeIcon,
-            corpo: Clientes,
-          },
-          {
-            name: 'Fornecedores',
-            href: '/admin/cadastros/fornecedores',
-            icon: Building2Icon,
-            corpo: Fornecedores,
-          },
-          {
-            name: 'Transportadoras',
-            href: '/admin/cadastros/transportadora',
-            icon: Building2Icon,
-            corpo: TransportadorasPage,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Clientes', href: '/admin/cadastros/clientes', corpo: Clientes },
+              { name: 'Fornecedores', href: '/admin/cadastros/fornecedores', corpo: Fornecedores },
+              { name: 'Transportadoras', href: '/admin/cadastros/transportadora', corpo: TransportadorasPage },
+              { name: 'Vendedores', href: '/admin/cadastros/vendedores', corpo: Vendedores },
+            ],
           },
           {
             name: 'Produtos',
-            href: '/admin/cadastros/produtos',
             icon: BoxesIcon,
-            corpo: Produtos,
+            hasSubmenu: true,
+            subMenuItems: [
+              // Produtos primeiro (mais usado); o resto em ordem alfabética.
+              { name: 'Produtos', href: '/admin/cadastros/produtos', corpo: Produtos },
+              { name: 'Consulta de Preços', href: '/admin/cadastros/preco', corpo: FormacaoPrecoVendaPage },
+              { name: 'Grupo de Produtos', href: '/admin/cadastros/grupoDeProdutos', corpo: GrupoDeProdutos },
+              { name: 'Grupos de Função', href: '/admin/cadastros/gruposFuncao', corpo: GruposFuncao },
+              { name: 'Marcas', href: '/admin/cadastros/marcas', corpo: Marcas },
+              { name: 'Referência de Fábrica', href: '/admin/cadastros/refFabrica', corpo: RefFabrica },
+              { name: 'Tabelas de Preço', href: '/admin/cadastros/tabelasPreco', corpo: TabelasPrecoPage },
+            ],
           },
           {
-            name: 'Crédito Temporário',
-            href: '/admin/cadastros/creditoTemporario',
-            icon: CreditCardIcon,
-            corpo: CreditoTemporario,
-          },
-          {
-            name: 'Vendedores',
-            href: '/admin/cadastros/vendedores',
-            icon: SquareUserRoundIcon,
-            corpo: Vendedores,
-          },
-          {
-            name: 'CFOP',
-            href: '/admin/cadastros/cfop',
-            icon: ListCheckIcon,
-            corpo: CfopPage,
-          },
-          {
-            name: 'Operadoras de Cartão',
-            href: '/admin/cadastros/operadoras',
-            icon: ListCheckIcon,
-            corpo: OperadorasPage,
-          },
-          {
-            name: 'Forma de Pagamento',
-            href: '/admin/cadastros/formaPgto',
-            icon: WalletIcon,
-            corpo: FormaPgtoPage,
-          },
-          {
-            name: 'Locações do Produto',
-            href: '/admin/cadastros/locacoes',
-            icon: MapPin,
-            corpo: LocacoesProdutoPage,
-          },
-          {
-            name: 'Tipos de Operação Fiscal',
-            href: '/admin/cadastros/tiposOperacaoFiscal',
-            icon: Calculator,
-            corpo: TipoOperacaoFiscalPage,
-          },
-          {
-            name: 'Preços',
-            href: '/admin/cadastros/preco',
-            icon: ListCheckIcon,
-            corpo: FormacaoPrecoVendaPage,
-          },
-          {
-            name: 'Locais',
-            href: '/admin/cadastros/locais',
-            icon: MapPin,
-            corpo: LocaisPage,
-          },
-          {
-            name: 'Marcas',
-            href: '/admin/cadastros/marcas',
-            icon: HexagonIcon,
-            corpo: Marcas,
-          },
-          {
-            name: 'Grupo de produtos',
-            href: '/admin/cadastros/grupoDeProdutos',
-            icon: GroupIcon,
-            corpo: GrupoDeProdutos,
-          },
-          {
-            name: 'Grupos de Função',
-            href: '/admin/cadastros/gruposFuncao',
-            icon: GroupIcon,
-            corpo: GruposFuncao,
-          },
-          {
-            name: 'Classificação Fiscal',
-            href: '/admin/cadastros/classificacaoFiscal',
-            icon: FileTextIcon,
-            corpo: ClassificacaoFiscal,
-          },
-          {
-            name: 'Referência de Fábrica',
-            href: '/admin/cadastros/refFabrica',
-            icon: BoxesIcon,
-            corpo: RefFabrica,
-          },
-          {
-            name: 'Informativos',
-            href: '/admin/cadastros/informativos',
-            icon: HexagonIcon,
-            corpo: Informativos,
-          },
-          {
-            name: 'Armazens',
-            href: '/admin/cadastros/armazens',
+            name: 'Estoque',
             icon: Warehouse,
-            corpo: Armazens,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Armazéns', href: '/admin/cadastros/armazens', corpo: Armazens },
+              { name: 'Locais', href: '/admin/cadastros/locais', corpo: LocaisPage },
+              { name: 'Locações do Produto', href: '/admin/cadastros/locacoes', corpo: LocacoesProdutoPage },
+            ],
           },
           {
-            name: 'Bancos e Contas',
-            href: '/admin/cadastros/bancos',
+            name: 'Fiscal',
+            icon: FileTextIcon,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'CFOP', href: '/admin/cadastros/cfop', corpo: CfopPage },
+              { name: 'Classificação Fiscal', href: '/admin/cadastros/classificacaoFiscal', corpo: ClassificacaoFiscal },
+              { name: 'Tipos de Operação Fiscal', href: '/admin/cadastros/tiposOperacaoFiscal', corpo: TipoOperacaoFiscalPage },
+            ],
+          },
+          {
+            name: 'Financeiro',
             icon: LandmarkIcon,
-            corpo: BancosContas,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Bancos e Contas', href: '/admin/cadastros/bancos', corpo: BancosContas },
+              { name: 'Conta Financeira', href: '/admin/cadastros/contaFinanceira', corpo: ContaFinanceira },
+              { name: 'Forma de Pagamento', href: '/admin/cadastros/formaPgto', corpo: FormaPgtoPage },
+              { name: 'Forma de Recebimento', href: '/admin/cadastros/formaPagamento', corpo: FormaPagamento },
+              { name: 'Operadoras de Cartão', href: '/admin/cadastros/operadoras', corpo: OperadorasPage },
+            ],
           },
+          // Unidades Melo = unidades de "Entrega em"/"Destinado para" das compras (href /compras/unidades).
           {
-            name: 'Conta Financeira',
-            href: '/admin/cadastros/contaFinanceira',
-            icon: WalletIcon,
-            corpo: ContaFinanceira,
-          },
-          {
-            name: 'Forma de Recebimento',
-            href: '/admin/cadastros/formaPagamento',
-            icon: BadgeDollarSignIcon,
-            corpo: FormaPagamento,
-          },
-
-          {
-            name: 'Configuração SMTP',
-            href: '/admin/cadastros/smtp',
-            icon: CogIcon,
-            corpo: SMTPList,
+            name: 'Empresa',
+            icon: Briefcase,
+            hasSubmenu: true,
+            subMenuItems: [
+              // Dados Empresa primeiro (principal); o resto em ordem alfabética.
+              { name: 'Dados Empresa', href: '/admin/cadastros/dadosEmpresa', corpo: DadosEmpresa },
+              { name: 'Configuração SMTP', href: '/admin/cadastros/smtp', corpo: SMTPList },
+              { name: 'Informativos', href: '/admin/cadastros/informativos', corpo: Informativos },
+              { name: 'Unidades Melo', href: '/compras/unidades', corpo: UnidadesMeloMain },
+            ],
           },
         ],
       },
 
       // ======= FINANCEIRO =======
+      // Agrupado em 06/12/2026 (3º nível, como o Cadastro). Os hrefs NÃO mudam: a permissão
+      // de tela (tb_telas) é por href, e cada grupo só mostra as telas que o perfil pode ver.
       {
         name: 'Financeiro',
         href: '',
         icon: BadgeDollarSignIcon,
         corpo: '',
         subItems: [
+          {
+            name: 'Dashboard',
+            href: '/admin/financeiro/dashboard',
+            icon: ChartLineIcon,
+            corpo: DashboardFinanceiro,
+          },
+          {
+            name: 'Contas a Receber',
+            icon: HandCoinsIcon,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Contas a Receber', href: '/admin/financeiro/contasAReceber', corpo: ContasAReceber },
+              // Mesmo href de antes (era Cadastro › Pessoas): o acesso dos perfis não muda.
+              { name: 'Crédito Temporário', href: '/admin/cadastros/creditoTemporario', corpo: CreditoTemporario },
+              { name: 'Previsto x Recebido (Atrasados)', href: '/admin/previstoRecebido', corpo: PrevistoRecebido },
+              { name: 'Relatório de Cartão', href: '/admin/financeiro/relatorio-cartao', corpo: RelatorioConciliacaoCartao },
+              // CNAB 400: gera remessa e importa retorno de cobrança
+              { name: 'Remessa de Cobrança', href: '/admin/financeiro/remessa', corpo: RemessaEquifax },
+            ],
+          },
+          {
+            name: 'Contas a Pagar',
+            icon: LandmarkIcon,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Contas a Pagar', href: '/admin/financeiro/contasAPagar', corpo: ContasAPagar },
+              { name: 'Comissão de Vendedor', href: '/admin/financeiro/comissao', corpo: RelatorioComissao },
+              // roteiro docs/saldo-fornecedor/roteiro-adiantamento-nfe-credito.md (fase 4)
+              { name: 'Crédito de Fornecedor', href: '/admin/financeiro/creditoFornecedor', corpo: CreditoFornecedor },
+              // gera o título a pagar do frete
+              { name: 'Nota de Conhecimento', href: '/admin/financeiro/faturar', corpo: Faturar },
+            ],
+          },
+          {
+            name: 'Caixa e Bancos',
+            icon: TbCashRegister,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Caixa', href: '/admin/financeiro/caixa', corpo: Caixa },
+              { name: 'Fluxo de Caixa', href: '/admin/fluxoCaixa', corpo: FluxoCaixa },
+              { name: 'Movimento Diário do Caixa', href: '/admin/caixaDiario', corpo: CaixaDiario },
+            ],
+          },
+          {
+            // Como no Delphi (Financeiro › Faturamento). Era menu próprio até 06/12/2026.
+            name: 'Faturamento',
+            icon: LiaFileInvoiceDollarSolid,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Consultar Faturas', href: '/faturamento/consultaFatura', corpo: ConsultaFaturasPage },
+              { name: 'Novo Faturamento', href: '/faturamento/novoFaturamento', corpo: NovoFaturamento },
+              { name: 'Histórico de NF', href: '/faturamento/historicoNF', corpo: HistoricoNF },
+              // Delphi: Financeiro › Faturamento › Devolução. A NF de devolução de compra é
+              // emitida daqui; o path continua /compras/devolucao (permissões em tb_telas).
+              { name: 'Devolução', href: '/compras/devolucao', corpo: DevolucaoMain },
+            ],
+          },
+          {
+            // NFS-e (no Delphi: Financeiro > Nota Fiscal de Serviço > Prestado / Tomado)
+            name: 'Notas de Serviço',
+            icon: LiaFileInvoiceSolid,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Prestadas', href: '/admin/financeiro/notasServico', corpo: NotasServico },
+              { name: 'Tomadas', href: '/admin/financeiro/notasServicoTomadas', corpo: NotasServicoTomadas },
+            ],
+          },
           {
             // Espelha "Financeiro > Arquivos" do Delphi, na mesma ordem
             // (o separador do menu Delphi fica entre UF e Bancos Centrais).
@@ -450,104 +428,6 @@ export const menus = [
               },
             ],
           },
-          {
-            name: 'Dashboard',
-            href: '/admin/financeiro/dashboard',
-            icon: ChartLineIcon,
-            corpo: DashboardFinanceiro,
-          },
-          {
-            name: 'Fluxo de Caixa',
-            href: '/admin/fluxoCaixa',
-            icon: TrendingUpIcon,
-            corpo: FluxoCaixa,
-          },
-          {
-            name: 'Movimento Diário do Caixa',
-            href: '/admin/caixaDiario',
-            icon: WalletIcon,
-            corpo: CaixaDiario,
-          },
-          {
-            name: 'Previsto x Recebido (Atrasados)',
-            href: '/admin/previstoRecebido',
-            icon: CalendarClock,
-            corpo: PrevistoRecebido,
-          },
-          {
-            name: 'Contas a Pagar',
-            href: '/admin/financeiro/contasAPagar',
-            icon: LandmarkIcon,
-            corpo: ContasAPagar,
-          },
-          {
-            // roteiro docs/saldo-fornecedor/roteiro-adiantamento-nfe-credito.md (fase 4)
-            name: 'Crédito de Fornecedor',
-            href: '/admin/financeiro/creditoFornecedor',
-            icon: WalletIcon,
-            corpo: CreditoFornecedor,
-          },
-          {
-            // NFS-e (no Delphi: Financeiro > Nota Fiscal de Serviço > Prestado / Tomado)
-            name: 'Notas de Serviço',
-            icon: LiaFileInvoiceSolid,
-            hasSubmenu: true,
-            subMenuItems: [
-              {
-                name: 'Prestadas',
-                href: '/admin/financeiro/notasServico',
-                corpo: NotasServico,
-              },
-              {
-                name: 'Tomadas',
-                href: '/admin/financeiro/notasServicoTomadas',
-                corpo: NotasServicoTomadas,
-              },
-            ],
-          },
-          {
-            name: 'Contas a Receber',
-            href: '/admin/financeiro/contasAReceber',
-            icon: HandCoinsIcon,
-            corpo: ContasAReceber,
-          },
-          {
-            name: 'Caixa',
-            href: '/admin/financeiro/caixa',
-            icon: TbCashRegister,
-            corpo: Caixa,
-          },
-              {
-            name: 'Relatório Cartao',
-            href: '/admin/financeiro/relatorio-cartao',
-            icon: FileTextIcon,
-            corpo: RelatorioConciliacaoCartao,
-          },
-          {
-            name: 'Comissão de Vendedor',
-            href: '/admin/financeiro/comissao',
-            icon: HandCoinsIcon,
-            corpo: RelatorioComissao,
-          },
-          {
-            name: 'Nota de Conhecimento',
-            href: '/admin/financeiro/faturar',
-            icon: ListCheck,
-            corpo: Faturar,
-          },
-          {
-            name: 'Transferência',
-            href: '/admin/financeiro/transferencia',
-            icon: WalletIcon,
-            corpo: Transferencia,
-          },
-          {
-            name: 'Remessa',
-            href: '/admin/financeiro/remessa',
-            icon: BadgeDollarSignIcon,
-            corpo: RemessaEquifax,
-          },
-         
         ],
       },
 
@@ -597,7 +477,9 @@ export const menus = [
         ],
       },
 
-      // ======= COMPRAS (do segundo arquivo) =======
+      // ======= COMPRAS =======
+      // Agrupado em 06/12/2026 (3º nível). Os hrefs NÃO mudam: a permissão de tela é por href.
+      // Recebimento de Nota e Alocação foram para Estoque › Chegada de Mercadoria.
       {
         name: 'Compras',
         icon: ShoppingBag,
@@ -611,82 +493,45 @@ export const menus = [
             corpo: DashBoardCompras,
           },
           {
-            name: 'Requisições de Compra',
-            href: '/compras/requisicoes-compra',
+            name: 'Pedidos',
             icon: ListCheckIcon,
-            corpo: RequisicoesCompra,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Requisições de Compra', href: '/compras/requisicoes-compra', corpo: RequisicoesCompra },
+              { name: 'Ordem de Compra', href: '/compras/ordens-compra', corpo: ComprasTabManagerOrdens },
+              { name: 'Histórico de Compras', href: '/comprador/historicoCompra', corpo: HistoricoCompra },
+            ],
           },
           {
-            name: 'Ordem de Compra',
-            href: '/compras/ordens-compra',
-            icon: FileCheck,
-            corpo: ComprasTabManagerOrdens,
-          },
-          {
-            name: 'Histórico de Compras',
-            href: '/comprador/historicoCompra',
-            icon: LiaFileInvoiceSolid,
-            corpo: HistoricoCompra,
-          },
-          {
-            name: 'Entradas',
-            href: '/compras/entradas',
+            name: 'Entrada de Nota',
             icon: Package,
-            corpo: EntradasMain,
-          },
-          {
-            name: 'Entrada por XML de NFe',
-            icon: FileText,
-            href: '/compras/entrada-xml/importar-nfe',
-            corpo: EntradaXmlMain,
-          },
-          {
-            name: 'Entrada por XML de Embarque',
-            icon: FileText,
-            href: '/compras/entrada-xml/embarque',
-            corpo: EmbarqueXmlMain,
-          },
-          {
-            name: 'Embarque',
-            icon: FileText,
-            href: '/compras/embarque',
-            corpo: EmbarqueOrigemMain,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Entrada por XML de NFe', href: '/compras/entrada-xml/importar-nfe', corpo: EntradaXmlMain },
+              { name: 'Entradas', href: '/compras/entradas', corpo: EntradasMain },
+              // Como no Delphi (Operação de compra › Transferencia, FrmTransfVenda): parte de uma
+              // entrada e distribui os itens para as filiais (gera a venda de transferência).
+              { name: 'Transferência', href: '/admin/financeiro/transferencia', corpo: Transferencia },
+            ],
           },
           {
             name: 'Importação',
             icon: CircleDollarSignIcon,
-            href: '/compras/importacao',
-            corpo: ImportacaoMain,
-          },
-          {
-            name: 'Gerar Entrada (Importação)',
-            icon: PackageCheck,
-            href: '/compras/importacao/gerar-entrada',
-            corpo: GerarEntradaImportacaoMain,
-          },
-          {
-            name: 'Recebimento',
-            href: '/entrada/recebimento',
-            icon: PackageCheck,
-            corpo: RecebimentoEntradaPage,
-            // abre /entrada/recebimento/<codigo da filial logada> em nova aba
-            linkFilial: '/entrada/recebimento',
-          },
-          {
-            name: 'Alocação',
-            href: '/alocacao',
-            icon: MapPin,
-            corpo: AlocacaoPage,
-            // abre /alocacao/<codigo da filial logada> em nova aba
-            linkFilial: '/alocacao',
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Importação (DI)', href: '/compras/importacao', corpo: ImportacaoMain },
+              { name: 'Gerar Entrada (Importação)', href: '/compras/importacao/gerar-entrada', corpo: GerarEntradaImportacaoMain },
+              { name: 'Embarque', href: '/compras/embarque', corpo: EmbarqueOrigemMain },
+              { name: 'Entrada por XML de Embarque', href: '/compras/entrada-xml/embarque', corpo: EmbarqueXmlMain },
+            ],
           },
         ],
       },
 
       // ======= ESTOQUE =======
-      // Os itens mantêm o href antigo (de Vendas) porque a permissão de tela é
-      // pelo href. Tela TV, Conferência e Separação abrem, em nova aba, a tela
-      // solta da FILIAL LOGADA (linkFilial + código: /tv/1 = MANAUS).
+      // Agrupado em 06/12/2026: a chegada de mercadoria (compras) separada da expedição (vendas).
+      // Os itens mantêm o href antigo porque a permissão de tela é pelo href. Os que têm
+      // linkFilial abrem, em nova aba, a tela solta da FILIAL LOGADA (/tv/1 = MANAUS).
       {
         name: 'Estoque',
         icon: WarehouseIcon,
@@ -700,37 +545,27 @@ export const menus = [
             corpo: Estoque,
           },
           {
-            name: 'Tela TV',
-            href: '/vendas/operacional/tv',
-            icon: Tv,
-            corpo: TelaTVPage,
-            linkFilial: '/tv',
-          },
-          {
-            name: 'Conferência',
-            href: '/vendas/conferencia',
-            icon: CheckCircle,
-            corpo: ConferenciaPage,
-            linkFilial: '/conferencia-estacao',
-          },
-          {
-            name: 'Separação',
-            href: '/vendas/separacao',
+            // Mercadoria que chega das compras: recebe a nota e guarda no endereço.
+            name: 'Chegada de Mercadoria',
             icon: PackageCheck,
-            corpo: SeparacaoPage,
-            linkFilial: '/separacao-estacao',
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Recebimento de Nota', href: '/entrada/recebimento', corpo: RecebimentoEntradaPage, linkFilial: '/entrada/recebimento' },
+              { name: 'Alocação', href: '/alocacao', corpo: AlocacaoPage, linkFilial: '/alocacao' },
+            ],
           },
           {
-            name: 'Recebimento',
-            href: '/vendas/operacional/recebimento',
-            icon: Printer,
-            corpo: TelaRecebimentoPage,
-          },
-          {
-            name: 'Pedidos Conferidos',
-            href: '/vendas/conferidos',
-            icon: FileCheck,
-            corpo: TelaFinalizarPage,
+            // Pedidos de venda: fila de impressão → separação → conferência → finalizar.
+            name: 'Expedição de Vendas',
+            icon: Truck,
+            hasSubmenu: true,
+            subMenuItems: [
+              { name: 'Recebimento de Pedidos', href: '/vendas/operacional/recebimento', corpo: TelaRecebimentoPage },
+              { name: 'Separação', href: '/vendas/separacao', corpo: SeparacaoPage, linkFilial: '/separacao-estacao' },
+              { name: 'Conferência', href: '/vendas/conferencia', corpo: ConferenciaPage, linkFilial: '/conferencia-estacao' },
+              { name: 'Pedidos Conferidos', href: '/vendas/conferidos', corpo: TelaFinalizarPage },
+              { name: 'Tela TV', href: '/vendas/operacional/tv', corpo: TelaTVPage, linkFilial: '/tv' },
+            ],
           },
         ],
       },
@@ -740,15 +575,14 @@ export const menus = [
         icon: ChartLineIcon,
         href: '',
         corpo: '',
-        subItems: [
-          {
-            // Relatórios › Gerenciais — mesma ordem do Delphi (src/lib/relatorios/gerenciais/catalogo.ts)
-            name: 'Gerenciais',
-            icon: ChartLineIcon,
-            hasSubmenu: true,
-            subMenuItems: MENU_RELATORIOS_GERENCIAIS,
-          },
-        ],
+        // Agrupado por assunto em 06/12/2026 (antes: tudo em "Gerenciais"). Grupo e "oculto" de
+        // cada relatório ficam em src/lib/relatorios/gerenciais/catalogo.ts; os hrefs não mudam.
+        subItems: MENU_RELATORIOS_POR_GRUPO.map((g) => ({
+          name: g.grupo,
+          icon: ICONE_GRUPO_RELATORIO[g.grupo] || ChartLineIcon,
+          hasSubmenu: true,
+          subMenuItems: g.itens,
+        })),
       },
 
       // ======= CONFIGURAÇÕES =======
@@ -826,44 +660,6 @@ export const menus = [
         ],
       },
 
-      // ======= FATURAMENTO (mescla) =======
-      {
-        name: 'Faturamento',
-        icon: LiaFileInvoiceDollarSolid,
-        href: '',
-        subItems: [
-          {
-            name: 'Consultar Faturas',
-            href: '/faturamento/consultaFatura',
-            icon: Search,
-            corpo: ConsultaFaturasPage,
-          },
-          {
-            name: 'Novo Faturamento',
-            href: '/faturamento/novoFaturamento',
-            icon: Plus,
-            corpo: NovoFaturamento,
-          },
-          {
-            name: 'Histórico de NF',
-            href: '/faturamento/historicoNF',
-            icon: LiaFileInvoiceSolid,
-            corpo: HistoricoNF,
-          },
-          {
-            // Como no Delphi (Financeiro › Faturamento › Devolução): a NF de devolução de
-            // compra é emitida daqui. O path continua /compras/devolucao (permissões em tb_telas).
-            name: 'Devolução',
-            icon: RotateCcw,
-            href: '/compras/devolucao',
-            corpo: DevolucaoMain,
-          },
-
-          // "Fechar Vendas" virou ação no Novo Faturamento (fecha as vendas selecionadas).
-          // Tela dedicada aposentada — endpoint fechar-vendas.ts reutilizado lá.
-        ],
-      },
-
       // ======= GERENCIAMENTO =======
       {
         name: 'Gerenciamento',
@@ -891,6 +687,9 @@ interface SubMenuItemThirdLevel {
   name: string;
   href: string;
   corpo?: React.ComponentType<any> | string;
+  openInNewTab?: boolean;
+  /** Abre em nova aba a tela solta da filial logada: `${linkFilial}/${codigo_filial}`. */
+  linkFilial?: string;
 }
 
 interface SubMenuItem {
@@ -1025,25 +824,13 @@ const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes }) => {
         .filter(Boolean) as MenuItem[];
 
       // 2) Ordenar subitems A-Z (no Cadastro, prioriza Cliente/Fornecedor/Transportadora/Produto)
-      const PRIORIDADE_CADASTRO = [
-        'Clientes',
-        'Fornecedores',
-        'Transportadoras',
-        'Produtos',
-      ];
+      // Grupos do Cadastro: os mais usados primeiro, o resto A-Z.
+      const PRIORIDADE_CADASTRO = ['Pessoas', 'Produtos'];
+      // Financeiro: ordem do dia a dia (não alfabética); dentro dos grupos fica a ordem declarada.
+      const ORDEM_FINANCEIRO = ['Dashboard', 'Contas a Receber', 'Contas a Pagar', 'Caixa e Bancos', 'Faturamento', 'Notas de Serviço', 'Arquivos'];
       // Compras tem ordem definida pelo negócio (não alfabética).
-      const ORDEM_COMPRAS = [
-        'Dashboard',
-        'Requisições de Compra',
-        'Ordem de Compra',
-        'Entrada por XML de NFe',
-        'Entradas',
-        'Importação',
-        'Gerar Entrada (Importação)',
-        'Recebimento',
-        'Alocação',
-        'Histórico de Compras',
-      ];
+      const ORDEM_COMPRAS = ['Dashboard', 'Pedidos', 'Entrada de Nota', 'Importação'];
+      const ORDEM_ESTOQUE = ['Estoque', 'Chegada de Mercadoria', 'Expedição de Vendas'];
       itensFiltrados.forEach((it) => {
         if (!it.subItems?.length) return;
         if (it.name === 'Cadastro') {
@@ -1054,6 +841,21 @@ const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes }) => {
               return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
             }
             return (a.name || '').localeCompare(b.name || '');
+          });
+        } else if (it.name === 'Relatórios') {
+          const ordem: string[] = GRUPOS_RELATORIOS;
+          it.subItems.sort((a, b) => ordem.indexOf(a.name || '') - ordem.indexOf(b.name || ''));
+        } else if (it.name === 'Estoque') {
+          it.subItems.sort((a, b) => {
+            const ia = ORDEM_ESTOQUE.indexOf(a.name || '');
+            const ib = ORDEM_ESTOQUE.indexOf(b.name || '');
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || (a.name || '').localeCompare(b.name || '');
+          });
+        } else if (it.name === 'Financeiro') {
+          it.subItems.sort((a, b) => {
+            const ia = ORDEM_FINANCEIRO.indexOf(a.name || '');
+            const ib = ORDEM_FINANCEIRO.indexOf(b.name || '');
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || (a.name || '').localeCompare(b.name || '');
           });
         } else if (it.name === 'Compras') {
           it.subItems.sort((a, b) => {
@@ -1076,15 +878,23 @@ const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes }) => {
       const outros = itensFiltrados.filter((i) => i.name !== 'DashBoard');
       outros.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
+      // Contador de devoluções pendentes (Financeiro › Faturamento › Devolução, 3º nível).
+      // Objetos novos: os itens do menu são compartilhados (não mutar o original).
+      const DEV = '/compras/devolucao';
+      const comContador = (s: SubMenuItem): SubMenuItem => {
+        if (s.href === DEV) return { ...s, name: `${s.name} (${devolucoesPendentes})` };
+        if (s.subMenuItems?.some((t) => t.href === DEV)) {
+          return {
+            ...s,
+            name: `${s.name} (${devolucoesPendentes})`,
+            subMenuItems: s.subMenuItems.map((t) => (t.href === DEV ? { ...t, name: `${t.name} (${devolucoesPendentes})` } : t)),
+          };
+        }
+        return s;
+      };
       const itensFinais = (dash ? [dash, ...outros] : outros).map((it) =>
-        devolucoesPendentes > 0 && it.subItems?.some((s) => s.href === '/compras/devolucao')
-          ? {
-              ...it,
-              // objeto novo: os itens do menu são compartilhados (não mutar o original)
-              subItems: it.subItems.map((s) =>
-                s.href === '/compras/devolucao' ? { ...s, name: `${s.name} (${devolucoesPendentes})` } : s,
-              ),
-            }
+        devolucoesPendentes > 0 && it.subItems?.some((s) => s.href === DEV || s.subMenuItems?.some((t) => t.href === DEV))
+          ? { ...it, subItems: it.subItems.map(comContador) }
           : it,
       );
       return { ...menu, items: itensFinais };

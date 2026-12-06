@@ -9,17 +9,14 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { ChevronDown, ChevronUp, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 interface ThirdLevelItem {
   name: string;
   href: string;
+  openInNewTab?: boolean;
+  /** Tela solta por filial: abre `${linkFilial}/${codigo da filial logada}` em nova aba. */
+  linkFilial?: string;
 }
 
 interface SubMenuItem {
@@ -112,10 +109,31 @@ const NavBar = ({
     }
   }, [ampliar2]);
 
+  // Chave do grupo de 3º nível no estado de abertos (ex.: "Cadastro>Produtos").
+  const chaveGrupo = (item: MenuItem, sub: SubMenuItem) => `${item.name}>${sub.name}`;
+  const grupoAtivo = (sub: SubMenuItem) => sub.subMenuItems?.some((t) => t.href === tela) ?? false;
+
   const isItemActive = (item: MenuItem): boolean => {
     if (item.href && tela === item.href) return true;
-    return item.subItems?.some((sub) => tela === sub.href) ?? false;
+    return item.subItems?.some((sub) => tela === sub.href || grupoAtivo(sub)) ?? false;
   };
+
+  // Abrir a tela de um grupo (link, F5): já mostra o menu e o grupo dela abertos.
+  useEffect(() => {
+    if (!ampliar2 || !tela) return;
+    for (const secao of menus) {
+      for (const item of secao.items) {
+        for (const sub of item.subItems ?? []) {
+          if (grupoAtivo(sub)) {
+            const k = chaveGrupo(item, sub);
+            setOpenSubMenus((prev) => (prev[item.name] && prev[k] ? prev : { ...prev, [item.name]: true, [k]: true }));
+            return;
+          }
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tela, menus, ampliar2]);
 
   const handleClickItem = (item: MenuItem) => {
     if (!item.href && item.subItems) {
@@ -259,36 +277,55 @@ const NavBar = ({
                             {item.subItems.map((sub) => {
                               const subAtivo = tela === sub.href;
 
-                              // Se tem submenu de 3º nível
+                              // Grupo de 3º nível: expande ABAIXO, como o 1º nível (antes abria ao lado).
                               if (sub.hasSubmenu && sub.subMenuItems) {
+                                const k = chaveGrupo(item, sub);
+                                const aberto = !!openSubMenus[k];
+                                const ativoGrupo = grupoAtivo(sub);
                                 return (
-                                  <DropdownMenu key={sub.name}>
-                                    <DropdownMenuTrigger className="flex items-center px-10 py-1 transition-colors text-black dark:text-slate-50 hover:text-orange-600 dark:hover:text-orange-300 w-full text-left">
-                                      <sub.icon className="w-4 h-4 mr-2" />
-                                      <span className="flex-1">{sub.name}</span>
-                                      <ChevronRight className="w-3 h-3 ml-auto" />
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                      side="right"
-                                      align="start"
+                                  <div key={sub.name} className="flex flex-col">
+                                    <button
+                                      type="button"
+                                      onClick={() => setOpenSubMenus((prev) => ({ ...prev, [k]: !prev[k] }))}
+                                      aria-expanded={aberto}
+                                      className={`flex items-center px-10 py-1 w-full text-left transition-colors ${
+                                        ativoGrupo
+                                          ? 'text-[#347AB6] dark:text-cyan-300 font-semibold'
+                                          : 'text-black dark:text-slate-50 hover:text-orange-600 dark:hover:text-orange-300'
+                                      }`}
                                     >
-                                      {sub.subMenuItems.map((thirdLevel) => (
-                                        <DropdownMenuItem
-                                          key={thirdLevel.href}
-                                          asChild
-                                        >
-                                          <Link
-                                            href={thirdLevel.href}
-                                            onClick={() =>
-                                              setTelaMudou?.(thirdLevel.href)
-                                            }
-                                          >
-                                            {thirdLevel.name}
-                                          </Link>
-                                        </DropdownMenuItem>
-                                      ))}
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
+                                      <sub.icon className="w-4 h-4 mr-2 shrink-0" />
+                                      <span className="flex-1">{sub.name}</span>
+                                      {aberto ? <ChevronUp className="w-3 h-3 ml-1 mr-2 shrink-0" /> : <ChevronDown className="w-3 h-3 ml-1 mr-2 shrink-0" />}
+                                    </button>
+                                    {aberto && (
+                                      <div
+                                        className="mt-1 mb-1 flex flex-col space-y-1.5 border-l border-gray-300 dark:border-gray-600 pl-3"
+                                        style={{ marginLeft: '3.4rem' }}
+                                      >
+                                        {sub.subMenuItems.map((terceiro) => {
+                                          const ativo3 = tela === terceiro.href;
+                                          const novaAba3 = !!(terceiro.openInNewTab || terceiro.linkFilial);
+                                          return (
+                                            <Link
+                                              key={terceiro.href}
+                                              href={terceiro.linkFilial ? hrefFilial(terceiro.linkFilial) : terceiro.href}
+                                              target={novaAba3 ? '_blank' : undefined}
+                                              rel={novaAba3 ? 'noopener noreferrer' : undefined}
+                                              onClick={() => { if (!novaAba3) setTelaMudou?.(terceiro.href); }}
+                                              className={`py-0.5 pr-2 transition-colors ${
+                                                ativo3
+                                                  ? 'text-[#347AB6] dark:text-cyan-300 font-semibold'
+                                                  : 'text-black dark:text-slate-50 hover:text-orange-600 dark:hover:text-orange-300'
+                                              }`}
+                                            >
+                                              {terceiro.name}
+                                            </Link>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
                                 );
                               }
 
