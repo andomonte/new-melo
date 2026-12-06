@@ -4,7 +4,15 @@
  * impedimentoVenda, handleFinalizarVenda). Funções puras: valem online e, na fase 2,
  * sem internet. Se mudar a regra lá, mudar aqui também.
  * Arquitetura: docs/VENDAS-EXTERNAS-OFFLINE.md
+ * Preço: mesma regra da Nova Venda V2 e do servidor (src/lib/vendas/regraPreco.ts).
  */
+import {
+  avaliarPreco,
+  permissaoDasFuncoes,
+  regraPadrao,
+  type AvaliacaoPreco,
+  type RegraTabela,
+} from '@/lib/vendas/regraPreco';
 
 export const TABELAS_PRECO = [
   'BALCÃO',
@@ -46,6 +54,10 @@ export interface ItemVenda {
   /** preço da tabela no momento em que entrou (p/ detectar preço abaixo) */
   prvenda_original: number;
   disp: number;
+  /** custo em R$ (margem mínima da tabela); undefined = não veio (pacote antigo) */
+  custo?: number;
+  /** importado (dbprod.dolar = 'S'): usa a margem de importado */
+  importado?: boolean;
   /** grupo de equivalência (dbprod.codgpe) — para oferecer equivalentes com estoque */
   codgpe?: string;
   /** ST + IPI do item (calculado no servidor); undefined = ainda não calculado */
@@ -81,6 +93,25 @@ export const totalImpostos = (itens: ItemVenda[]) => itens.reduce((a, i) => a + 
 export const precoDaTabela = (precos: Record<string, number> | undefined, prvenda: string) =>
   Number(precos?.[String(prvenda)] || 0);
 
+/** Nome da tabela de preço: do cadastro (regra), senão a lista fixa antiga. */
+export const nomeTabela = (prvenda: string, regra?: RegraTabela | null) =>
+  (regra?.descricao || TABELAS_PRECO[Number(prvenda)] || String(prvenda)).trim();
+
+/**
+ * Avalia o preço de um item pela regra da tabela do cliente (igual à Nova Venda V2).
+ * Sem custo conhecido (pacote antigo), não dá para medir a margem: cai na regra antiga
+ * (abaixo da tabela vai para liberação) e o servidor confere de novo no envio.
+ */
+export function avaliarItem(item: ItemVenda, regra: RegraTabela, funcoes: string[]): AvaliacaoPreco | null {
+  if (item.custo === undefined) return null;
+  return avaliarPreco(permissaoDasFuncoes(funcoes), regra, {
+    precoTabela: Number(item.prvenda_original) || 0,
+    preco: Number(item.prunit) || 0,
+    custo: Number(item.custo) || 0,
+    importado: !!item.importado,
+  });
+}
+
 export interface EstadoPagamento {
   forma: FormaPagamento | null;
   prazo: string; // '' | '35 49 63' | 'FECHAMENTO NA SEMANA'
@@ -96,8 +127,11 @@ export function analisarVenda(opts: {
   funcoes?: string[];
   /** resposta do validarCredito (online); null = não consultado */
   credito?: { passou: string; mensagem?: string } | null;
+  /** regra (Editar preço + margens) da tabela do cliente; sem ela, a padrão */
+  regra?: RegraTabela | null;
 }) {
   const { cliente, itens, pag, funcoes = [], credito } = opts;
+  const regra = opts.regra ?? regraPadrao(Number(cliente?.prvenda) || 0);
   const total = totalItens(itens);
   const claspgto = String(cliente?.claspgto || '').trim().toUpperCase();
   const tempAvista = String(cliente?.status || '').trim() === '4';
@@ -127,15 +161,22 @@ export function analisarVenda(opts: {
         ? 'Sem crédito para prazo'
         : '';
 
+  // Preço: recusado = não pode enviar; liberação = envia bloqueada para análise.
   const temBPV = funcoes.includes('BPV');
   const temMPV = funcoes.includes('MPV');
-  const precoAbaixo =
-    !temBPV &&
-    !temMPV &&
-    itens.some((i) => {
+  let precoRecusado: { ref: string; motivo: string } | null = null;
+  let precoAbaixo = false;
+  for (const i of itens) {
+    const av = avaliarItem(i, regra, funcoes);
+    if (av) {
+      if (av.situacao === 'recusado' && (Number(i.prvenda_original) || 0) > 0) {
+        precoRecusado ??= { ref: i.ref || i.codprod, motivo: av.motivo || 'Preço não permitido.' };
+      } else if (av.situacao === 'liberacao') precoAbaixo = true;
+    } else {
       const o = Number(i.prvenda_original) || 0;
-      return o > 0 && (Number(i.prunit) || 0) < o - 0.01;
-    });
+      if (!temBPV && !temMPV && o > 0 && (Number(i.prunit) || 0) < o - 0.01) precoAbaixo = true;
+    }
+  }
 
   let obsfat = '';
   if (cartaoCredito && pag.parcelasCartao > 0) obsfat = `CARTAO DE CREDITO ${String(pag.parcelasCartao).padStart(2, '0')}x`;
@@ -158,6 +199,7 @@ export function analisarVenda(opts: {
   else if (boleto && prazoBloqueado)
     impedimento = `BOLETO NÃO PERMITIDO: ${prazoBloqueadoMsg || 'CLIENTE SOMENTE À VISTA'} — ESCOLHA OUTRA FORMA DE PAGAMENTO`;
   else if (boleto && !pag.prazo) impedimento = 'INFORME O PRAZO DO BOLETO';
+  else if (precoRecusado) impedimento = `PREÇO NÃO PERMITIDO (${precoRecusado.ref}): ${precoRecusado.motivo}`;
   else if (precoAbaixo) impedimento = MSG_PRECO;
 
   // só o preço abaixo deixa enviar (vai bloqueada para análise)
@@ -174,6 +216,7 @@ export function analisarVenda(opts: {
     prazoBloqueado,
     prazoBloqueadoMsg,
     precoAbaixo,
+    precoRecusado,
     obsfat,
     impedimento,
     podeEnviar,

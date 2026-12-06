@@ -7,7 +7,7 @@
  */
 import { lerMeta, todos } from './idb';
 import { normalizar, soAlfanum, type ProdutoLocal } from './sincronizar';
-import type { FonteVenda, ProdutoBusca } from './fonteOnline';
+import { regraDaLinha, type FonteVenda, type ProdutoBusca } from './fonteOnline';
 import type { ClienteVenda, FormaPagamento, PrazoOpcao } from './regras';
 
 let cacheProdutos: ProdutoLocal[] | null = null;
@@ -116,6 +116,8 @@ export const fonteLocal: FonteVenda = {
       disp: p.disp,
       preco: Number(p.precos?.[String(prvenda || '0')] || 0),
       codgpe: p.codgpe || '',
+      custo: p.custo,
+      importado: p.dolar === 'S',
     })) as ProdutoBusca[];
   },
 
@@ -198,6 +200,13 @@ export const fonteLocal: FonteVenda = {
         disp: p.disp,
         preco: Number(p.precos?.[tipo] || 0),
         codgpe: String(p.codgpe || '').trim(),
+        custo: p.custo,
+        importado: p.dolar === 'S',
       })) as ProdutoBusca[];
+  },
+
+  async regrasTabela() {
+    const a = await aux();
+    return (a.tabelas_preco || []).map(regraDaLinha);
   },
 };

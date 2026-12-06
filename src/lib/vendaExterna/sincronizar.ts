@@ -30,6 +30,8 @@ export interface ProdutoLocal {
   dolar: string;
   curva: string;
   precos: Record<string, number>;
+  /** custo em R$ (regra de preço); undefined em pacote antigo */
+  custo?: number;
   busca: string; // texto normalizado (ref + descrição + marca) para a busca local
 }
 
@@ -66,7 +68,7 @@ export async function baixarPacote(
   let apos = '';
   for (let volta = 0; volta < 100; volta++) {
     const d = await pegar(`${base}&parte=produtos&limite=5000&apos=${encodeURIComponent(apos)}`, s);
-    for (const [codprod, ref, descr, marca, codgpe, disp, dolar, curva, precos] of d.itens as any[]) {
+    for (const [codprod, ref, descr, marca, codgpe, disp, dolar, curva, precos, custo] of d.itens as any[]) {
       produtos.push({
         codprod,
         ref: ref || '',
@@ -78,6 +80,7 @@ export async function baixarPacote(
         dolar,
         curva,
         precos: precos || {},
+        custo: custo === undefined || custo === null ? undefined : Number(custo) || 0,
         busca: normalizar(`${ref} ${descr} ${marca}`),
       });
     }

@@ -5,6 +5,7 @@
 import api from '@/components/services/api';
 import { calcularIBSCBS } from '@/lib/calc_engine_ibs_cbs';
 import type { ClienteVenda, FormaPagamento, PrazoOpcao } from './regras';
+import { regraPadrao, type RegraTabela } from '@/lib/vendas/regraPreco';
 import { authHeader, lerSessao } from './sessao';
 
 export interface ProdutoBusca {
@@ -15,6 +16,9 @@ export interface ProdutoBusca {
   disp: number;
   preco: number;
   codgpe: string;
+  /** custo em R$ e importado (regra de preço); undefined = a fonte não trouxe */
+  custo?: number;
+  importado?: boolean;
 }
 
 export interface FonteVenda {
@@ -29,6 +33,21 @@ export interface FonteVenda {
   impostosItem(codprod: string, codcli: string, qtd: number, prunit: number): Promise<{ impostos: number; campos: any } | null>;
   /** produtos COM estoque dos grupos de equivalência (dbprod.codgpe), maior estoque primeiro */
   equivalentes(grupos: string[], prvenda: string, armId: number): Promise<ProdutoBusca[]>;
+  /** regras (Editar preço + margens) das tabelas de preço, do cadastro */
+  regrasTabela(): Promise<RegraTabela[]>;
+}
+
+/** Linha de /api/tabelas-preco (ou do pacote) → regra da tabela. */
+export function regraDaLinha(t: any): RegraTabela {
+  const tipo = Number(t.tipo) || 0;
+  const pad = regraPadrao(tipo);
+  return {
+    tipo,
+    descricao: String(t.descricao ?? '').trim(),
+    editar_preco: t.editar_preco === 'S' ? 'S' : t.editar_preco === 'N' ? 'N' : pad.editar_preco,
+    margem_nacional: Number.isFinite(Number(t.margem_nacional)) ? Number(t.margem_nacional) : pad.margem_nacional,
+    margem_importado: Number.isFinite(Number(t.margem_importado)) ? Number(t.margem_importado) : pad.margem_importado,
+  };
 }
 
 const n = (v: any) => Number(v || 0);
@@ -84,7 +103,9 @@ export const fonteOnline: FonteVenda = {
       disp: n(p.QTDDISPONIVEL ?? p.qtddisponivel),
       preco: n(p.PRECOVENDA ?? p.precovenda),
       codgpe: p.CODGPE || p.codgpe || '',
-    }));
+      custo: p.CUSTO ?? p.custo,
+      importado: (p.DOLAR ?? p.dolar) === 'S',
+    })).map((x: any) => ({ ...x, custo: x.custo === undefined || x.custo === null ? undefined : n(x.custo) }));
   },
 
   async formasPagamento() {
@@ -160,5 +181,10 @@ export const fonteOnline: FonteVenda = {
     if (!r.ok) throw Object.assign(new Error(`Falha ao buscar equivalentes (${r.status})`), { response: { status: r.status } });
     const d = await r.json();
     return (d.equivalentes || []) as ProdutoBusca[];
+  },
+
+  async regrasTabela() {
+    const r = await api.get('/api/tabelas-preco');
+    return (r.data?.tabelas || []).map(regraDaLinha);
   },
 };

@@ -28,4 +28,5 @@ export const fonte: FonteVenda = {
   precos: hibrida('precos'),
   impostosItem: hibrida('impostosItem'),
   equivalentes: hibrida('equivalentes'),
+  regrasTabela: hibrida('regrasTabela'),
 };

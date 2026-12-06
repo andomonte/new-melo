@@ -13,6 +13,9 @@ export interface Equivalente {
   codgpe: string;
   disp: number;
   preco: number;
+  /** custo em R$ (regra de preço: margem mínima da tabela) */
+  custo: number;
+  importado: boolean;
 }
 
 export async function buscarEquivalentes(
@@ -25,7 +28,9 @@ export async function buscarEquivalentes(
   // dbprod não tem índice em codgpe: uma varredura só para todos os grupos (~0,2 s)
   const r = await db.query(
     `SELECT p.codprod, p.ref, COALESCE(NULLIF(btrim(p.aplic_extendida),''), p.descr) AS descr,
-            m.descr AS marca, btrim(p.codgpe) AS codgpe, d.disp, COALESCE(fp."PRECOVENDA", 0) AS preco
+            m.descr AS marca, btrim(p.codgpe) AS codgpe, d.disp, COALESCE(fp."PRECOVENDA", 0) AS preco,
+            ROUND(COALESCE(p.prcompra, 0) * CASE WHEN p.dolar = 'S' AND COALESCE(p.txdolarcompra, 0) > 0
+                     THEN p.txdolarcompra ELSE 1 END, 2) AS custo, COALESCE(p.dolar,'N') AS dolar
        FROM dbprod p
        JOIN dbmarcas m ON m.codmarca = p.codmarca
        JOIN LATERAL (
@@ -48,5 +53,7 @@ export async function buscarEquivalentes(
     codgpe: x.codgpe || '',
     disp: Number(x.disp) || 0,
     preco: Number(x.preco) || 0,
+    custo: Number(x.custo) || 0,
+    importado: x.dolar === 'S',
   }));
 }

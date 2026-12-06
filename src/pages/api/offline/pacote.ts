@@ -149,6 +149,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             LIMIT $4)
          SELECT p.codprod, p.ref, p.aplic_extendida AS descr, m.descr AS marca, p.codgpe,
                 d.disp, p.dolar, p.curva,
+                ROUND(COALESCE(p.prcompra, 0) * CASE WHEN p.dolar = 'S' AND COALESCE(p.txdolarcompra, 0) > 0
+                     THEN p.txdolarcompra ELSE 1 END, 2) AS custo,
                 (SELECT json_object_agg(fp."TIPOPRECO"::text, fp."PRECOVENDA")
                    FROM dbformacaoprvenda fp
                   WHERE fp."CODPROD" = p.codprod AND fp."PRECOVENDA" > 0
@@ -172,7 +174,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         [arm, min, apos, limite],
       );
       const prox = ultimo.rows[0]?.ult || null;
-      // formato compacto: [codprod, ref, descr, marca, codgpe, disp, dolar, curva, precos]
+      // formato compacto: [codprod, ref, descr, marca, codgpe, disp, dolar, curva, precos, custo]
       const itens = r.rows.map((p) => [
         p.codprod,
         p.ref,
@@ -183,9 +185,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         p.dolar,
         p.curva,
         p.precos || {},
+        Number(p.custo) || 0,
       ]);
       return res.status(200).json({
-        colunas: ['codprod', 'ref', 'descr', 'marca', 'codgpe', 'disp', 'dolar', 'curva', 'precos'],
+        colunas: ['codprod', 'ref', 'descr', 'marca', 'codgpe', 'disp', 'dolar', 'curva', 'precos', 'custo'],
         itens,
         proximo: prox,
         fim: !prox,
@@ -263,6 +266,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (parte === 'aux') {
+      // regras das tabelas de preço (Editar preço + margens): a venda sem internet confere o preço
+      const temCadTabela = (await client.query(`SELECT to_regclass('cad_tabela_preco') IS NOT NULL AS ok`)).rows[0]?.ok;
+      const tabelasPreco = temCadTabela
+        ? (await client.query(
+            `SELECT tipo, descricao, editar_preco, margem_nacional::float AS margem_nacional,
+                    margem_importado::float AS margem_importado FROM cad_tabela_preco ORDER BY tipo`,
+          )).rows
+        : [];
       const [formas, prazos, transp, promo] = await Promise.all([
         client.query(`SELECT id, descricao FROM dbtipo_documento WHERE descricao <> '' ORDER BY descricao`),
         client.query(`SELECT * FROM tb_tabela_prazos WHERE ativo ORDER BY categoria, valor_min`),
@@ -281,6 +292,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         tabela_prazos: prazos.rows,
         transportes: transp.rows,
         promocoes: promo.rows,
+        tabelas_preco: tabelasPreco,
       });
     }
 

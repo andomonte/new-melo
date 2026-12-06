@@ -36,10 +36,11 @@ import {
 } from 'lucide-react';
 import {
   analisarVenda,
+  avaliarItem,
   brl,
   formasVisiveis,
   montarPayloadVenda,
-  TABELAS_PRECO,
+  nomeTabela,
   totalImpostos,
   totalItem,
   type ClienteVenda,
@@ -50,6 +51,15 @@ import {
 } from '@/lib/vendaExterna/regras';
 import type { ProdutoBusca } from '@/lib/vendaExterna/fonteOnline';
 import { fonte } from '@/lib/vendaExterna/fonte';
+import { regraPadrao, type RegraTabela } from '@/lib/vendas/regraPreco';
+
+// Regras das tabelas de preço (cadastro): carregadas pela tela, lidas também pelos rótulos.
+let regrasTabelas = new Map<number, RegraTabela>();
+const regraDoCliente = (prvenda: string | undefined) => {
+  const t = Number(String(prvenda ?? '0').trim()) || 0;
+  return regrasTabelas.get(t) ?? regraPadrao(t);
+};
+const rotuloTabela = (prvenda: string) => nomeTabela(prvenda, regrasTabelas.get(Number(prvenda) || 0));
 import { authHeader, sessaoVencida, type SessaoExterna } from '@/lib/vendaExterna/sessao';
 import {
   EVENTO_FILA,
@@ -144,6 +154,21 @@ export default function VendaExterna({ sessao, meta, sincronizando, onSincroniza
   const funcoes = sessao.funcoes || [];
   const armId = sessao.armId || 1001;
 
+  // regras das tabelas de preço (online: cadastro; sem internet: pacote)
+  const [versaoRegras, setVersaoRegras] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    fonte
+      .regrasTabela()
+      .then((l) => {
+        if (!vivo || !l.length) return;
+        regrasTabelas = new Map(l.map((x) => [x.tipo, x]));
+        setVersaoRegras((v) => v + 1);
+      })
+      .catch(() => { /* sem regras: usa a padrão; o servidor confere no envio */ });
+    return () => { vivo = false; };
+  }, [online, meta?.gerado_em]);
+
   // ---------- estado da venda (rascunho guardado no aparelho) ----------
   const [etapa, setEtapa] = useState<Etapa>('cliente');
   const [cliente, setCliente] = useState<ClienteVenda | null>(null);
@@ -223,7 +248,13 @@ export default function VendaExterna({ sessao, meta, sincronizando, onSincroniza
     fonte.opcoesPrazo(subtotalDeb).then(setPrazos).catch(() => setPrazos([]));
   }, [subtotalDeb, online]);
 
-  const analise = useMemo(() => analisarVenda({ cliente, itens, pag, funcoes, credito }), [cliente, itens, pag, funcoes, credito]);
+  const prvendaCliente = cliente?.prvenda;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- versaoRegras: recarrega quando as regras chegam
+  const regraCliente = useMemo(() => regraDoCliente(prvendaCliente), [prvendaCliente, versaoRegras]);
+  const analise = useMemo(
+    () => analisarVenda({ cliente, itens, pag, funcoes, credito, regra: regraCliente }),
+    [cliente, itens, pag, funcoes, credito, regraCliente],
+  );
   const impostos = useMemo(() => totalImpostos(itens), [itens]);
   const impostosPendentes = itens.some((i) => i.impostos === undefined);
   const semImpostosCalculados = itens.some((i) => i.impostos === 0 && !i.campos_fiscais?.ncm) && !online;
@@ -298,6 +329,8 @@ export default function VendaExterna({ sessao, meta, sincronizando, onSincroniza
               qtd: 1,
               prunit: p.preco,
               prvenda_original: p.preco,
+              custo: p.custo,
+              importado: p.importado,
               disp: p.disp,
               codgpe: p.codgpe || '',
             };
@@ -323,6 +356,8 @@ export default function VendaExterna({ sessao, meta, sincronizando, onSincroniza
             qtd: antigo.qtd,
             prunit: p.preco,
             prvenda_original: p.preco,
+            custo: p.custo,
+            importado: p.importado,
             disp: p.disp,
             codgpe: p.codgpe || antigo.codgpe || '',
           };
@@ -636,6 +671,7 @@ export default function VendaExterna({ sessao, meta, sincronizando, onSincroniza
             cliente={cliente}
             itens={itens}
             armId={armId}
+            funcoes={funcoes}
             onAdicionar={adicionar}
             onAlterar={alterarItem}
             onRemover={remover}
@@ -1125,7 +1161,7 @@ function EtapaCliente({
               {cliente.cidade || ''}
               {cliente.uf ? `/${cliente.uf}` : ''}
             </span>
-            <span>Tabela: {TABELAS_PRECO[Number(cliente.prvenda)] || cliente.prvenda}</span>
+            <span>Tabela: {rotuloTabela(cliente.prvenda)}</span>
             <span>Classe: {cliente.claspgto || '—'}</span>
             <span>Limite: {brl(cliente.limite)}</span>
             <span>Débito: {brl(cliente.debito)}</span>
@@ -1184,6 +1220,7 @@ function EtapaItens({
   cliente,
   itens,
   armId,
+  funcoes,
   onAdicionar,
   onAlterar,
   onRemover,
@@ -1192,6 +1229,7 @@ function EtapaItens({
   cliente: ClienteVenda;
   itens: ItemVenda[];
   armId: number;
+  funcoes: string[];
   onAdicionar: (p: ProdutoBusca) => void;
   onAlterar: (codprod: string, m: Partial<ItemVenda>) => void;
   onRemover: (codprod: string) => void;
@@ -1330,6 +1368,7 @@ function EtapaItens({
                 it={it}
                 prvenda={cliente.prvenda}
                 armId={armId}
+                funcoes={funcoes}
                 onAlterar={onAlterar}
                 onRemover={onRemover}
                 onTrocar={onTrocar}
@@ -1346,6 +1385,7 @@ function ItemCarrinho({
   it,
   prvenda,
   armId,
+  funcoes,
   onAlterar,
   onRemover,
   onTrocar,
@@ -1353,6 +1393,7 @@ function ItemCarrinho({
   it: ItemVenda;
   prvenda: string;
   armId: number;
+  funcoes: string[];
   onAlterar: (codprod: string, m: Partial<ItemVenda>) => void;
   onRemover: (codprod: string) => void;
   onTrocar: (codprodAntigo: string, p: ProdutoBusca) => void;
@@ -1360,6 +1401,11 @@ function ItemCarrinho({
   const [precoTxt, setPrecoTxt] = useState(it.prunit.toFixed(2).replace('.', ','));
   useEffect(() => setPrecoTxt(it.prunit.toFixed(2).replace('.', ',')), [it.prunit]);
   const abaixo = it.prvenda_original > 0 && it.prunit < it.prvenda_original - 0.01;
+  // mesma regra da Nova Venda V2: recusado não envia; liberação envia bloqueada p/ análise
+  const av = avaliarItem(it, regraDoCliente(prvenda), funcoes);
+  const recusado = abaixo && av?.situacao === 'recusado';
+  const liberacao = abaixo && (av ? av.situacao === 'liberacao' : !funcoes.includes('BPV') && !funcoes.includes('MPV'));
+  const minimo = av && av.precoMinimo > 0 && av.precoMinimo < it.prvenda_original - 0.01 ? av.precoMinimo : null;
   const semEstoque = it.qtd > it.disp;
 
   // quantidade maior que o disponível: oferece equivalentes que cobrem a quantidade
@@ -1428,7 +1474,7 @@ function ItemCarrinho({
               else setPrecoTxt(it.prunit.toFixed(2).replace('.', ','));
             }}
             className={`w-full rounded-lg border px-2 py-1.5 text-base bg-transparent outline-none ${
-              abaixo ? 'border-amber-500 text-amber-700' : 'border-gray-300 dark:border-zinc-700'
+              recusado ? 'border-red-500 text-red-700' : abaixo ? 'border-amber-500 text-amber-700' : 'border-gray-300 dark:border-zinc-700'
             }`}
           />
         </div>
@@ -1444,7 +1490,17 @@ function ItemCarrinho({
       </div>
       {(abaixo || semEstoque) && (
         <div className="mt-1 text-[11px] text-amber-700 flex flex-wrap gap-x-3">
-          {abaixo && <span>abaixo da tabela ({brl(it.prvenda_original)})</span>}
+          {abaixo && !recusado && (
+            <span>
+              abaixo da tabela ({brl(it.prvenda_original)}){liberacao ? ' — vai para liberação' : ''}
+            </span>
+          )}
+          {recusado && (
+            <span className="text-red-700 font-semibold">
+              {av?.motivo || 'Preço não permitido.'} Tabela {brl(it.prvenda_original)}
+              {minimo ? ` · mínimo ${brl(minimo)}` : ''}
+            </span>
+          )}
           {semEstoque && <span>disponível só {Math.max(0, it.disp)}</span>}
         </div>
       )}
@@ -1584,7 +1640,7 @@ function EtapaResumo({
         <div className="font-semibold">
           {cliente.codcli} · {cliente.nomefant || cliente.nome}
         </div>
-        <div className="text-xs text-gray-500">Tabela {TABELAS_PRECO[Number(cliente.prvenda)] || cliente.prvenda}</div>
+        <div className="text-xs text-gray-500">Tabela {rotuloTabela(cliente.prvenda)}</div>
       </Cartao>
       <Cartao>
         <div className="text-xs text-gray-500 mb-1">Itens</div>
