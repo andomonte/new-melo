@@ -1529,7 +1529,7 @@ export const gerarPreviewNF = async (
           const cst = String(p.cst || (p as any).csticms || '00');
           return `${origem}${cst}`;
         })(),
-        getValue(fatura?.cfop2 || '5405'),
+        getValue((p as any).cfop || fatura?.cfop2 || '5405'),
         getValue(p.unimed || (p as any).dbprod?.unimed || 'UN'),
         formatValue(p.qtd || 0),
         formatValue(p.prunit || 0),

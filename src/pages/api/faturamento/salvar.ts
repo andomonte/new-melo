@@ -7,6 +7,7 @@ import { determinarSerieFatura, proximoNroForm } from '@/lib/faturamento/gerarNu
 import { resolverFiscalArmazem, determinarSeriePorIE } from '@/lib/faturamento/fiscalPorArmazem';
 import { inserirCobranca } from '@/lib/faturamento/inserirCobranca';
 import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codusrDelphi';
+import { ehFag, gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
 
 /**
  * Resolve a operação fiscal do faturamento a partir de Movimentação (SAIDA/ENTRADA)
@@ -380,7 +381,8 @@ export default async function handler(
     //          e 12º dígito do CNPJ = '1'). Nunca mais série '2' fixa.
     //   número: MAX(nroform)+1 ESCOPADO por (serie, insc07), de dbfatura (todas) —
     //          o número é queimado na criação, então o contador sempre avança.
-    const tipofatFatura = String(tipodoc ?? '').toUpperCase().includes('FAG') ? 'FAG' : '1';
+    const fatFag = ehFag(tipodoc);
+    const tipofatFatura = fatFag ? 'FAG' : '1';
     const empresaCgcResult = await client.query(
       `SELECT cgc FROM dadosempresa WHERE cgc IS NOT NULL AND cgc <> '' LIMIT 1`,
     );
@@ -525,14 +527,19 @@ export default async function handler(
     // Natureza da Operação (cabeçalho) = derivada da OPERAÇÃO (tipo_operacao),
     // NÃO do CFOP dos itens. Gravada em dbfatura.descrcfop (coluna existente).
     const natOpFatura = naturezaPorOperacao(tipo_operacao, natureza_operacao);
+    const tipoDestFatura = await tipoDestinoFatura(client, {
+      fag: fatFag, movimentacao: tipo_movimentacao, operacao: tipo_operacao, codcli: cliente.codcli,
+    });
 
     const insertQuery = `
       INSERT INTO dbfatura (
         codfat, codcli, nroform, data, codvend, codtransp,
         totalprod, totalfat, totalnf, cod_conta, tipodoc, cobranca, insc07, pedido, nfs, selo, serie, descrcfop,
-        totalfrete, frete_nf, desconto, desconto_nf, acrescimo, acrescimo_nf, destfrete, tipo_fechamento
+        totalfrete, frete_nf, desconto, desconto_nf, acrescimo, acrescimo_nf, destfrete, tipo_fechamento,
+        tipofat, tipodest, tiponf
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
+        $27, $28, $29)
     `;
 
     // Log dos valores antes do INSERT para debug
@@ -567,7 +574,7 @@ export default async function handler(
       totalfat,
       totalnf || totalfat,    // ✅ Total da NF (fallback para totalfat)
       codContaFinal || null,  // ✅ Referência dbconta (processada)
-      tipodoc,
+      'V',            // tipodoc: fatura de vendas (Delphi). "Tipo Documentação" da tela vai em tipofat.
       cobranca,
       insc07,
       pedidoProcessado, // Usa o pedido processado (truncado se necessário)
@@ -583,6 +590,9 @@ export default async function handler(
       acrescimo_nf === 'S' ? 'S' : 'N',
       String(destfrete ?? '1'),     // destfrete (BASE 1): modFrete = destfrete − 1
       tipo_fechamento ? String(tipo_fechamento) : null, // tipo_fechamento (SEMANAL/null)
+      fatFag ? '3' : '1', // tipofat: '1' NF | '3' FAG (Delphi)
+      tipoDestFatura,     // tipodest: 'C' cliente | 'M' Melo (lib/faturamento/classificacaoFatura)
+      fatFag ? null : serieFatura === '3' ? 'C' : 'A', // tiponf: 'C' NFC-e | 'A' NF-e
     ]);
 
     // Associa todas as vendas à fatura na tabela intermediária
@@ -632,7 +642,7 @@ export default async function handler(
       );
       const codcliVenda = cliRes.rows[0]?.codcli;
       const flagsFat: FlagsFat = {
-        tipofat: String(tipodoc ?? '').toUpperCase().includes('FAG') ? 'FAG' : 'NOTA_FISCAL',
+        tipofat: fatFag ? 'FAG' : 'NOTA_FISCAL',
         insc: insc07 === 'S' ? '07' : '04',
         zerarIpi: zerar_ipi === 'S' ? 'S' : 'N',
         zerarIcms: zerar_icms === 'S' ? 'S' : 'N',
@@ -705,6 +715,9 @@ export default async function handler(
 
       console.log(`📦 Baixa de estoque concluída para venda ${codvenda}`);
     }
+
+    // cfop1/cfop2 do cabeçalho = CFOPs dos itens recalculados (Delphi: CarregarTotalProd).
+    await gravarCfopsCabecalho(client, novoCodfat, fatFag);
 
     // ===== COBRANÇA NA MESMA TRANSAÇÃO (atomicidade fatura + cobrança) =====
     // Fiel ao GERAR_FATURA do Delphi: fatura, baixa de estoque e cobrança são UMA

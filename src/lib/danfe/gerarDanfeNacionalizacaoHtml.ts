@@ -170,7 +170,7 @@ export function gerarDanfeNacionalizacaoHtml(
       return /^\d+$/.test(raw) ? raw.padStart(9, '0') : raw || 'SEM_CODIGO';
     })();
     const cst = `${getValue(p.origem ?? p.origemcom ?? '0')}${getValue(p.cst ?? p.csticms ?? '00')}`;
-    const cfop = getValue(fatura.cfop2 || p.cfop || opts.cfopPadrao || '3102');
+    const cfop = getValue(p.cfop || fatura.cfop2 || opts.cfopPadrao || '3102');
     const un = unidadeDanfe(p.unimed || p.dbprod?.unimed);
     const vtot = totalItem(p);
     const aliqIbs = num(p.aliquota_ibs ?? p.aliq_ibs ?? 0.1);

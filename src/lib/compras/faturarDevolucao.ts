@@ -5,7 +5,7 @@
  * unidade: se algo falhar, o ROLLBACK do chamador desfaz tudo.
  *
  * O que faz (igual ao Delphi):
- *  - dbfatura série 1, vendedor 00025, tipodoc 'V', natureza "DEVOLUCAO DE COMPRA…",
+ *  - dbfatura série 1, vendedor 00025, tipodoc 'V', tipodest 'M' (Delphi: devolução de compra não é p/ cliente), natureza "DEVOLUCAO DE COMPRA…",
  *    CFOP do cabeçalho = o da 1ª linha, dev_id ligado; texto complementar com ST e IPI.
  *  - dbprodfat com o espelho (devolucaoEspelho.ts); a ST vai para acréscimo e
  *    basesubst/totalsubst_trib_outros, ST "normal" zerada (ZERAR_SUBSTITUICAO='S').
@@ -167,13 +167,13 @@ export async function faturarDevolucaoEntrada(
        tipodoc, cobranca, insc07, pedido, nfs, selo, serie, descrcfop, cfop1, totalfrete, frete_nf,
        desconto, desconto_nf, acrescimo, acrescimo_nf, destfrete, totalipi, baseicms, valor_icms,
        despesa, zerar_ipi, zerar_icms, zerar_substituicao, descontosuframa, totalicmsdesconto,
-       tipofat, tiponf, dev_id, info_compl, quatidade, especie, marca, numero, psbruto, psliquido,
+       tipofat, tiponf, tipodest, dev_id, info_compl, quatidade, especie, marca, numero, psbruto, psliquido,
        cancel, valoricms_subst, baseicms_subst)
      VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$7,$8,
        'V','N','N',$9,'N',$10,$11,$12,$13,0,'N',
        $14,$15,$16,$17,$18,$19,$20,$21,
        $22,$23,$24,'S',$25,$26,
-       '1','A',$27,$28,$29,$30,$31,$32,$33,$34,
+       '1','A','M',$27,$28,$29,$30,$31,$32,$33,$34,
        'N',0,0)`,
     [
       codfat, esp.cliente.codcli, nroform, VENDEDOR_DEVOLUCAO, codtransp, t.produtos, t.nf, CONTA_DEVOLUCAO,
