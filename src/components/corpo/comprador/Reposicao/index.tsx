@@ -10,6 +10,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { toast } from 'sonner';
 import { AlertTriangle, Ban, CheckSquare, Loader2, PackageSearch, RefreshCw, Settings2, ShoppingCart, Square, X } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import DataTable from '@/components/common/DataTablePadrao';
 import DetalheProduto from './DetalheProduto';
 import GerarRequisicoes from './GerarRequisicoes';
@@ -72,7 +73,9 @@ export default function ReposicaoEstoque() {
   const [paramAberto, setParamAberto] = useState(false);
   const [marcandoTodos, setMarcandoTodos] = useState(false);
   const [recalculando, setRecalculando] = useState(false);
+  const [progresso, setProgresso] = useState('');
   const versaoLista = useRef(0);
+  const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
 
   const escopo = painel?.escopo;
 
@@ -177,28 +180,42 @@ export default function ReposicaoEstoque() {
   };
 
   // ── recálculo da filial (RPPA): roda no servidor; acompanha pela última execução
-  const recalcularFilial = async () => {
-    if (!window.confirm('Recalcular a reposição da filial inteira agora? Leva cerca de 1 minuto.')) return;
+  const recalcularFilial = () =>
+    pedirConfirmacao(executarRecalculo, {
+      title: 'Recalcular reposição',
+      message: 'Recalcular a reposição da filial inteira agora? Leva alguns minutos; mantenha esta tela aberta até terminar.',
+      type: 'warning',
+      confirmText: 'Sim, recalcular',
+      cancelText: 'Cancelar',
+    });
+  // A tela conduz o cálculo em partes (na Vercel a função congela ao responder: nada roda depois).
+  const executarRecalculo = async () => {
+    const url = '/api/compras/reposicao/parametros';
+    const post = <T,>(corpo: object) => api<T>(url, { method: 'POST', body: JSON.stringify(corpo) });
+    let execucaoId = 0;
+    setRecalculando(true);
+    setProgresso('iniciando…');
     try {
-      const antes = painel?.execucao?.id;
-      await api('/api/compras/reposicao/parametros', { method: 'POST', body: JSON.stringify({ recalcular: true }) });
-      setRecalculando(true);
-      toast.info('Cálculo iniciado. A tela atualiza quando terminar.');
-      const inicio = Date.now();
-      const t = setInterval(async () => {
-        const p = await api<Painel>(`/api/compras/reposicao/painel?${qs()}`).catch(() => null);
-        const ex = p?.execucao;
-        if ((ex && ex.id !== antes && ex.finalizado_em) || Date.now() - inicio > 10 * 60 * 1000) {
-          clearInterval(t);
-          setRecalculando(false);
-          if (p) setPainel(p);
-          carregarLista();
-          if (ex?.status === 'OK') toast.success(`Reposição recalculada: ${inteiro(ex.produtos)} produtos.`);
-          else if (ex?.status) toast.error(`O cálculo terminou com ${ex.status}: ${ex.mensagem || ''}`);
-        }
-      }, 10000);
+      const ini = await post<{ execucaoId: number; faixas: { de: string; ate: string; produtos: number }[] }>({ etapa: 'iniciar' });
+      execucaoId = ini.execucaoId;
+      let erros = 0;
+      for (let i = 0; i < ini.faixas.length; i++) {
+        setProgresso(`parte ${i + 1} de ${ini.faixas.length}`);
+        const f = ini.faixas[i];
+        const r = await post<{ produtos: number; erros: number }>({ etapa: 'parte', execucaoId, de: f.de, ate: f.ate });
+        erros += r.erros;
+      }
+      setProgresso('gravando…');
+      const fim = await post<{ produtos: number }>({ etapa: 'concluir', execucaoId });
+      toast.success(`Reposição recalculada: ${inteiro(fim.produtos)} produtos${erros ? ` (${erros} com erro)` : ''}.`);
+      recarregar();
     } catch (e: any) {
-      toast.error(e.message);
+      if (execucaoId) await post({ etapa: 'cancelar', execucaoId, motivo: e.message }).catch(() => undefined);
+      toast.error(`Não foi possível recalcular: ${e.message}. A posição anterior foi mantida.`);
+      carregarPainel();
+    } finally {
+      setRecalculando(false);
+      setProgresso('');
     }
   };
 
@@ -352,7 +369,7 @@ export default function ReposicaoEstoque() {
               {execucao
                 ? `Posição de ${dataHora(execucao.instante)} · ${inteiro(execucao.produtos)} produtos · calculada em ${dataHoraTz(execucao.finalizado_em || execucao.iniciado_em)}${execucao.usuario ? ` por ${execucao.usuario}` : ''}`
                 : 'Sem cálculo da posição.'}
-              {recalculando && <span className="ml-2 inline-flex items-center gap-1 text-blue-600"><Loader2 className="h-3 w-3 animate-spin" /> recalculando…</span>}
+              {recalculando && <span className="ml-2 inline-flex items-center gap-1 text-blue-600"><Loader2 className="h-3 w-3 animate-spin" /> recalculando {progresso} (não feche a tela)</span>}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -504,6 +521,7 @@ export default function ReposicaoEstoque() {
         </div>
       </main>
 
+      {ConfirmacaoSalvarModal}
       <DetalheProduto
         codprod={detalhe}
         parametros={painel?.parametros}
