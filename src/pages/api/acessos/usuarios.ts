@@ -11,10 +11,12 @@
 //     excecao         {acao_id, efeito, codigo_filial?, motivo, valido_ate?} (editar-usuarios)
 //     remover-excecao {id}                                   (editar-usuarios)
 //     ativar          {ligar: boolean}                       (ativar-acesso-novo)
+//     salvar          {perfil_id, filiais[], motivos[], excecoes:[[acao_id,'P'|'N',motivo,valido_ate]]}
+//                     perfil único + exceções (conjunto completo, todas as filiais) (editar-usuarios)
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
   ativarAcessoNovo, criarUsuario, detalheUsuario, listarFiliais, efetivoDetalhado, exigirAdmin, incluirExcecao, incluirNoModeloNovo,
-  listarUsuarios, removerExcecao, responderErro, salvarPerfisFilial,
+  listarUsuarios, removerExcecao, responderErro, salvarAcessoUsuario, salvarPerfisFilial,
 } from '@/lib/acessos/admin';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -60,6 +62,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         case 'remover-excecao': {
           const quem = await exigirAdmin(req, 'editar-usuarios');
           return res.status(200).json({ data: await removerExcecao(quem, login, Number(b.id)) });
+        }
+        case 'salvar': {
+          const quem = await exigirAdmin(req, 'editar-usuarios');
+          return res.status(200).json({
+            data: await salvarAcessoUsuario(quem, login, {
+              perfil_id: Number(b.perfil_id), filiais: Array.isArray(b.filiais) ? b.filiais : [],
+              motivos: Array.isArray(b.motivos) ? b.motivos : [], excecoes: Array.isArray(b.excecoes) ? b.excecoes : [],
+              codusr_delphi: b.codusr_delphi,
+            }),
+          });
         }
         case 'ativar': {
           const quem = await exigirAdmin(req, 'ativar-acesso-novo');

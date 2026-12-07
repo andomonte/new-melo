@@ -3,7 +3,11 @@ import { Copy, Loader2, Plus, Save, Undo2 } from 'lucide-react';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import ConfirmationModal from '@/components/common/ConfirmationModal';
-import MatrizAcoes, { AcaoCatalogo } from './MatrizAcoes';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import type { AcaoCatalogo } from './MatrizAcoes';
+import EditorNiveis from './EditorNiveis';
+import ModalSalvarAcesso from './ModalSalvarAcesso';
+import { agruparTelas, linhasMudanca, nivelDe, nomeNivel, plural } from './niveis';
 
 export type PerfilResumo = {
   id: number; nome: string; setor: string | null; cod_perfil_delphi: string | null; ativo: boolean;
@@ -24,6 +28,9 @@ export default function AbaPerfis({
   catalogo: AcaoCatalogo[]; perfis: PerfilResumo[]; recarregarPerfis: () => Promise<void>; podeEditar: boolean;
 }) {
   const { toast } = useToast();
+  const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
+  const grupos = useMemo(() => agruparTelas(catalogo), [catalogo]);
+  const [confirmarSalvar, setConfirmarSalvar] = useState(false);
   const [busca, setBusca] = useState('');
   const [selId, setSelId] = useState<number | null>(null);
   const [det, setDet] = useState<PerfilDetalhe | null>(null);
@@ -68,17 +75,38 @@ export default function AbaPerfis({
   }, [det, marcadas, nome, setor]);
 
   const trocar = (id: number) => {
-    if (alterado && !window.confirm('Há alterações não salvas neste perfil. Descartar?')) return;
-    setCompararId(null);
-    setSelId(id);
+    const ir = () => { setCompararId(null); setSelId(id); };
+    if (!alterado) { ir(); return; }
+    pedirConfirmacao(ir, {
+      title: 'Descartar alterações?', message: 'Há alterações não salvas neste perfil. Descartar e abrir o outro perfil?',
+      type: 'warning', confirmText: 'Descartar', cancelText: 'Continuar editando',
+    });
   };
 
-  const salvar = async () => {
+  const original = useMemo(() => new Set(det?.acoes ?? []), [det]);
+  const pessoas = det ? new Set(det.usuarios.map((u) => u.login)).size : 0;
+  const resumoSalvar = useMemo(() => {
+    if (!det) return { linhas: [] as string[], aviso: '', mexeAcoes: false };
+    const linhas: string[] = [];
+    if (nome.trim().toUpperCase() !== det.nome) linhas.push(`Nome: ${det.nome} → ${nome.trim().toUpperCase()}`);
+    if ((setor || '') !== (det.setor || '')) linhas.push(`Setor: ${det.setor || '—'} → ${setor || '—'}`);
+    const telas = linhasMudanca(grupos, original, marcadas);
+    linhas.push(...telas);
+    if (telas.length) linhas.push(`Vale para ${plural(pessoas, 'pessoa', 'pessoas')} com este perfil, em todas as filiais.`);
+    const sens = catalogo.filter((a) => a.sensivel && marcadas.has(a.id) && !original.has(a.id));
+    return {
+      linhas, mexeAcoes: telas.length > 0,
+      aviso: sens.length ? `Libera ${plural(sens.length, 'ação sensível', 'ações sensíveis')} para todos do perfil: ${sens.map((a) => `${a.tela_nome} › ${a.nome}`).join(', ')}.` : '',
+    };
+  }, [det, nome, setor, grupos, original, marcadas, catalogo, pessoas]);
+
+  const salvar = async (motivo: string) => {
     if (!det) return;
     setSalvando(true);
     try {
-      const r = await api.put('/api/acessos/perfis', { id: det.id, nome, setor, acoes: [...marcadas] });
+      const r = await api.put('/api/acessos/perfis', { id: det.id, nome, setor, acoes: [...marcadas], motivo });
       const d = r.data.data;
+      setConfirmarSalvar(false);
       toast({ title: 'Perfil salvo', description: `${d.incluidas ?? 0} ação(ões) incluída(s), ${d.retiradas ?? 0} retirada(s).` });
       await Promise.all([carregar(det.id), recarregarPerfis()]);
     } catch (e) {
@@ -120,12 +148,24 @@ export default function AbaPerfis({
   };
 
   const lista = perfis.filter((p) => !busca.trim() || p.nome.includes(busca.trim().toUpperCase()) || (p.setor || '').includes(busca.trim().toUpperCase()));
+  /** Comparação: telas em nível diferente entre este perfil (rascunho) e o outro. */
   const diff = useMemo(() => {
     if (!outro) return null;
-    const so = new Set([...marcadas].filter((x) => !outro.has(x)));
-    const soOutro = [...outro].filter((x) => !marcadas.has(x));
-    return { so, soOutro: catalogo.filter((a) => soOutro.includes(a.id)) };
-  }, [outro, marcadas, catalogo]);
+    const l: string[] = [];
+    for (const g of grupos) for (const t of g.telas) {
+      const a = nivelDe(t, marcadas), b = nivelDe(t, outro);
+      if (a !== b || t.acoes.some((x) => marcadas.has(x.id) !== outro.has(x.id))) l.push(`${t.nome}: ${nomeNivel(a)} × ${nomeNivel(b)}`);
+    }
+    return l;
+  }, [outro, marcadas, grupos]);
+  const contaNiveis = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const g of grupos) for (const t of g.telas) {
+      const n = nivelDe(t, marcadas);
+      if (n !== 0) c[nomeNivel(n)] = (c[nomeNivel(n)] || 0) + 1;
+    }
+    return Object.entries(c).map(([k, v]) => `${v} em ${k}`).join(' · ');
+  }, [grupos, marcadas]);
 
   return (
     <div className="flex gap-4 min-h-0 h-full">
@@ -161,7 +201,7 @@ export default function AbaPerfis({
               <div><label className="text-xs text-gray-500">Setor</label>
                 <input className={`${inp} w-44`} value={setor} disabled={!podeEditar} onChange={(e) => setSetor(e.target.value.toUpperCase())} /></div>
               <div className="text-xs text-gray-500 pb-2">
-                {marcadas.size} ações{det.cod_perfil_delphi ? ` · Delphi ${det.cod_perfil_delphi}` : ''}
+                {contaNiveis || 'nenhuma tela'}{det.cod_perfil_delphi ? ` · Delphi ${det.cod_perfil_delphi}` : ''}
               </div>
               <div className="ml-auto flex gap-2">
                 {podeEditar && (
@@ -178,7 +218,7 @@ export default function AbaPerfis({
                       <Undo2 className="w-4 h-4" /> Descartar
                     </button>
                     <button className="flex items-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
-                      disabled={!alterado || salvando} onClick={salvar}>
+                      disabled={!alterado || salvando} onClick={() => setConfirmarSalvar(true)}>
                       {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
                     </button>
                   </>
@@ -192,22 +232,15 @@ export default function AbaPerfis({
                 <option value="">—</option>
                 {perfis.filter((p) => p.id !== det.id).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
               </select>
-              {diff && (
-                <span className="text-xs">
-                  <span className="px-1 ring-2 ring-amber-400 rounded">realçadas</span> = só neste perfil ({diff.so.size}) ·
-                  só no outro: {diff.soOutro.length}
-                </span>
-              )}
+              {diff && <span className="text-xs text-gray-500">{diff.length ? `${plural(diff.length, 'tela diferente', 'telas diferentes')} (este × outro)` : 'mesmo acesso'}</span>}
             </div>
-            {diff && diff.soOutro.length > 0 && (
-              <div className="text-xs border rounded p-2 max-h-24 overflow-auto dark:border-zinc-700">
-                <b>Só no outro perfil:</b> {diff.soOutro.map((a) => `${a.tela_nome} › ${a.nome}`).join(' · ')}
-              </div>
+            {diff && diff.length > 0 && (
+              <div className="text-xs border rounded p-2 max-h-24 overflow-auto dark:border-zinc-700">{diff.join(' · ')}</div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-              <MatrizAcoes catalogo={catalogo} marcadas={marcadas} onChange={podeEditar ? setMarcadas : undefined}
-                destaque={diff?.so} />
+            <div className="flex-1 min-h-[300px] overflow-hidden flex flex-col">
+              <EditorNiveis key={det.id} grupos={grupos} valor={marcadas} base={original} modo="perfil"
+                onChange={podeEditar ? (n) => setMarcadas(n) : undefined} />
             </div>
 
             <details className="text-sm">
@@ -244,6 +277,19 @@ export default function AbaPerfis({
           </div>
         </div>
       )}
+      <ModalSalvarAcesso
+        aberto={confirmarSalvar}
+        titulo={`Salvar perfil ${det?.nome ?? ''}`}
+        linhas={resumoSalvar.linhas}
+        aviso={resumoSalvar.aviso}
+        motivoObrigatorio={resumoSalvar.mexeAcoes && pessoas > 0}
+        pedeValidade={false}
+        txtOk={pessoas ? `Salvar para ${plural(pessoas, 'pessoa', 'pessoas')}` : 'Salvar'}
+        salvando={salvando}
+        onCancelar={() => setConfirmarSalvar(false)}
+        onConfirmar={(m) => salvar(m)}
+      />
+      {ConfirmacaoSalvarModal}
       <ConfirmationModal
         isOpen={desativar}
         onClose={() => setDesativar(false)}

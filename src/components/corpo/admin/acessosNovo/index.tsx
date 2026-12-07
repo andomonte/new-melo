@@ -1,7 +1,8 @@
 /**
  * Acessos › Perfis e Usuários (novo) — /admin/acessos.
  * Administração do modelo novo de acessos (acs_*): perfis com ações por tela, perfil por filial,
- * exceções por usuário, ligar/desligar o acesso novo, auditoria e catálogo de ações.
+ * exceções por usuário, ligar/desligar o acesso novo, permissões (só consulta) e auditoria.
+ * Acesso por tela em níveis (Sem acesso / Consulta / Uso / Completo / Personalizado): migration 131.
  * Plano: documentacao/PLANO_ACESSOS_NOVO.md (etapa 4). Separado das telas de acesso atuais.
  */
 import React, { useCallback, useContext, useEffect, useState } from 'react';
@@ -11,11 +12,11 @@ import { AuthContext } from '@/contexts/authContexts';
 import AbaPerfis, { PerfilResumo } from './AbaPerfis';
 import AbaUsuarios from './AbaUsuarios';
 import AbaAuditoria from './AbaAuditoria';
-import AbaCatalogo from './AbaCatalogo';
+import AbaPermissoes from './AbaPermissoes';
 import type { AcaoCatalogo } from './MatrizAcoes';
 
 const TELA = '/admin/acessos';
-type Aba = 'perfis' | 'usuarios' | 'auditoria' | 'catalogo';
+type Aba = 'perfis' | 'usuarios' | 'permissoes' | 'auditoria';
 
 export default function AcessosNovo() {
   const { user } = useContext(AuthContext);
@@ -46,8 +47,8 @@ export default function AcessosNovo() {
   const abas: { id: Aba; nome: string }[] = [
     { id: 'usuarios', nome: 'Usuários' },
     { id: 'perfis', nome: 'Perfis' },
+    { id: 'permissoes', nome: 'Permissões' },
     { id: 'auditoria', nome: 'Auditoria' },
-    ...(pode('catalogo') ? [{ id: 'catalogo' as Aba, nome: 'Catálogo de ações' }] : []),
   ];
 
   return (
@@ -71,8 +72,8 @@ export default function AcessosNovo() {
           : erro ? <div className="text-red-600 text-sm">{erro}</div>
           : aba === 'perfis' ? <AbaPerfis catalogo={ativas} perfis={perfis} recarregarPerfis={recarregarPerfis} podeEditar={pode('editar-perfis')} />
           : aba === 'usuarios' ? <AbaUsuarios catalogo={ativas} perfis={perfis} podeEditar={pode('editar-usuarios')} podeAtivar={pode('ativar-acesso-novo')} loginAtual={user?.usuario || ''} />
-          : aba === 'auditoria' ? <AbaAuditoria catalogo={catalogo} />
-          : <AbaCatalogo catalogo={catalogo} recarregar={recarregarCatalogo} podeEditar={pode('catalogo')} />}
+          : aba === 'permissoes' ? <AbaPermissoes catalogo={ativas} perfis={perfis} />
+          : <AbaAuditoria catalogo={catalogo} />}
       </div>
     </div>
   );

@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Power, Save, Trash2, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Loader2, Power, Save, Undo2, UserPlus, X } from 'lucide-react';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import ConfirmationModal from '@/components/common/ConfirmationModal';
-import MatrizAcoes, { AcaoCatalogo, LegendaOrigem, Origem } from './MatrizAcoes';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
+import type { AcaoCatalogo } from './MatrizAcoes';
+import EditorNiveis from './EditorNiveis';
+import ModalSalvarAcesso from './ModalSalvarAcesso';
+import { TelaAcessos, agruparTelas, linhasMudanca, plural } from './niveis';
 import type { PerfilResumo } from './AbaPerfis';
 
 type UsuarioLista = {
@@ -129,6 +133,39 @@ export default function AbaUsuarios({
   );
 }
 
+type Exc = { efeito: 'PERMITIR' | 'NEGAR'; motivo: string; valido_ate: string | null; vencida: boolean; criado_por: string | null; nova?: boolean };
+
+/** Perfil mais usado nas filiais (o modelo é um perfil por usuário; o legado podia variar). */
+function perfilPrincipal(f: Ficha): number | null {
+  const c = new Map<number, number>();
+  f.filiais.forEach((x) => { if (x.perfil_id) c.set(x.perfil_id, (c.get(x.perfil_id) || 0) + 1); });
+  return [...c.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+function excecoesIniciais(f: Ficha) {
+  const m = new Map<number, Exc>();
+  for (const e of f.excecoes) {
+    m.set(e.acao_id, {
+      efeito: e.efeito, motivo: e.motivo, valido_ate: e.valido_ate ? String(e.valido_ate).slice(0, 10) : null,
+      vencida: e.vencida, criado_por: e.criado_por,
+    });
+  }
+  return m;
+}
+
+/** Acesso efetivo: perfil + exceções em vigor (vencida não conta). */
+function efetivo(perfil: Set<number>, exc: Map<number, Exc>) {
+  const s = new Set(perfil);
+  exc.forEach((e, id) => {
+    if (e.vencida) return;
+    if (e.efeito === 'PERMITIR') s.add(id); else s.delete(id);
+  });
+  return s;
+}
+
+/** Exceção que não muda nada com este perfil (permitir o que ele já dá / negar o que ele não dá). */
+const semEfeito = (perfil: Set<number>, id: number, e: Exc) => (e.efeito === 'PERMITIR') === perfil.has(id);
+
 function FichaUsuario({
   login, catalogo, perfis, podeEditar, podeAtivar, loginAtual, onFechar, onAlterado,
 }: {
@@ -136,92 +173,178 @@ function FichaUsuario({
   loginAtual: string; onFechar: () => void; onAlterado: () => void;
 }) {
   const { toast } = useToast();
+  const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
+  const grupos = useMemo(() => agruparTelas(catalogo), [catalogo]);
+  const porId = useMemo(() => new Map(catalogo.map((a) => [a.id, a])), [catalogo]);
   const [f, setF] = useState<Ficha | null>(null);
-  const [perfisFilial, setPerfisFilial] = useState<Record<number, number | null>>({});
+  const [perfilId, setPerfilId] = useState<number | null>(null);
+  const [filiaisSel, setFiliaisSel] = useState<number[]>([]);
+  const [exc, setExc] = useState<Map<number, Exc>>(new Map());
+  const [acoesPerfil, setAcoesPerfil] = useState<Record<number, Set<number>>>({});
   const [salvando, setSalvando] = useState(false);
   const [confirmarChave, setConfirmarChave] = useState(false);
-  const [inclusao, setInclusao] = useState<{ perfil_id: string; codusr: string }>({ perfil_id: '', codusr: '' });
-  const [filialEfetivo, setFilialEfetivo] = useState<number | null>(null);
-  const [origem, setOrigem] = useState<Map<number, Origem> | null>(null);
-  const [exc, setExc] = useState({ busca: '', acao_id: 0, efeito: 'PERMITIR', codigo_filial: '', motivo: '', valido_ate: '' });
-  const motivoRef = useRef<HTMLInputElement>(null);
-  const novaExcecaoRef = useRef<HTMLDivElement>(null);
+  const [confirmarSalvar, setConfirmarSalvar] = useState(false);
+  const [codusr, setCodusr] = useState('');
 
   const carregar = async () => {
     try {
       const d: Ficha = (await api.get('/api/acessos/usuarios', { params: { login } })).data.data;
       setF(d);
-      setPerfisFilial(Object.fromEntries(d.filiais.map((x) => [x.codigo_filial, x.perfil_id])));
-      setFilialEfetivo((v) => v ?? d.filiais.find((x) => x.perfil_id)?.codigo_filial ?? d.filiais[0]?.codigo_filial ?? null);
-      setInclusao({ perfil_id: '', codusr: d.codusr_delphi || '' });
+      setPerfilId(perfilPrincipal(d));
+      setFiliaisSel(d.no_modelo_novo ? d.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : d.filiais.map((x) => x.codigo_filial));
+      setExc(excecoesIniciais(d));
+      setCodusr(d.codusr_delphi || '');
     } catch (e) {
       toast({ title: 'Não foi possível abrir o usuário', description: erroMsg(e), variant: 'destructive' });
     }
   };
   useEffect(() => { carregar(); }, [login]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const carregarEfetivo = async () => {
-    if (!filialEfetivo || !f?.no_modelo_novo) { setOrigem(null); return; }
-    try {
-      const rows: { acao_id: number; origem: Origem }[] = (await api.get('/api/acessos/usuarios', { params: { login, filial: filialEfetivo } })).data.data;
-      setOrigem(new Map(rows.map((r) => [r.acao_id, r.origem])));
-    } catch {
-      setOrigem(null);
-    }
-  };
-  useEffect(() => { carregarEfetivo(); }, [filialEfetivo, f]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ações dos perfis usados (o salvo e o escolhido agora)
+  const perfilSalvo = f ? perfilPrincipal(f) : null;
+  useEffect(() => {
+    [perfilSalvo, perfilId].forEach((id) => {
+      if (!id || acoesPerfil[id]) return;
+      api.get('/api/acessos/perfis', { params: { id } })
+        .then((r) => setAcoesPerfil((m) => ({ ...m, [id]: new Set<number>(r.data.data.acoes) })))
+        .catch((e) => toast({ title: 'Não foi possível ler o perfil', description: erroMsg(e), variant: 'destructive' }));
+    });
+  }, [perfilSalvo, perfilId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const postar = async (corpo: Record<string, unknown>, ok: string) => {
+  const base = perfilId ? acoesPerfil[perfilId] : undefined;
+  const baseSalvo = useMemo(() => (perfilSalvo ? acoesPerfil[perfilSalvo] : new Set<number>()), [perfilSalvo, acoesPerfil]);
+  const valor = useMemo(() => (base ? efetivo(base, exc) : new Set<number>()), [base, exc]);
+  const excIniciais = useMemo(() => (f ? excecoesIniciais(f) : new Map<number, Exc>()), [f]);
+  const valorSalvo = useMemo(() => (baseSalvo ? efetivo(baseSalvo, excIniciais) : new Set<number>()), [baseSalvo, excIniciais]);
+
+  /** Muda o acesso de uma tela: as exceções dela passam a ser a diferença para o perfil. */
+  const mudarTela = (novo: Set<number>, t: TelaAcessos | null) => {
+    if (!base || !t) return;
+    const n = new Map(exc);
+    const sensNovas: AcaoCatalogo[] = [];
+    for (const a of t.acoes) {
+      const quer = novo.has(a.id);
+      const noPerfil = base.has(a.id);
+      const efeito = quer && !noPerfil ? 'PERMITIR' : !quer && noPerfil ? 'NEGAR' : null;
+      const ja = exc.get(a.id);
+      if (!efeito) { n.delete(a.id); continue; }
+      if (ja && ja.efeito === efeito && !ja.vencida) continue;
+      n.set(a.id, { efeito, motivo: '', valido_ate: null, vencida: false, criado_por: null, nova: true });
+      if (efeito === 'PERMITIR' && a.sensivel) sensNovas.push(a);
+    }
+    if (!sensNovas.length) { setExc(n); return; }
+    pedirConfirmacao(() => setExc(n), {
+      title: sensNovas.length === 1 ? 'Liberar uma ação sensível?' : 'Liberar ações sensíveis?',
+      message: `${sensNovas.map((a) => `${a.tela_nome} › ${a.nome}`).join('; ')}. Para ${f?.login}, em todas as filiais marcadas. `
+        + 'Só libere se a pessoa realmente precisa; fica na auditoria com o motivo.',
+      type: 'danger', confirmText: 'Liberar', cancelText: 'Cancelar',
+    });
+  };
+
+  // exceções que ficam sem efeito com o perfil escolhido (saem ao salvar)
+  const perdidas = useMemo(() => {
+    if (!base) return [] as number[];
+    return [...exc.entries()].filter(([id, e]) => semEfeito(base, id, e)).map(([id]) => id);
+  }, [base, exc]);
+
+  const resumo = useMemo(() => {
+    if (!f || !base || (perfilSalvo && !acoesPerfil[perfilSalvo])) return null;
+    const linhas: string[] = [];
+    const nomeP = (id: number | null) => perfis.find((p) => p.id === id)?.nome || '—';
+    if (!f.no_modelo_novo) linhas.push(`Entra no modelo novo (acesso novo continua desligado até ligar a chave).`);
+    if (perfilSalvo !== perfilId) linhas.push(`Perfil: ${nomeP(perfilSalvo)} → ${nomeP(perfilId)}`);
+    const antesF = f.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial);
+    f.filiais.forEach((x) => {
+      const a = antesF.includes(x.codigo_filial), d = filiaisSel.includes(x.codigo_filial);
+      if (a && !d) linhas.push(`Deixa de ter perfil na filial ${x.codigo_filial} ${x.nome_filial || ''}`);
+      if (!a && d && f.no_modelo_novo) linhas.push(`Passa a ter o perfil na filial ${x.codigo_filial} ${x.nome_filial || ''}`);
+    });
+    linhas.push(...linhasMudanca(grupos, valorSalvo, valor));
+    if (perdidas.length) {
+      linhas.push(`${plural(perdidas.length, 'exceção fica', 'exceções ficam')} sem efeito com este perfil e ${perdidas.length === 1 ? 'será removida' : 'serão removidas'}: `
+        + perdidas.map((id) => `${porId.get(id)?.tela_nome} › ${porId.get(id)?.nome}`).join(', '));
+    }
+    const novas = [...exc.entries()].filter(([id, e]) => e.nova && !perdidas.includes(id));
+    const tiradas = [...excIniciais.keys()].filter((id) => !exc.has(id) || exc.get(id)?.nova);
+    const sens = novas.filter(([id, e]) => e.efeito === 'PERMITIR' && porId.get(id)?.sensivel);
+    return {
+      linhas, novas: novas.length, mexeExc: novas.length > 0 || tiradas.length > 0 || perdidas.length > 0,
+      aviso: sens.length ? `Inclui ${plural(sens.length, 'ação sensível', 'ações sensíveis')}: ${sens.map(([id]) => `${porId.get(id)?.tela_nome} › ${porId.get(id)?.nome}`).join(', ')}.` : '',
+    };
+  }, [f, base, perfis, perfilSalvo, perfilId, filiaisSel, grupos, valorSalvo, valor, perdidas, exc, excIniciais, porId, acoesPerfil]);
+
+  const alterado = !!resumo && (resumo.linhas.length > 0 || (codusr.trim() || '') !== (f?.codusr_delphi || ''));
+
+  const salvar = async (motivo: string, validoAte: string | null) => {
+    if (!perfilId) return;
+    const motivos: string[] = [motivo];
+    const idx = (m: string) => { const i = motivos.indexOf(m); if (i >= 0) return i; motivos.push(m); return motivos.length - 1; };
+    const excecoes: [number, 'P' | 'N', number, string | null][] = [];
+    exc.forEach((e, id) => {
+      if (perdidas.includes(id)) return;
+      excecoes.push(e.nova
+        ? [id, e.efeito === 'NEGAR' ? 'N' : 'P', 0, validoAte]
+        : [id, e.efeito === 'NEGAR' ? 'N' : 'P', idx(e.motivo || motivo || 'sem motivo'), e.valido_ate]);
+    });
     setSalvando(true);
     try {
-      await api.post('/api/acessos/usuarios', { login, ...corpo });
-      toast({ title: ok });
+      const r = await api.post('/api/acessos/usuarios', {
+        acao: 'salvar', login, perfil_id: perfilId, filiais: filiaisSel, motivos, excecoes, codusr_delphi: codusr.trim() || null,
+      });
+      setConfirmarSalvar(false);
+      toast({ title: 'Acesso salvo', description: `${r.data.data.incluidas} exceção(ões) nova(s), ${r.data.data.removidas} removida(s).` });
       await carregar();
       onAlterado();
-      return true;
     } catch (e) {
-      toast({ title: 'Não foi possível concluir', description: erroMsg(e), variant: 'destructive' });
-      return false;
+      toast({ title: 'Não foi possível salvar', description: erroMsg(e), variant: 'destructive' });
     } finally {
       setSalvando(false);
     }
   };
 
-  /** Escolhe a ação da exceção: o efeito já vem certo (tem a ação → Negar; não tem → Permitir). */
-  const escolherAcao = (a: AcaoCatalogo) => {
-    const o = origem?.get(a.id);
-    const tem = o === 'PERFIL' || o === 'PERMITIR';
-    setExc((x) => ({ ...x, acao_id: a.id, busca: `${a.modulo} › ${a.tela_nome} › ${a.nome}`, efeito: tem ? 'NEGAR' : 'PERMITIR' }));
-    setTimeout(() => {
-      novaExcecaoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      motivoRef.current?.focus();
-    }, 50);
+  const ligarDesligar = async () => {
+    if (!f) return;
+    setConfirmarChave(false);
+    setSalvando(true);
+    try {
+      await api.post('/api/acessos/usuarios', { login, acao: 'ativar', ligar: !f.usa_acesso_novo });
+      toast({ title: f.usa_acesso_novo ? 'Acesso novo desligado' : 'Acesso novo ligado' });
+      await carregar();
+      onAlterado();
+    } catch (e) {
+      toast({ title: 'Não foi possível concluir', description: erroMsg(e), variant: 'destructive' });
+    } finally {
+      setSalvando(false);
+    }
   };
-  const acaoEscolhida = exc.acao_id ? catalogo.find((a) => a.id === exc.acao_id) : undefined;
-  const origemEscolhida = acaoEscolhida ? origem?.get(acaoEscolhida.id) : undefined;
 
-  const perfisAlterados = !!f && f.filiais.some((x) => (perfisFilial[x.codigo_filial] ?? null) !== x.perfil_id);
-  const acoesOpcoes = useMemo(() => {
-    const b = exc.busca.trim().toUpperCase();
-    if (b.length < 2) return [];
-    return catalogo.filter((a) => `${a.modulo} ${a.tela_nome} ${a.nome}`.toUpperCase().includes(b)).slice(0, 40);
-  }, [exc.busca, catalogo]);
-  const telasVisiveis = useMemo(() => {
-    if (!origem) return [];
-    return catalogo.filter((a) => a.chave === 'ver' && (origem.get(a.id) === 'PERFIL' || origem.get(a.id) === 'PERMITIR'))
-      .map((a) => `${a.modulo} › ${a.tela_nome}`);
-  }, [origem, catalogo]);
+  const descartar = () => {
+    if (!f) return;
+    setPerfilId(perfilPrincipal(f));
+    setFiliaisSel(f.no_modelo_novo ? f.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : f.filiais.map((x) => x.codigo_filial));
+    setExc(excecoesIniciais(f));
+    setCodusr(f.codusr_delphi || '');
+  };
+
+  const fechar = () => {
+    if (!alterado) { onFechar(); return; }
+    pedirConfirmacao(onFechar, {
+      title: 'Descartar alterações?', message: `Há alterações não salvas no acesso de ${login}. Fechar mesmo assim?`,
+      type: 'warning', confirmText: 'Descartar', cancelText: 'Continuar editando',
+    });
+  };
 
   if (!f) return <div className="flex-1"><Loader2 className="w-5 h-5 animate-spin m-4" /></div>;
+  const perfisDiferentes = new Set(f.filiais.map((x) => x.perfil_id).filter(Boolean)).size > 1;
+  const excAtivas = [...exc.entries()].filter(([id]) => !perdidas.includes(id));
 
   return (
-    <div className="flex-1 min-w-0 overflow-auto border rounded-lg p-4 space-y-4 dark:border-zinc-700">
+    <div className="flex-1 min-w-0 flex flex-col gap-3 border rounded-lg p-4 dark:border-zinc-700 min-h-0">
       <div className="flex items-start gap-3">
         <div>
           <div className="text-lg font-semibold">{f.login} <span className="text-sm font-normal text-gray-500">{f.nome}</span></div>
           <div className="text-xs text-gray-500">
-            {f.codusr_delphi ? `Código Delphi ${f.codusr_delphi}` : 'sem código Delphi'}
-            {f.usa_acesso_novo && f.ativado_em ? ` · ligado em ${dataBR(f.ativado_em)} por ${f.ativado_por}` : ''}
+            {f.usa_acesso_novo && f.ativado_em ? `ligado em ${dataBR(f.ativado_em)} por ${f.ativado_por}` : (f.no_modelo_novo ? 'no modelo novo' : 'ainda fora do modelo novo')}
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -231,184 +354,128 @@ function FichaUsuario({
             </span>
           )}
           {f.no_modelo_novo && podeAtivar && f.login !== loginAtual && (
-            <button className={`flex items-center gap-1 px-3 py-1.5 rounded text-sm text-white ${f.usa_acesso_novo ? 'bg-gray-600' : 'bg-green-600'}`}
-              onClick={() => setConfirmarChave(true)} disabled={salvando}>
+            <button className={`flex items-center gap-1 px-3 py-1.5 rounded text-sm text-white disabled:opacity-40 ${f.usa_acesso_novo ? 'bg-gray-600' : 'bg-green-600'}`}
+              onClick={() => setConfirmarChave(true)} disabled={salvando || alterado}
+              title={alterado ? 'Salve ou descarte as alterações antes' : ''}>
               <Power className="w-4 h-4" /> {f.usa_acesso_novo ? 'Desligar' : 'Ligar'}
             </button>
           )}
-          <button onClick={onFechar} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
+          <button onClick={fechar} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
         </div>
       </div>
 
-      {!f.no_modelo_novo ? (
-        <div className="border rounded p-3 space-y-2 dark:border-zinc-700">
-          <div className="text-sm">Este usuário ainda não está no modelo novo. Ao incluir, ele recebe o perfil escolhido em todas as suas filiais. O acesso dele só muda quando a chave for ligada.</div>
-          {podeEditar && (
-            <div className="flex flex-wrap items-end gap-2">
-              <div><label className="text-xs text-gray-500">Perfil</label>
-                <select className={inp} value={inclusao.perfil_id} onChange={(e) => setInclusao({ ...inclusao, perfil_id: e.target.value })}>
-                  <option value="">—</option>
-                  {perfis.filter((p) => p.ativo).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
-                </select></div>
-              <div><label className="text-xs text-gray-500">Código Delphi (opcional)</label>
-                <input className={`${inp} w-28`} value={inclusao.codusr} maxLength={10} onChange={(e) => setInclusao({ ...inclusao, codusr: e.target.value })} /></div>
-              <button className="px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40" disabled={!inclusao.perfil_id || salvando}
-                onClick={() => postar({ acao: 'incluir', perfil_id: Number(inclusao.perfil_id), codusr_delphi: inclusao.codusr }, 'Usuário incluído no modelo novo')}>
-                Incluir no modelo novo
-              </button>
-            </div>
-          )}
+      <div className="flex flex-wrap items-end gap-4">
+        <div>
+          <label className="text-xs text-gray-500 block">Perfil</label>
+          <select className={`${inp} min-w-[220px]`} disabled={!podeEditar} value={perfilId ?? ''}
+            onChange={(e) => setPerfilId(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">—</option>
+            {perfis.filter((p) => p.ativo || p.id === perfilSalvo).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+          </select>
         </div>
-      ) : (
-        <>
-          <section className="space-y-2">
-            <h4 className="font-semibold text-sm">Perfil por filial</h4>
-            <table className="text-sm">
-              <thead><tr className="text-xs text-gray-500"><th className="text-left pr-4">Filial</th><th className="text-left pr-4">Perfil hoje (modelo atual)</th><th className="text-left">Perfil novo</th></tr></thead>
+        <div>
+          <label className="text-xs text-gray-500 block">Filiais (o perfil e as exceções valem em todas as marcadas)</label>
+          <div className="flex flex-wrap gap-2 mt-1">
+            {f.filiais.map((x) => {
+              const on = filiaisSel.includes(x.codigo_filial);
+              return (
+                <label key={x.codigo_filial} title={x.perfil_atual ? `Perfil hoje (modelo atual): ${x.perfil_atual}` : ''}
+                  className={`flex items-center gap-1.5 text-sm px-2 py-1 rounded border cursor-pointer ${on ? 'bg-indigo-50 border-indigo-300 dark:bg-indigo-900/30 dark:border-indigo-700' : 'dark:border-zinc-600'}`}>
+                  <input type="checkbox" disabled={!podeEditar} checked={on}
+                    onChange={() => setFiliaisSel((s) => (on ? s.filter((c) => c !== x.codigo_filial) : [...s, x.codigo_filial]))} />
+                  {x.codigo_filial} {x.nome_filial || ''}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <div>
+          <label className="text-xs text-gray-500 block">Código Delphi</label>
+          <input className={`${inp} w-24`} disabled={!podeEditar} value={codusr} maxLength={10} onChange={(e) => setCodusr(e.target.value)} />
+        </div>
+      </div>
+      {perfisDiferentes && (
+        <div className="text-xs rounded px-2 py-1 bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+          Hoje este usuário tem perfis diferentes por filial. Ao salvar, o perfil escolhido passa a valer em todas as filiais marcadas.
+        </div>
+      )}
+
+      <div className="flex-1 min-h-[320px] flex flex-col">
+        {!perfilId ? <div className="text-sm text-gray-500 p-4">Escolha o perfil: as telas dele aparecem aqui já no nível certo.</div>
+          : !base ? <Loader2 className="w-5 h-5 animate-spin m-4" />
+          : (
+            <>
+              <div className="text-xs text-gray-500 mb-1">
+                Cada tela vem no nível do perfil. Mudar o nível aqui vale só para esta pessoa e vira exceção; o perfil não muda.
+              </div>
+              <EditorNiveis key={`${login}-${perfilId}`} grupos={grupos} valor={valor} base={base} modo="usuario"
+                onChange={podeEditar ? mudarTela : undefined} />
+            </>
+          )}
+      </div>
+
+      <details className="text-sm">
+        <summary className="cursor-pointer text-gray-600">Exceções ({excAtivas.length})</summary>
+        {excAtivas.length > 0 && (
+          <div className="max-h-48 overflow-auto border rounded mt-2 dark:border-zinc-700">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-gray-100 dark:bg-zinc-800"><tr>
+                <th className="text-left px-2 py-1">Tela › ação</th><th className="px-2">Efeito</th>
+                <th className="text-left px-2">Motivo</th><th className="px-2">Validade</th><th className="px-2">Por</th></tr></thead>
               <tbody>
-                {f.filiais.map((x) => (
-                  <tr key={x.codigo_filial}>
-                    <td className="pr-4 py-1">{x.codigo_filial} {x.nome_filial || ''}</td>
-                    <td className="pr-4 py-1 text-gray-500">{x.perfil_atual || '—'}</td>
-                    <td className="py-1">
-                      <select className={inp} disabled={!podeEditar} value={perfisFilial[x.codigo_filial] ?? ''}
-                        onChange={(e) => setPerfisFilial({ ...perfisFilial, [x.codigo_filial]: e.target.value ? Number(e.target.value) : null })}>
-                        <option value="">(sem perfil nesta filial)</option>
-                        {perfis.filter((p) => p.ativo || p.id === x.perfil_id).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
-                      </select>
-                    </td>
+                {excAtivas.map(([id, e]) => (
+                  <tr key={id} className={`border-t dark:border-zinc-800 ${e.vencida ? 'opacity-50' : ''}`}>
+                    <td className="px-2 py-1">{porId.get(id)?.tela_nome} › {porId.get(id)?.nome}</td>
+                    <td className={`px-2 text-center ${e.efeito === 'NEGAR' ? 'text-red-600' : 'text-emerald-700'}`}>{e.efeito === 'NEGAR' ? 'retirada' : 'extra'}</td>
+                    <td className="px-2">{e.nova ? <i className="text-gray-500">nova (motivo ao salvar)</i> : e.motivo}</td>
+                    <td className="px-2 text-center">{e.valido_ate ? `${dataBR(e.valido_ate)}${e.vencida ? ' (vencida)' : ''}` : '—'}</td>
+                    <td className="px-2 text-center">{e.criado_por || ''}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {podeEditar && (
-              <div className="flex gap-2">
-                {f.filiais.length > 1 && (
-                  <button className="px-3 py-1.5 rounded border text-sm dark:border-zinc-600"
-                    onClick={() => {
-                      const primeiro = perfisFilial[f.filiais[0].codigo_filial] ?? null;
-                      setPerfisFilial(Object.fromEntries(f.filiais.map((x) => [x.codigo_filial, primeiro])));
-                    }}>Aplicar o da 1ª filial a todas</button>
-                )}
-                <button className="flex items-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
-                  disabled={!perfisAlterados || salvando}
-                  onClick={() => postar({ acao: 'perfis', itens: f.filiais.map((x) => ({ codigo_filial: x.codigo_filial, perfil_id: perfisFilial[x.codigo_filial] ?? null })) }, 'Perfis salvos')}>
-                  <Save className="w-4 h-4" /> Salvar perfis
-                </button>
-              </div>
-            )}
-          </section>
+          </div>
+        )}
+      </details>
 
-          <section className="space-y-2">
-            <h4 className="font-semibold text-sm">Exceções ({f.excecoes.length})</h4>
-            {f.excecoes.length > 0 && (
-              <div className="max-h-56 overflow-auto border rounded dark:border-zinc-700">
-                <table className="w-full text-xs">
-                  <thead className="sticky top-0 bg-gray-100 dark:bg-zinc-800"><tr>
-                    <th className="text-left px-2 py-1">Ação</th><th className="px-2">Efeito</th><th className="px-2">Filial</th>
-                    <th className="text-left px-2">Motivo</th><th className="px-2">Validade</th><th /></tr></thead>
-                  <tbody>
-                    {f.excecoes.map((e) => (
-                      <tr key={e.id} className={`border-t dark:border-zinc-800 ${e.vencida ? 'opacity-50' : ''}`}>
-                        <td className="px-2 py-1">{e.tela_nome} › {e.acao_nome}</td>
-                        <td className={`px-2 text-center ${e.efeito === 'NEGAR' ? 'text-red-600' : 'text-blue-600'}`}>{e.efeito === 'NEGAR' ? 'negar' : 'permitir'}</td>
-                        <td className="px-2 text-center">{e.codigo_filial ?? 'todas'}</td>
-                        <td className="px-2" title={`criado por ${e.criado_por || '?'}`}>{e.motivo}</td>
-                        <td className="px-2 text-center">{e.valido_ate ? `${dataBR(e.valido_ate)}${e.vencida ? ' (vencida)' : ''}` : '—'}</td>
-                        <td className="px-2">{podeEditar && (
-                          <button title="Remover" className="text-gray-400 hover:text-red-600" disabled={salvando}
-                            onClick={() => window.confirm('Remover esta exceção?') && postar({ acao: 'remover-excecao', id: e.id }, 'Exceção removida')}>
-                            <Trash2 className="w-4 h-4" />
-                          </button>)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {podeEditar && (
-              <div ref={novaExcecaoRef} className="border rounded p-2 space-y-2 dark:border-zinc-700">
-                <div className="text-xs font-medium">Nova exceção <span className="font-normal text-gray-500">— escolha a ação aqui ou clique numa ação em &quot;Acesso efetivo&quot;, abaixo</span></div>
-                <div className="relative">
-                  <input className={`${inp} w-full`} placeholder="Buscar ação (tela ou nome da ação)" value={exc.busca}
-                    onChange={(e) => setExc({ ...exc, busca: e.target.value, acao_id: 0 })} />
-                  {acoesOpcoes.length > 0 && !exc.acao_id && (
-                    <div className="absolute z-20 bg-white dark:bg-zinc-800 border rounded shadow max-h-52 overflow-auto w-full dark:border-zinc-600">
-                      {acoesOpcoes.map((a) => (
-                        <button key={a.id} className="block w-full text-left px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-zinc-700"
-                          onClick={() => escolherAcao(a)}>
-                          {a.modulo} › {a.tela_nome} › <b>{a.nome}</b>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {acaoEscolhida && (
-                  <div className="text-xs rounded px-2 py-1 bg-gray-50 dark:bg-zinc-900">
-                    Hoje o usuário {origemEscolhida === 'PERFIL' ? <b className="text-green-700">TEM esta ação pelo perfil</b>
-                      : origemEscolhida === 'PERMITIR' ? <b className="text-blue-700">TEM esta ação por exceção</b>
-                      : origemEscolhida === 'NEGADA' ? <b className="text-red-700">já tem esta ação NEGADA</b>
-                      : <b className="text-gray-700">NÃO tem esta ação</b>}
-                    {' '}nesta filial. {exc.efeito === 'NEGAR' ? 'Negar tira a ação só dele; o perfil não muda.' : 'Permitir dá a ação só para ele; o perfil não muda.'}
-                    {acaoEscolhida.chave === 'ver' && exc.efeito === 'NEGAR' ? ' Atenção: negar o Ver tira a tela inteira do menu dele.' : ''}
-                  </div>
-                )}
-                <div className="grid grid-cols-1 md:grid-cols-[auto_auto_1fr] gap-2 items-end">
-                  <select className={`${inp} font-medium ${exc.efeito === 'NEGAR' ? 'text-red-700' : 'text-blue-700'}`} value={exc.efeito} onChange={(e) => setExc({ ...exc, efeito: e.target.value })}>
-                    <option value="PERMITIR">Permitir</option><option value="NEGAR">Negar</option>
-                  </select>
-                  <select className={inp} value={exc.codigo_filial} onChange={(e) => setExc({ ...exc, codigo_filial: e.target.value })}>
-                    <option value="">Todas as filiais</option>
-                    {f.filiais.map((x) => <option key={x.codigo_filial} value={x.codigo_filial}>{x.codigo_filial} {x.nome_filial || ''}</option>)}
-                  </select>
-                  <input ref={motivoRef} className={`${inp} w-full`} placeholder="Motivo (obrigatório)" value={exc.motivo} onChange={(e) => setExc({ ...exc, motivo: e.target.value })} />
-                </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <div><label className="text-[10px] text-gray-500 block">Válida até (opcional)</label>
-                    <input type="date" className={inp} value={exc.valido_ate} onChange={(e) => setExc({ ...exc, valido_ate: e.target.value })} /></div>
-                  <button className="px-4 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
-                    disabled={!exc.acao_id || !exc.motivo.trim() || salvando}
-                    onClick={async () => {
-                      const ok = await postar({ acao: 'excecao', acao_id: exc.acao_id, efeito: exc.efeito, codigo_filial: exc.codigo_filial || null, motivo: exc.motivo, valido_ate: exc.valido_ate || null }, 'Exceção incluída');
-                      if (ok) setExc({ busca: '', acao_id: 0, efeito: 'PERMITIR', codigo_filial: '', motivo: '', valido_ate: '' });
-                    }}>{exc.efeito === 'NEGAR' ? 'Incluir exceção: negar' : 'Incluir exceção: permitir'}</button>
-                  {exc.acao_id > 0 && !exc.motivo.trim() && <span className="text-xs text-amber-600 pb-2">Falta o motivo.</span>}
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="space-y-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <h4 className="font-semibold text-sm">Acesso efetivo</h4>
-              <select className={inp} value={filialEfetivo ?? ''} onChange={(e) => setFilialEfetivo(Number(e.target.value))}>
-                {f.filiais.map((x) => <option key={x.codigo_filial} value={x.codigo_filial}>filial {x.codigo_filial} {x.nome_filial || ''}</option>)}
-              </select>
-              <LegendaOrigem />
-            </div>
-            <details>
-              <summary className="cursor-pointer text-sm text-gray-600">Ver como o usuário: {telasVisiveis.length} tela(s) no menu</summary>
-              <div className="flex flex-wrap gap-1 mt-2">
-                {telasVisiveis.map((t) => <span key={t} className="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-zinc-700">{t}</span>)}
-              </div>
-            </details>
-            {origem && <MatrizAcoes catalogo={catalogo} marcadas={new Set()} origem={origem}
-              onClicarAcao={podeEditar ? escolherAcao : undefined} />}
-          </section>
-        </>
+      {podeEditar && (
+        <div className="flex items-center gap-2 border-t pt-3 dark:border-zinc-700">
+          <span className="text-xs text-gray-500">
+            {!perfilId ? 'Escolha o perfil.' : !filiaisSel.length ? 'Marque pelo menos uma filial.' : alterado ? `${plural(resumo?.linhas.length || 0, 'alteração', 'alterações')} não salva(s).` : 'Sem alterações.'}
+          </span>
+          <button className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded border text-sm dark:border-zinc-600 disabled:opacity-40"
+            disabled={!alterado || salvando} onClick={descartar}><Undo2 className="w-4 h-4" /> Descartar</button>
+          <button className="flex items-center gap-1 px-4 py-1.5 rounded bg-blue-600 text-white text-sm disabled:opacity-40"
+            disabled={!alterado || salvando || !perfilId || !filiaisSel.length || !base} onClick={() => setConfirmarSalvar(true)}>
+            <Save className="w-4 h-4" /> Salvar…
+          </button>
+        </div>
       )}
 
+      <ModalSalvarAcesso
+        aberto={confirmarSalvar}
+        titulo={`Salvar acesso de ${f.login}`}
+        linhas={resumo?.linhas.length ? resumo.linhas : ['Código Delphi alterado.']}
+        aviso={resumo?.aviso}
+        motivoObrigatorio={!!resumo?.mexeExc}
+        pedeValidade={(resumo?.novas || 0) > 0}
+        txtOk="Salvar"
+        salvando={salvando}
+        onCancelar={() => setConfirmarSalvar(false)}
+        onConfirmar={salvar}
+      />
+      {ConfirmacaoSalvarModal}
       <ConfirmationModal
         isOpen={confirmarChave}
         onClose={() => setConfirmarChave(false)}
-        onConfirm={async () => { setConfirmarChave(false); await postar({ acao: 'ativar', ligar: !f.usa_acesso_novo }, f.usa_acesso_novo ? 'Acesso novo desligado' : 'Acesso novo ligado'); }}
+        onConfirm={ligarDesligar}
         title={f.usa_acesso_novo ? 'Desligar acesso novo' : 'Ligar acesso novo'}
         type="warning"
         loading={salvando}
         confirmText={f.usa_acesso_novo ? 'Desligar' : 'Ligar'}
         message={f.usa_acesso_novo
           ? `${f.login} volta ao acesso de hoje (${f.filiais.map((x) => x.perfil_atual).filter(Boolean).join(', ') || 'modelo atual'}) no próximo carregamento de página.`
-          : `${f.login} passa a usar o perfil novo no próximo carregamento de página: o menu e as permissões mudam para o que aparece em "Acesso efetivo".`}
+          : `${f.login} passa a usar o perfil novo no próximo carregamento de página: o menu e as permissões mudam para o que aparece aqui.`}
       />
     </div>
   );
@@ -469,7 +536,7 @@ function NovoUsuario({
               <option value="">—</option>
               {perfis.filter((p) => p.ativo).map((p) => <option key={p.id} value={p.id}>{p.nome}{p.setor ? ` (${p.setor})` : ''}</option>)}
             </select></div>
-          <div className="col-span-2"><label className="text-xs text-gray-500">Filiais (o mesmo perfil em todas; dá para trocar por filial depois)</label>
+          <div className="col-span-2"><label className="text-xs text-gray-500">Filiais (o mesmo perfil vale em todas)</label>
             <div className="flex flex-wrap gap-3 mt-1">
               {filiais.map((f) => (
                 <label key={f.codigo_filial} className="flex items-center gap-1 text-sm">

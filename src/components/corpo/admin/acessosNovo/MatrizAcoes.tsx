@@ -11,6 +11,8 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 export type AcaoCatalogo = {
   id: number; tela_path: string; tela_nome: string; modulo: string; chave: string; nome: string;
   tipo: 'PADRAO' | 'ESPECIFICA'; descricao: string | null; existe_na_tela: boolean; ativo?: boolean;
+  /** 1 Consulta, 2 Uso, 3 Completo (migration 131). */
+  nivel?: number; sensivel?: boolean; siglas?: string[];
 };
 export type Origem = 'PERFIL' | 'PERMITIR' | 'NEGADA';
 

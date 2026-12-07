@@ -70,9 +70,12 @@ export async function auditar(c: PoolClient, usuario: string, entidade: string, 
 // ------------------------------------------------------------------ catálogo
 export async function listarCatalogo(incluirInativas = false) {
   const { rows } = await getPgPool().query(
-    `SELECT id, tela_path, tela_nome, modulo, chave, nome, tipo, descricao, ordem, existe_na_tela, ativo
-       FROM db_manaus.acs_acao ${incluirInativas ? '' : 'WHERE ativo'}
-      ORDER BY modulo, tela_nome, tela_path, tipo DESC, ordem`);
+    `SELECT a.id, a.tela_path, a.tela_nome, a.modulo, a.chave, a.nome, a.tipo, a.descricao, a.ordem, a.existe_na_tela,
+            a.ativo, a.nivel, a.sensivel,
+            COALESCE((SELECT array_agg(s.sigla ORDER BY s.sigla) FROM db_manaus.acs_sigla_legada s WHERE s.acao_id = a.id),
+                     '{}') AS siglas
+       FROM db_manaus.acs_acao a ${incluirInativas ? '' : 'WHERE a.ativo'}
+      ORDER BY a.modulo, a.tela_nome, a.tela_path, a.tipo DESC, a.ordem`);
   return rows;
 }
 
@@ -125,6 +128,15 @@ export async function listarPerfis() {
   return rows;
 }
 
+/** Para a aba Permissões: que perfis (ativos) têm cada ação. */
+export async function mapaPerfilAcoes() {
+  const { rows } = await getPgPool().query(
+    `SELECT pa.acao_id, array_agg(pa.perfil_id ORDER BY pa.perfil_id) AS perfis
+       FROM db_manaus.acs_perfil_acao pa JOIN db_manaus.acs_perfil p ON p.id = pa.perfil_id AND p.ativo
+      GROUP BY pa.acao_id`);
+  return Object.fromEntries(rows.map((r) => [r.acao_id, r.perfis as number[]]));
+}
+
 export async function detalhePerfil(id: number) {
   const pool = getPgPool();
   const p = (await pool.query(`SELECT id, nome, setor, cod_perfil_delphi, ativo FROM db_manaus.acs_perfil WHERE id = $1`, [id])).rows[0];
@@ -165,7 +177,7 @@ export async function criarPerfil(usuario: string, nome: string, setor: string |
 
 /** Atualiza dados e (se vier) o conjunto completo de ações do perfil. */
 export async function atualizarPerfil(usuario: string, id: number, dados: {
-  nome?: string; setor?: string | null; ativo?: boolean; acoes?: number[];
+  nome?: string; setor?: string | null; ativo?: boolean; acoes?: number[]; motivo?: string | null;
 }) {
   return emTransacao(async (c) => {
     const antes = (await c.query(`SELECT id, nome, setor, ativo FROM db_manaus.acs_perfil WHERE id = $1 FOR UPDATE`, [id])).rows[0];
@@ -202,7 +214,10 @@ export async function atualizarPerfil(usuario: string, id: number, dados: {
       }
       mudancas = { incluidas, retiradas };
     }
-    const depois = { nome, setor: dados.setor !== undefined ? dados.setor : antes.setor, ativo: dados.ativo ?? antes.ativo };
+    const depois = {
+      nome, setor: dados.setor !== undefined ? dados.setor : antes.setor, ativo: dados.ativo ?? antes.ativo,
+      ...(dados.motivo?.trim() ? { motivo: dados.motivo.trim() } : {}),
+    };
     await auditar(c, usuario, 'PERFIL', id, 'ALTERAR', antes,
       mudancas ? { ...depois, acoes_incluidas: mudancas.incluidas, acoes_retiradas: mudancas.retiradas } : depois);
     return { ok: true, ...(mudancas ? { incluidas: mudancas.incluidas.length, retiradas: mudancas.retiradas.length } : {}) };
@@ -342,6 +357,107 @@ export async function salvarPerfisFilial(usuario: string, login: string, itens: 
     await auditar(c, usuario, 'USUARIO_PERFIL', login, 'ALTERAR', antes, depois);
     await c.query(`UPDATE db_manaus.acs_usuario SET atualizado_em = now() WHERE login = $1`, [login]);
     return { ok: true };
+  });
+}
+
+/**
+ * Salva o acesso do usuário de uma vez (editor por nível, decisão de 07/12/2026):
+ * - um perfil só, gravado em todas as filiais marcadas (as desmarcadas ficam sem perfil);
+ * - exceções como conjunto completo, valendo em todas as filiais (codigo_filial NULL). A tela manda
+ *   a diferença entre o que a pessoa deve ter e o que o perfil dá; o que não vier é removido.
+ *   Exceção que continua igual mantém quem criou e quando.
+ * Quem ainda não está no modelo novo entra nele (com o acesso novo desligado).
+ */
+export type ExcecaoCompacta = [acaoId: number, efeito: 'P' | 'N', motivo: number, validoAte: string | null];
+
+export async function salvarAcessoUsuario(usuario: string, login: string, d: {
+  perfil_id: number; filiais: number[]; motivos: string[]; excecoes: ExcecaoCompacta[]; codusr_delphi?: string | null;
+}) {
+  const perfilId = Number(d.perfil_id);
+  if (!perfilId) throw new ErroAcesso('Escolha o perfil.');
+  const filiaisPermitidas = new Set((await filiaisDoUsuario(login)).map((f) => f.codigo_filial));
+  const filiais = [...new Set((d.filiais || []).map(Number))].filter((f) => filiaisPermitidas.has(f));
+  if (!filiais.length) throw new ErroAcesso('Marque pelo menos uma filial.');
+  const motivos = (d.motivos || []).map((m) => String(m || '').trim());
+  const novas = new Map<number, { efeito: 'PERMITIR' | 'NEGAR'; motivo: string; valido_ate: string | null }>();
+  for (const e of Array.isArray(d.excecoes) ? d.excecoes : []) {
+    const [acaoId, ef, mi, ate] = e;
+    const motivo = motivos[Number(mi)] || '';
+    if (!motivo) throw new ErroAcesso('Informe o motivo das exceções.');
+    if (ate && !/^\d{4}-\d{2}-\d{2}$/.test(ate)) throw new ErroAcesso('Data de validade inválida.');
+    novas.set(Number(acaoId), { efeito: ef === 'N' ? 'NEGAR' : 'PERMITIR', motivo, valido_ate: ate || null });
+  }
+
+  return emTransacao(async (c) => {
+    const ok = (await c.query(`SELECT 1 FROM db_manaus.tb_login_user WHERE login_user_login = $1`, [login])).rowCount;
+    if (!ok) throw new ErroAcesso('Usuário não encontrado.', 404);
+    await c.query(
+      `INSERT INTO db_manaus.acs_usuario (login, codusr_delphi) VALUES ($1,$2)
+       ON CONFLICT (login) DO UPDATE SET codusr_delphi = COALESCE(EXCLUDED.codusr_delphi, db_manaus.acs_usuario.codusr_delphi),
+         atualizado_em = now()`, [login, d.codusr_delphi?.trim() || null]);
+    await c.query(`SELECT 1 FROM db_manaus.acs_usuario WHERE login = $1 FOR UPDATE`, [login]);
+
+    // perfil
+    const perfisAntes = (await c.query(
+      `SELECT codigo_filial, perfil_id FROM db_manaus.acs_usuario_perfil WHERE login = $1 ORDER BY 1`, [login])).rows;
+    const p = (await c.query(`SELECT ativo FROM db_manaus.acs_perfil WHERE id = $1`, [perfilId])).rows[0];
+    const jaUsava = perfisAntes.some((x) => Number(x.perfil_id) === perfilId);
+    if (!p || (!p.ativo && !jaUsava)) throw new ErroAcesso('Perfil inexistente ou desativado.');
+    await c.query(`DELETE FROM db_manaus.acs_usuario_perfil WHERE login = $1 AND NOT (codigo_filial = ANY($2::int[]))`,
+      [login, filiais]);
+    for (const f of filiais) {
+      await c.query(
+        `INSERT INTO db_manaus.acs_usuario_perfil (login, codigo_filial, perfil_id) VALUES ($1,$2,$3)
+         ON CONFLICT (login, codigo_filial) DO UPDATE SET perfil_id = EXCLUDED.perfil_id`, [login, f, perfilId]);
+    }
+    const perfisDepois = (await c.query(
+      `SELECT codigo_filial, perfil_id FROM db_manaus.acs_usuario_perfil WHERE login = $1 ORDER BY 1`, [login])).rows;
+    if (JSON.stringify(perfisAntes) !== JSON.stringify(perfisDepois)) {
+      await auditar(c, usuario, 'USUARIO_PERFIL', login, 'ALTERAR', perfisAntes, perfisDepois);
+    }
+
+    // exceções
+    const antes = (await c.query(
+      `SELECT id, acao_id, codigo_filial, efeito, motivo, to_char(valido_ate, 'YYYY-MM-DD') AS valido_ate
+         FROM db_manaus.acs_usuario_excecao WHERE login = $1 FOR UPDATE`, [login])).rows;
+    const remover: number[] = [];
+    const mantidas = new Set<number>();
+    for (const e of antes) {
+      const n = novas.get(Number(e.acao_id));
+      if (n && e.codigo_filial == null && e.efeito === n.efeito && !mantidas.has(Number(e.acao_id))) {
+        mantidas.add(Number(e.acao_id));
+        if (e.motivo !== n.motivo || (e.valido_ate || null) !== n.valido_ate) {
+          await c.query(`UPDATE db_manaus.acs_usuario_excecao SET motivo = $2, valido_ate = $3 WHERE id = $1`,
+            [e.id, n.motivo, n.valido_ate]);
+        }
+      } else {
+        remover.push(e.id);
+      }
+    }
+    if (remover.length) {
+      await c.query(`DELETE FROM db_manaus.acs_usuario_excecao WHERE id = ANY($1::int[])`, [remover]);
+    }
+    for (const [acaoId, n] of novas) {
+      if (mantidas.has(acaoId)) continue;
+      await c.query(
+        `INSERT INTO db_manaus.acs_usuario_excecao (login, acao_id, codigo_filial, efeito, motivo, valido_ate, criado_por)
+         VALUES ($1,$2,NULL,$3,$4,$5,$6)`, [login, acaoId, n.efeito, n.motivo, n.valido_ate, usuario])
+        .catch((x) => {
+          if (x.code === '23503') throw new ErroAcesso('Ação inexistente.');
+          throw x;
+        });
+    }
+    const depois = (await c.query(
+      `SELECT acao_id, efeito, motivo, to_char(valido_ate, 'YYYY-MM-DD') AS valido_ate
+         FROM db_manaus.acs_usuario_excecao WHERE login = $1 ORDER BY acao_id`, [login])).rows;
+    const resumo = (l: { acao_id: number; efeito: string; motivo: string; valido_ate: string | null }[]) =>
+      l.map((e) => `${e.acao_id}:${e.efeito}:${e.motivo}:${e.valido_ate || ''}`).sort().join('|');
+    if (resumo(antes) !== resumo(depois)) {
+      await auditar(c, usuario, 'EXCECAO', login, 'ALTERAR',
+        antes.map(({ id: _id, ...e }) => e), depois);
+    }
+    await c.query(`UPDATE db_manaus.acs_usuario SET atualizado_em = now() WHERE login = $1`, [login]);
+    return { ok: true, incluidas: novas.size - mantidas.size, removidas: remover.length };
   });
 }
 
