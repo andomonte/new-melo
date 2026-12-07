@@ -14,6 +14,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from '@/components/ui/chart';
+import { valorCurto } from '@/components/common/dashboard/formato';
 
 // A tipagem agora vem de fora, pois o componente não "sabe" mais de onde vêm os dados.
 type VendasChartData = {
@@ -27,6 +28,7 @@ interface VendasChartProps {
   isLoading: boolean;
   error: any;
   selectedDateRange?: string;
+  altura?: number;
 }
 
 const chartConfig = {
@@ -51,6 +53,7 @@ export function VendasChart({
   isLoading,
   error,
   selectedDateRange,
+  altura = 230,
 }: VendasChartProps) {
   const isPeriodoCompleto = selectedDateRange === 'todo_periodo';
   // Renderização do estado de carregamento (controlado pelo pai)
@@ -62,7 +65,7 @@ export function VendasChart({
           <CardDescription>Analisando o período selecionado...</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[200px] w-full flex items-center justify-center bg-muted/50 animate-pulse rounded-lg">
+          <div className="h-[230px] w-full flex items-center justify-center bg-muted/50 animate-pulse rounded-lg">
             <p className="text-sm text-muted-foreground">
               Carregando gráfico...
             </p>
@@ -97,11 +100,11 @@ export function VendasChart({
 
   // Renderização do gráfico com os dados
   return (
-    <Card className="w-full bg-card">
-      <CardHeader className="flex flex-col space-y-1.5">
+    <Card className="w-full h-full bg-card">
+      <CardHeader className="flex flex-col space-y-1 pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-lg font-semibold">
-            Visão Geral das Vendas
+          <CardTitle className="text-base font-semibold">
+            Evolução das vendas
           </CardTitle>
 
           {!isPeriodoCompleto && (
@@ -126,12 +129,12 @@ export function VendasChart({
         </div>
         <CardDescription>
           {isPeriodoCompleto
-            ? 'Histórico completo de vendas ano a ano'
-            : 'Comparação entre períodos selecionados'}
+            ? 'Vendas ano a ano'
+            : 'Período escolhido comparado ao período anterior de mesmo tamanho'}
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <ChartContainer config={chartConfig} className="max-h-[10rem] w-full">
+        <ChartContainer config={chartConfig} className="aspect-auto w-full" style={{ height: altura }}>
           <LineChart
             accessibilityLayer
             data={data}
@@ -147,14 +150,17 @@ export function VendasChart({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              fontSize={12}
+              fontSize={11}
+              minTickGap={8}
               tick={{ fill: 'hsl(var(--muted-foreground))' }}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
-              tickMargin={8}
-              fontSize={12}
+              tickMargin={4}
+              width={56}
+              fontSize={11}
+              tickFormatter={(v: number) => valorCurto(v)}
               tick={{ fill: 'hsl(var(--muted-foreground))' }}
             />
             <ChartTooltip
