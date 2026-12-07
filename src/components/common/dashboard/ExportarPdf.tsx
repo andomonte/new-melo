@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { FileDown, Loader2 } from 'lucide-react';
 import { DefaultButton } from '@/components/common/Buttons';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 
 const CLASSE = 'dash-exportando-pdf';
 const CSS = `
@@ -138,7 +139,7 @@ export function BotaoExportarPdf({
       await exportarDashboardPdf(alvo.current, titulo, subtitulo);
     } catch (e) {
       console.error('Erro ao exportar PDF:', e);
-      window.alert('Não foi possível gerar o PDF.');
+      mostrarAlerta({ titulo: 'Exportar PDF', mensagem: 'Não foi possível gerar o PDF.', tipo: 'danger' });
     } finally {
       setGerando(false);
     }
