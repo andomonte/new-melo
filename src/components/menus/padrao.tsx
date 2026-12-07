@@ -28,10 +28,10 @@ import {
   Package,
   PackageCheck,
   BookText,
-  Upload,
   UploadIcon,
   FileTextIcon,
   Truck,
+  PackageSearch,
 } from 'lucide-react';
 import {
   LiaFileInvoiceSolid,
@@ -56,7 +56,7 @@ import Armazens from '@/components/corpo/admin/cadastro/armazens';
 import BancosContas from '@/components/corpo/admin/cadastro/bancosContas';
 import ContaFinanceira from '@/components/corpo/admin/cadastro/contaFinanceira';
 import FormaPagamento from '@/components/corpo/admin/cadastro/formaPagamento';
-import KickbackBosch from '@/components/corpo/gerenciamento/produtos/kickback';
+import PrecosKickbackPage from '@/components/corpo/admin/cadastro/precosKickback';
 import DadosEmpresa from '@/components/corpo/admin/cadastro/dadosEmpresa';
 import TransportadorasPage from '../corpo/admin/cadastro/transportadoras';
 import CfopPage from '../corpo/admin/cadastro/cfop';
@@ -78,7 +78,7 @@ import Transferencia from '@/components/corpo/admin/financeiro/transferencia';
 import FluxoCaixa from '@/components/corpo/admin/financeiro/fluxoCaixa';
 import CaixaDiario from '@/components/corpo/admin/financeiro/caixaDiario';
 import PrevistoRecebido from '@/components/corpo/admin/financeiro/previstoRecebido';
-import DashboardFinanceiro from '@/components/common/DashboardFinanceiro';
+import DashboardFinanceiro from '@/components/corpo/financeiro/dashboard';
 import HistoricoNF from '@/components/corpo/faturamento/historicoNF';
 import NovoFaturamento from '@/components/corpo/faturamento/novoFaturamento';
 import ConsultaFaturasPage from '../corpo/faturamento/ConsultaFatura/ConsultaFatura';
@@ -115,6 +115,7 @@ const ComprasTabManagerOrdens = lazy(() =>
 const HistoricoCompra = lazy(() => import('@/components/corpo/comprador/historicoCompra'));
 const NovaCompra = lazy(() => import('@/components/corpo/comprador/novaCompra'));
 const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoard'));
+const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
 const EntradasMain = lazy(() => import('@/components/corpo/comprador/Entradas'));
 const EntradaXmlMain = lazy(() => import('@/components/corpo/comprador/EntradaXml'));
 const RecebimentoEntradaPage = lazy(() => import('@/components/corpo/recebimento-entrada'));
@@ -196,19 +197,19 @@ export const menus = [
         corpo: '',
         subItems: [
           {
-            name: 'IMC',
+            name: 'ICMS-ST',
             href: '/admin/legislacao/legislacaoIcmsst',
             icon: ListCheckIcon,
             corpo: LegislacaoIcmsstPage,
           },
           {
-            name: 'IMC - NCM',
+            name: 'ICMS-ST - NCM',
             href: '/admin/legislacao/legislacaoNcm',
             icon: ListCheckIcon,
             corpo: LegislacaoNcmPage,
           },
           {
-            name: 'Signatário',
+            name: 'Signatários',
             href: '/admin/legislacao/legislacaoSignatario',
             icon: ListCheckIcon,
             corpo: LegislacaoSignatarioPage,
@@ -246,6 +247,7 @@ export const menus = [
               { name: 'Grupo de Produtos', href: '/admin/cadastros/grupoDeProdutos', corpo: GrupoDeProdutos },
               { name: 'Grupos de Função', href: '/admin/cadastros/gruposFuncao', corpo: GruposFuncao },
               { name: 'Marcas', href: '/admin/cadastros/marcas', corpo: Marcas },
+              { name: 'Preços Kickback Bosch', href: '/admin/cadastros/precosKickback', corpo: PrecosKickbackPage },
               { name: 'Referência de Fábrica', href: '/admin/cadastros/refFabrica', corpo: RefFabrica },
               { name: 'Tabelas de Preço', href: '/admin/cadastros/tabelasPreco', corpo: TabelasPrecoPage },
             ],
@@ -493,6 +495,12 @@ export const menus = [
             corpo: DashBoardCompras,
           },
           {
+            name: 'Reposição de Estoque',
+            href: '/compras/reposicao',
+            icon: PackageSearch,
+            corpo: ReposicaoEstoque,
+          },
+          {
             name: 'Pedidos',
             icon: ListCheckIcon,
             hasSubmenu: true,
@@ -660,21 +668,6 @@ export const menus = [
         ],
       },
 
-      // ======= GERENCIAMENTO =======
-      {
-        name: 'Gerenciamento',
-        icon: CogIcon,
-        href: '',
-        corpo: '',
-        subItems: [
-          {
-            name: 'Kickback Bosch',
-            href: '/gerenciamento/produtos/kickback',
-            icon: Upload,
-            corpo: KickbackBosch,
-          },
-        ],
-      },
     ],
   },
 ];
