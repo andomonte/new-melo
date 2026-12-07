@@ -14,7 +14,11 @@ export interface CampoOpcao {
 export interface CampoCfg {
   key: string;
   label: string;
-  tipo?: 'text' | 'number';
+  /** date = 'YYYY-MM-DD'; select = lista de opcoes (fixas ou carregadas) */
+  tipo?: 'text' | 'number' | 'date' | 'select';
+  opcoes?: CampoOpcao[];
+  /** opções carregadas ao abrir o cadastro (ex.: lista de outra tabela) */
+  carregarOpcoes?: () => Promise<CampoOpcao[]>;
   required?: boolean;
   /** No editar, o campo não pode ser alterado (ex.: chave) */
   bloqueadoNaEdicao?: boolean;
@@ -39,7 +43,8 @@ export interface CrudConfig {
     update: string; // PUT
     del: string; // DELETE (?<chave>= ou body)
   };
-  colunas: { key: string; label: string }[];
+  /** formato: data → dd/mm/aaaa (valor 'YYYY-MM-DD'); decimal → 2 casas */
+  colunas: { key: string; label: string; formato?: 'data' | 'decimal' }[];
   campos: CampoCfg[];
   searchPlaceholder?: string;
 }
@@ -59,6 +64,7 @@ const CrudSimplesPage: React.FC<{ config: CrudConfig }> = ({ config }) => {
   const [salvando, setSalvando] = useState(false);
 
   const [excluir, setExcluir] = useState<any | null>(null);
+  const [opcoesCarregadas, setOpcoesCarregadas] = useState<Record<string, CampoOpcao[]>>({});
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar({
     title: config.titulo,
     message: 'Deseja realmente salvar?',
@@ -88,13 +94,24 @@ const CrudSimplesPage: React.FC<{ config: CrudConfig }> = ({ config }) => {
     carregar();
   }, [carregar]);
 
+  const carregarOpcoesCampos = () => {
+    config.campos.forEach((c) => {
+      if (!c.carregarOpcoes) return;
+      c.carregarOpcoes()
+        .then((op) => setOpcoesCarregadas((o) => ({ ...o, [c.key]: op })))
+        .catch(() => undefined);
+    });
+  };
+
   const abrirNovo = () => {
+    carregarOpcoesCampos();
     setEditando(null);
     setForm({});
     setErroForm('');
     setModalAberto(true);
   };
   const abrirEditar = (item: any) => {
+    carregarOpcoesCampos();
     setEditando(item);
     setForm({ ...item });
     setErroForm('');
@@ -191,7 +208,14 @@ const CrudSimplesPage: React.FC<{ config: CrudConfig }> = ({ config }) => {
     };
     config.colunas.forEach((c) => {
       const v = item[c.key];
-      linha[c.key] = v ?? '';
+      if (c.formato === 'data' && v) {
+        const [a, m, d] = String(v).slice(0, 10).split('-');
+        linha[c.key] = d && m && a ? `${d}/${m}/${a}` : v;
+      } else if (c.formato === 'decimal' && v !== null && v !== undefined && v !== '') {
+        linha[c.key] = Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      } else {
+        linha[c.key] = v ?? '';
+      }
     });
     return linha;
   });
@@ -282,6 +306,37 @@ const CrudSimplesPage: React.FC<{ config: CrudConfig }> = ({ config }) => {
                       {c.label}
                       {c.required && <span className="text-red-500"> *</span>}
                     </label>
+                    {c.tipo === 'select' ? (
+                      <select
+                        disabled={bloqueado}
+                        value={valor ?? ''}
+                        onChange={(e) => setForm((f) => ({ ...f, [c.key]: e.target.value }))}
+                        className={`w-full h-10 px-3 text-sm border rounded bg-white dark:bg-zinc-800 border-gray-300 dark:border-zinc-600 text-gray-800 dark:text-gray-100 ${
+                          bloqueado ? 'opacity-60 cursor-not-allowed' : ''
+                        }`}
+                      >
+                        <option value="">Selecione...</option>
+                        {(c.opcoes || opcoesCarregadas[c.key] || []).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                        {valor != null && valor !== '' &&
+                          !(c.opcoes || opcoesCarregadas[c.key] || []).some((o) => String(o.value) === String(valor)) && (
+                            <option value={valor}>{valor}</option>
+                          )}
+                      </select>
+                    ) : c.tipo === 'date' ? (
+                      <input
+                        type="date"
+                        disabled={bloqueado}
+                        value={valor ? String(valor).slice(0, 10) : ''}
+                        onChange={(e) => setForm((f) => ({ ...f, [c.key]: e.target.value }))}
+                        className={`w-full h-10 px-3 text-sm border rounded bg-white dark:bg-zinc-800 border-gray-300 dark:border-zinc-600 text-gray-800 dark:text-gray-100 ${
+                          bloqueado ? 'opacity-60 cursor-not-allowed' : ''
+                        }`}
+                      />
+                    ) : (
                     <input
                       type="text"
                       disabled={bloqueado}
@@ -300,6 +355,7 @@ const CrudSimplesPage: React.FC<{ config: CrudConfig }> = ({ config }) => {
                         bloqueado ? 'opacity-60 cursor-not-allowed' : ''
                       }`}
                     />
+                    )}
                   </div>
                 );
               })}

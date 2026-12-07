@@ -1,103 +1,45 @@
 import React from 'react';
-import { z } from 'zod';
+import CrudSimplesPage, { CrudConfig } from '@/components/common/CrudSimplesPage';
+import { opcoesLegislacao } from '../opcoesLegislacao';
 
-// Importando o componente genérico e seus tipos
-import {
-  CrudApi,
-  CrudColumn,
-  GenericCrudPage,
-} from '@/components/common/genericCrudPage';
-
-// Importando as funções da API e tipos de dados da nova entidade
-
-// Importando o componente de formulário que acabamos de criar
-import { LegislacaoNcmForm } from './LegislacaoNcmForm';
-import {
-  LegislacaoNcm,
-  getLegislacoesNcm,
-  getLegislacaoNcm,
-  createLegislacaoNcm,
-  updateLegislacaoNcm,
-  deleteLegislacaoNcm,
-} from '@/data/legislacao_icmsst_ncm/legislacao_icmsst_ncm';
-
-// Passo 1: Criar o Objeto da API
-const legislacaoNcmApi: CrudApi<LegislacaoNcm> = {
-  list: getLegislacoesNcm,
-  getById: getLegislacaoNcm,
-  create: createLegislacaoNcm,
-  update: updateLegislacaoNcm,
-  remove: deleteLegislacaoNcm,
+/** NCMs abrangidos por cada legislação de ICMS-ST (cad_legislacao_icmsst_ncm). */
+const config: CrudConfig = {
+  titulo: 'NCMs da Legislação de ICMS-ST',
+  screenKey: 'legislacao-icmsst-ncm',
+  chave: 'LIN_ID',
+  chaveAuto: true,
+  endpoints: {
+    list: '/api/legislacao/ncm',
+    add: '/api/legislacao/ncm',
+    update: '/api/legislacao/ncm',
+    del: '/api/legislacao/ncm',
+  },
+  colunas: [
+    { key: 'LIN_ID', label: 'Código' },
+    { key: 'LIN_LEI_ID', label: 'Cód. Legislação' },
+    { key: 'LEI_DESCRICAO', label: 'Legislação' },
+    { key: 'LIN_NCM', label: 'NCM' },
+    { key: 'LIN_CEST', label: 'CEST' },
+    { key: 'LIN_STATUS', label: 'Situação' },
+    { key: 'LIN_MVA_ST_ORIGINAL', label: 'MVA ST Original (%)', formato: 'decimal' },
+  ],
+  campos: [
+    { key: 'LIN_ID', label: 'Código', span: 1 },
+    { key: 'LIN_LEI_ID', label: 'Legislação', tipo: 'select', required: true, span: 1, carregarOpcoes: opcoesLegislacao },
+    { key: 'LIN_NCM', label: 'NCM (ou início do NCM)', required: true, span: 1 },
+    { key: 'LIN_CEST', label: 'CEST', span: 1 },
+    {
+      key: 'LIN_STATUS', label: 'Situação', tipo: 'select', required: true, span: 1,
+      opcoes: [
+        { value: 'REGRA', label: 'REGRA (entra no ST)' },
+        { value: 'EXCECAO', label: 'EXCEÇÃO (fica fora do ST)' },
+      ],
+    },
+    { key: 'LIN_MVA_ST_ORIGINAL', label: 'MVA ST Original (%)', tipo: 'number', decimais: 2, span: 1 },
+  ],
+  searchPlaceholder: 'Pesquisar por NCM, CEST, situação ou código da legislação...',
 };
 
-// Passo 2: Definir as Colunas da Tabela
-const legislacaoNcmColumns: CrudColumn<LegislacaoNcm>[] = [
-  { header: 'ID', cell: (item) => item.LIN_ID },
-  { header: 'ID Lei', cell: (item) => item.LIN_LEI_ID },
-  { header: 'NCM', cell: (item) => item.LIN_NCM },
-  { header: 'CEST', cell: (item) => item.LIN_CEST },
-  { header: 'Status', cell: (item) => item.LIN_STATUS },
-  { header: 'MVA Original', cell: (item) => `${item.LIN_MVA_ST_ORIGINAL}%` },
-];
-
-// Passo 4: Definir Schema de Validação e Estado Vazio
-const legislacaoNcmSchema = z.object({
-  LIN_ID: z.coerce.number().optional(), // ID será auto-incrementado
-  LIN_LEI_ID: z.coerce
-    .number()
-    .positive('O ID da Legislação deve ser um número positivo.'),
-  LIN_NCM: z
-    .string()
-    .min(8, 'O NCM deve ter pelo menos 8 caracteres.')
-    .max(9, 'O NCM deve ter no máximo 9 caracteres.')
-    .regex(/^\d+$/, 'O NCM deve conter apenas números.'),
-  LIN_STATUS: z
-    .string()
-    .min(1, 'O Status é obrigatório.')
-    .max(10, 'O Status deve ter no máximo 10 caracteres.'),
-  LIN_MVA_ST_ORIGINAL: z.coerce
-    .number()
-    .min(0, 'MVA não pode ser negativo (mínimo: 0%)')
-    .max(100, 'MVA não pode ser maior que 100% (máximo: 100%)'),
-  LIN_CEST: z
-    .string()
-    .min(7, 'O CEST deve ter pelo menos 7 caracteres.')
-    .max(8, 'O CEST deve ter no máximo 8 caracteres.')
-    .regex(/^\d+$/, 'O CEST deve conter apenas números.')
-    .optional()
-    .or(z.literal('')),
-});
-
-const legislacaoNcmEmptyState: LegislacaoNcm = {
-  LIN_LEI_ID: 0,
-  LIN_NCM: '',
-  LIN_STATUS: '',
-  LIN_MVA_ST_ORIGINAL: '',
-  LIN_CEST: '',
-};
-
-// Passo 5: Montar a Página Final
-const LegislacaoNcmPage = () => {
-  // A lógica de permissões pode vir do seu hook de autenticação
-  const userPermissions = {
-    canCreate: true,
-    canEdit: true,
-    canDelete: true,
-  };
-
-  return (
-    <GenericCrudPage
-      title="NCMs da Legislação de ICMS ST"
-      entityName="NCM da legislação"
-      idKey="LIN_ID" // Chave primária do objeto LegislacaoNcm
-      api={legislacaoNcmApi}
-      columns={legislacaoNcmColumns}
-      permissions={userPermissions}
-      FormComponent={LegislacaoNcmForm}
-      validationSchema={legislacaoNcmSchema}
-      emptyState={legislacaoNcmEmptyState}
-    />
-  );
-};
-
-export default LegislacaoNcmPage;
+export default function LegislacaoNcmPage() {
+  return <CrudSimplesPage config={config} />;
+}

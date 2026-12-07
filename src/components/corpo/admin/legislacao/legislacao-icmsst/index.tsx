@@ -1,99 +1,60 @@
 import React from 'react';
-import { z } from 'zod';
+import CrudSimplesPage, { CrudConfig } from '@/components/common/CrudSimplesPage';
 
-// 1. Importando o componente genérico e seus tipos
-
-// 2. Importando as funções da API e tipos de dados que criamos
-import {
-  LegislacaoIcmsst,
-  getLegislacoesIcmsst,
-  getLegislacaoIcmsst,
-  createLegislacaoIcmsst,
-  updateLegislacaoIcmsst,
-  deleteLegislacaoIcmsst,
-} from '@/data/legislacao/legislacao';
-
-// 3. Importando o componente de formulário específico
-import { LegislacaoIcmsstForm } from './LegislacaoIcmsstForm';
-import {
-  CrudApi,
-  CrudColumn,
-  GenericCrudPage,
-} from '@/components/common/genericCrudPage';
-
-// Passo 1: Criar o Objeto da API
-const legislacaoApi: CrudApi<LegislacaoIcmsst> = {
-  list: getLegislacoesIcmsst,
-  getById: getLegislacaoIcmsst,
-  create: createLegislacaoIcmsst,
-  update: updateLegislacaoIcmsst,
-  remove: deleteLegislacaoIcmsst,
-};
-
-// Passo 2: Definir as Colunas da Tabela
-const legislacaoColumns: CrudColumn<LegislacaoIcmsst>[] = [
-  { header: 'ID', cell: (item) => item.LEI_ID },
-  { header: 'Protocolo', cell: (item) => item.LEI_PROTOCOLO },
-  { header: 'Status', cell: (item) => item.LEI_STATUS },
-  {
-    header: 'Vigência',
-    cell: (item) =>
-      new Date(item.LEI_DATA_VIGENCIA).toLocaleDateString('pt-BR'),
+/** Leis e protocolos de ICMS-ST (cad_legislacao_icmsst) — lidos pelo cálculo de imposto. */
+const config: CrudConfig = {
+  titulo: 'Legislação de ICMS-ST',
+  screenKey: 'legislacao-icmsst',
+  chave: 'LEI_ID',
+  chaveAuto: true,
+  endpoints: {
+    list: '/api/legislacao/icmsst',
+    add: '/api/legislacao/icmsst',
+    update: '/api/legislacao/icmsst',
+    del: '/api/legislacao/icmsst',
   },
-  {
-    header: 'Publicação',
-    cell: (item) =>
-      new Date(item.LEI_DATA_PUBLICACAO).toLocaleDateString('pt-BR'),
-  },
-];
-
-// Passo 4: Definir Schema de Validação e Estado Vazio
-const legislacaoSchema = z.object({
-  LEI_ID: z.coerce.number().positive('O ID deve ser um número positivo.'),
-  LEI_PROTOCOLO: z.coerce
-    .number()
-    .positive('O Protocolo deve ser um número positivo.'),
-  LEI_STATUS: z.string().min(1, 'O Status é obrigatório.'),
-  LEI_DATA_VIGENCIA: z.string().min(1, 'A Data de Vigência é obrigatória.'),
-  LEI_DATA_PUBLICACAO: z.string().min(1, 'A Data de Publicação é obrigatória.'),
-  LEI_MVA_AJUSTADA: z.string().min(1, 'O MVA é obrigatório.'),
-  LEI_TIPO: z.string().nullable().optional(), // Mantido como opcional
-  LEI_DATA_CADASTRO: z.string(), // Removido o .optional() para bater com a interface
-});
-
-const legislacaoEmptyState: LegislacaoIcmsst = {
-  LEI_ID: 0,
-  LEI_PROTOCOLO: 0,
-  LEI_DATA_CADASTRO: '',
-  LEI_STATUS: '',
-  LEI_DATA_VIGENCIA: '',
-  LEI_DATA_PUBLICACAO: '',
-  LEI_MVA_AJUSTADA: '',
-  LEI_TIPO: '',
+  colunas: [
+    { key: 'LEI_ID', label: 'Código' },
+    { key: 'LEI_TIPO', label: 'Tipo' },
+    { key: 'LEI_PROTOCOLO', label: 'Número' },
+    { key: 'LEI_STATUS', label: 'Status' },
+    { key: 'LEI_DATA_PUBLICACAO', label: 'Publicação', formato: 'data' },
+    { key: 'LEI_DATA_VIGENCIA', label: 'Vigência', formato: 'data' },
+    { key: 'LEI_MVA_AJUSTADA', label: 'Fórmula do MVA' },
+    { key: 'LEI_DATA_CADASTRO', label: 'Cadastro', formato: 'data' },
+  ],
+  campos: [
+    { key: 'LEI_ID', label: 'Código', span: 1 },
+    {
+      key: 'LEI_TIPO', label: 'Tipo', tipo: 'select', span: 1,
+      opcoes: [
+        { value: 'PROTOCOLO', label: 'PROTOCOLO' },
+        { value: 'DECRETO', label: 'DECRETO' },
+        { value: 'RESOLUCAO', label: 'RESOLUÇÃO' },
+        { value: 'CONVENIO', label: 'CONVÊNIO' },
+      ],
+    },
+    { key: 'LEI_PROTOCOLO', label: 'Número', required: true, span: 1 },
+    {
+      key: 'LEI_STATUS', label: 'Status', tipo: 'select', required: true, span: 1,
+      opcoes: [
+        { value: 'EM VIGOR', label: 'EM VIGOR' },
+        { value: 'REVOGADO', label: 'REVOGADO' },
+      ],
+    },
+    { key: 'LEI_DATA_PUBLICACAO', label: 'Publicação', tipo: 'date', required: true, span: 1 },
+    { key: 'LEI_DATA_VIGENCIA', label: 'Vigência', tipo: 'date', required: true, span: 1 },
+    {
+      key: 'LEI_MVA_AJUSTADA', label: 'Fórmula do MVA', tipo: 'select', required: true, span: 2,
+      opcoes: [
+        { value: '((1 + :MVA_ST_ORIGINAL) * (1 - :ALQ_INTER) / (1 - :ALQ_INTRA)) - 1', label: 'MVA ajustado: ((1 + MVA) × (1 − alíq. inter) / (1 − alíq. intra)) − 1' },
+        { value: '(:MVA_ST_ORIGINAL)', label: 'MVA original (sem ajuste)' },
+      ],
+    },
+  ],
+  searchPlaceholder: 'Pesquisar por número, tipo ou status...',
 };
 
-// Passo 5: Montar a Página Final
-const LegislacaoIcmsstPage = () => {
-  // Aqui você pode buscar as permissões do usuário logado
-  const userPermissions = {
-    canCreate: true,
-    canEdit: true,
-    canDelete: true,
-  };
-
-  return (
-    <GenericCrudPage
-      title="Legislação de ICMS ST"
-      entityName="legislação"
-      idKey="LEI_ID"
-      api={legislacaoApi}
-      columns={legislacaoColumns}
-      permissions={userPermissions}
-      FormComponent={LegislacaoIcmsstForm}
-      validationSchema={legislacaoSchema}
-      emptyState={legislacaoEmptyState}
-    />
-  );
-};
-
-export default LegislacaoIcmsstPage;
+export default function LegislacaoIcmsstPage() {
+  return <CrudSimplesPage config={config} />;
+}
