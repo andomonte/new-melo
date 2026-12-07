@@ -18,8 +18,8 @@ export interface ItemPedido {
   codvend?: string;
   prcompra?: bigint;
   prmedio?: bigint;
-  comissaovend?: bigint;
-  comissao_operador?: bigint;
+  comissaovend?: number;
+  comissao_operador?: number;
   desconto?: bigint;
   codreq?: string;
   codent?: string;

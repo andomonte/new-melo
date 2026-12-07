@@ -29,11 +29,41 @@ export interface ItemComissao {
 // continuar a partir de $3 se o chamador acrescentar filtros.
 export const SQL_COMISSAO_ITENS = `
   WITH itens AS (
-    SELECT i.codvend, f.codfat, i.codvenda, i.codprod, f.data::date AS data_fat,
-           (i.prunit * i.qtd) AS valor_base,
+    -- Base = item FATURADO (dbprodfat), como o Delphi (package COMISSAO no Oracle):
+    -- vale para faturas do web e do Delphi, e venda faturada em mais de uma nota não conta em dobro.
+    -- Só nota de venda para cliente (tipodoc V, tipodest C, tipofat <> 2) e cliente fora da classe 'F'.
+    SELECT COALESCE(NULLIF(trim(i.codvend), ''), f.codvend) AS codvend,
+           f.codfat, pf.codvenda, pf.codprod, f.data::date AS data_fat,
+           (pf.prunit * pf.qtde) AS valor_base,
            (CASE WHEN v.tele = 'S' THEN COALESCE(ve.comtele,0) ELSE COALESCE(ve.comnormal,0) END) AS perc_vend,
            (CASE WHEN v.tele = 'S' THEN COALESCE(f.comdift,0) ELSE COALESCE(f.comdifn,0) END) AS comdif,
            COALESCE(i.comissao, 0) AS perc_item
+    FROM db_manaus.dbfatura f
+    JOIN db_manaus.dbprodfat pf ON pf.codfat = f.codfat
+    JOIN db_manaus.dbvenda v ON v.codvenda = pf.codvenda
+    JOIN db_manaus.dbitvenda i ON i.codvenda = pf.codvenda AND i.codprod = pf.codprod
+    LEFT JOIN db_manaus.dbclien cli ON cli.codcli = f.codcli
+    -- LATERAL: busca o vendedor pela PK; com JOIN comum o planejador subestima as linhas
+    -- (filtros com COALESCE) e varre dbvend inteira a cada item (12 meses levava ~34 s).
+    LEFT JOIN LATERAL (
+      SELECT x.comtele, x.comnormal FROM db_manaus.dbvend x
+       WHERE x.codvend = COALESCE(NULLIF(trim(i.codvend), ''), f.codvend)
+       LIMIT 1 -- codvend é PK; o LIMIT impede o planejador de desfazer o LATERAL
+    ) ve ON true
+    WHERE COALESCE(f.cancel, '') <> 'S'
+      AND COALESCE(v.cancel, '') <> 'S'
+      AND COALESCE(f.tipodoc, 'V') = 'V'
+      AND COALESCE(f.tipodest, 'C') = 'C'
+      AND COALESCE(f.tipofat, '1') <> '2'
+      AND COALESCE(cli.claspgto, '') <> 'F'
+      AND f.data >= $1 AND f.data < $2
+    UNION ALL
+    -- Faturas antigas do web sem dbprodfat: itens da venda ligada por fatura_venda (regra anterior).
+    SELECT i.codvend, f.codfat, i.codvenda, i.codprod, f.data::date,
+           (i.prunit * i.qtd),
+           (CASE WHEN v.tele = 'S' THEN COALESCE(ve.comtele,0) ELSE COALESCE(ve.comnormal,0) END),
+           (CASE WHEN v.tele = 'S' THEN COALESCE(f.comdift,0) ELSE COALESCE(f.comdifn,0) END),
+           COALESCE(i.comissao, 0)
     FROM db_manaus.dbfatura f
     JOIN db_manaus.fatura_venda fv ON fv.codfat = f.codfat
     JOIN db_manaus.dbvenda v ON v.codvenda = fv.codvenda
@@ -42,6 +72,7 @@ export const SQL_COMISSAO_ITENS = `
     WHERE COALESCE(f.cancel, '') <> 'S'
       AND COALESCE(v.cancel, '') <> 'S'
       AND f.data >= $1 AND f.data < $2
+      AND NOT EXISTS (SELECT 1 FROM db_manaus.dbprodfat p WHERE p.codfat = f.codfat)
   )
   SELECT codvend, codfat, codvenda, codprod, data_fat, valor_base,
          (CASE
