@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X, Search, Loader2, TrendingUp, Layers, FileSpreadsheet } from 'lucide-react';
 import { useDebounce } from 'use-debounce';
 import * as XLSX from 'xlsx';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 
 interface Props {
   isOpen: boolean;
@@ -70,6 +71,34 @@ const mascaraValor = (s: string) => {
   return (neg ? '-' : '') + num2(n);
 };
 
+/** Partes de até 400 produtos por chamada: o nginx de homologação corta POST grande (~15 KB). */
+const PARTE = 400;
+/** A lista da esquerda desenha no máximo esta quantidade (o filtro acha o resto). */
+const MAX_LISTA = 500;
+
+async function postEmPartes<T>(url: string, cods: string[], corpo: (lote: string[]) => any, aoAvancar?: (parte: number, total: number) => void): Promise<T[]> {
+  const out: T[] = [];
+  const total = Math.ceil(cods.length / PARTE);
+  for (let i = 0; i < cods.length; i += PARTE) {
+    aoAvancar?.(i / PARTE + 1, total);
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo(cods.slice(i, i + PARTE))),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data?.success === false) throw new Error(data?.error || `Erro ${resp.status}`);
+    out.push(data as T);
+  }
+  return out;
+}
+
+/** Busca os produtos (com os preços de cada tabela) em partes. */
+const buscarProdutos = async (cods: string[]) =>
+  (await postEmPartes<{ data?: ProdutoLista[] }>('/api/produtos/politica-preco/produtos', cods, (lote) => ({ codprods: lote }))).flatMap(
+    (r) => r.data || [],
+  );
+
 const parseNum = (s: string) => {
   const t = String(s).trim();
   // aceita "1.234,56", "1234,56" e "1234.56"
@@ -119,6 +148,8 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
   const [tabelaLote, setTabelaLote] = useState<string>('');
   const [margemLote, setMargemLote] = useState('');
   const [processandoLote, setProcessandoLote] = useState(false);
+  const [progressoLote, setProgressoLote] = useState<string | null>(null);
+  const { pedirConfirmacao, ConfirmacaoSalvarModal, aberto: confirmando } = useConfirmarSalvar();
 
   const carregarPorBusca = useCallback(async (termo: string): Promise<ProdutoLista[]> => {
     setLoadingProdutos(true);
@@ -139,14 +170,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
   const carregarPorCodigos = useCallback(async (cods: string[]): Promise<ProdutoLista[]> => {
     setLoadingProdutos(true);
     try {
-      const resp = await fetch('/api/produtos/politica-preco/produtos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codprods: cods }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Falha ao carregar os produtos.');
-      const lista: ProdutoLista[] = data?.data || [];
+      const lista = await buscarProdutos(cods);
       setProdutos(lista);
       return lista;
     } catch (e: any) {
@@ -280,37 +304,58 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
 
   const codigosEmAnalise = () => produtos.map((p) => p.codprod);
 
-  const confirmarMargemLote = async () => {
+  const aplicarMargemLote = async (cods: string[], margem: number) => {
+    setProcessandoLote(true);
+    setErro(null);
+    let faixas = 0;
+    const sem: string[] = [];
+    const errosCalc: string[] = [];
+    try {
+      const partes = await postEmPartes<any>(
+        '/api/produtos/politica-preco/lote',
+        cods,
+        (lote) => ({ codprods: lote, tipoPreco: tabelaLote === 'TODOS' ? 'TODOS' : Number(tabelaLote), margem }),
+        (p, t) => setProgressoLote(t > 1 ? `parte ${p} de ${t}` : null),
+      );
+      for (const d of partes) {
+        faixas += Number(d.faixasAtualizadas || 0);
+        sem.push(...((d.semFaixa || []) as string[]));
+        errosCalc.push(...((d.erros || []) as any[]).map((e) => String(e.codprod)));
+      }
+      setAviso(
+        `Margem aplicada: ${faixas.toLocaleString('pt-BR')} faixa(s) atualizada(s) em ${cods.length.toLocaleString('pt-BR')} produto(s).` +
+          (sem.length ? ` ${sem.length} produto(s) sem essa tabela de preço: ${sem.slice(0, 10).join(', ')}${sem.length > 10 ? '…' : ''}.` : '') +
+          (errosCalc.length ? ` ${errosCalc.length} faixa(s) não puderam ser calculadas: ${errosCalc.slice(0, 10).join(', ')}${errosCalc.length > 10 ? '…' : ''}.` : ''),
+      );
+      setPainel(null);
+      if (modoFixo) await carregarPorCodigos(codprods!);
+      if (produtoSel) selecionarProduto(produtoSel);
+    } catch (e: any) {
+      // Partes já enviadas ficaram gravadas (uma transação por parte).
+      setErro(
+        (e?.message || 'NÃO FOI POSSÍVEL ATUALIZAR O PREÇO DE VENDA.') +
+          (faixas ? ` Antes do erro, ${faixas.toLocaleString('pt-BR')} faixa(s) já tinham sido gravadas.` : ''),
+      );
+    } finally {
+      setProcessandoLote(false);
+      setProgressoLote(null);
+    }
+  };
+
+  const confirmarMargemLote = () => {
     const cods = codigosEmAnalise();
     if (cods.length === 0) return setErro('Não há produtos para atualizar.');
     if (tabelaLote === '') return setErro('Informe a TABELA que deseja atualizar.');
     const margem = parseNum(margemLote);
     if (Number.isNaN(margem)) return setErro('Informe a margem.');
     const nomeTabela = tabelaLote === 'TODOS' ? 'todas as tabelas' : `a tabela ${(TABELAS.find((x) => x.id === Number(tabelaLote))?.label ?? tabelaLote)}`;
-    if (!window.confirm(`Aplicar margem de ${num2(margem)}% em ${nomeTabela} de ${cods.length} produto(s)?\nO preço de venda será recalculado e gravado.`)) return;
-    setProcessandoLote(true);
-    setErro(null);
-    try {
-      const resp = await fetch('/api/produtos/politica-preco/lote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codprods: cods, tipoPreco: tabelaLote === 'TODOS' ? 'TODOS' : Number(tabelaLote), margem }),
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data?.success) throw new Error(data?.error || 'NÃO FOI POSSÍVEL ATUALIZAR O PREÇO DE VENDA.');
-      const sem = (data.semFaixa || []) as string[];
-      setAviso(
-        `Margem aplicada: ${data.faixasAtualizadas} faixa(s) atualizada(s) em ${data.produtos} produto(s).` +
-          (sem.length ? ` ${sem.length} produto(s) sem essa tabela de preço: ${sem.slice(0, 10).join(', ')}${sem.length > 10 ? '…' : ''}.` : ''),
-      );
-      setPainel(null);
-      if (modoFixo) await carregarPorCodigos(codprods!);
-      if (produtoSel) selecionarProduto(produtoSel);
-    } catch (e: any) {
-      setErro(e?.message || 'NÃO FOI POSSÍVEL ATUALIZAR O PREÇO DE VENDA.');
-    } finally {
-      setProcessandoLote(false);
-    }
+    pedirConfirmacao(() => aplicarMargemLote(cods, margem), {
+      title: 'Alterar margem em lote',
+      message: `Aplicar margem de ${num2(margem)}% em ${nomeTabela} de ${cods.length.toLocaleString('pt-BR')} produto(s)? O preço de venda será recalculado e gravado.`,
+      type: 'warning',
+      confirmText: 'Sim, aplicar',
+      cancelText: 'Cancelar',
+    });
   };
 
   const confirmarExportar = async () => {
@@ -321,14 +366,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
     setErro(null);
     try {
       // Preços sempre frescos do banco (a lista da busca não traz as faixas).
-      const resp = await fetch('/api/produtos/politica-preco/produtos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codprods: cods }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Falha ao carregar os preços.');
-      const lista: ProdutoLista[] = data?.data || [];
+      const lista = await buscarProdutos(cods);
       const base = (p: ProdutoLista) => ({
         GRUPO: p.grupoproduto || '',
         MARCA: p.marca || '',
@@ -367,7 +405,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
   useEffect(() => {
     if (!isOpen) return;
     const h = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || confirmando) return;
       if ((e.target as HTMLElement)?.tagName === 'INPUT' && (e.target as HTMLElement).dataset.celula) return;
       e.stopPropagation();
       if (painel) setPainel(null);
@@ -375,7 +413,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
     };
     window.addEventListener('keydown', h, true);
     return () => window.removeEventListener('keydown', h, true);
-  }, [isOpen, painel, onClose]);
+  }, [isOpen, painel, onClose, confirmando]);
 
   if (!isOpen) return null;
 
@@ -476,7 +514,7 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
               ) : produtosVisiveis.length === 0 ? (
                 <div className="text-center py-8 text-gray-400 text-sm px-3">Nenhum produto encontrado.</div>
               ) : (
-                produtosVisiveis.map((prod) => (
+                produtosVisiveis.slice(0, MAX_LISTA).map((prod) => (
                   <button
                     key={prod.codprod}
                     onClick={() => selecionarProduto(prod)}
@@ -496,7 +534,8 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
               )}
             </div>
             <div className="px-3 py-2 border-t border-gray-100 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400">
-              Produtos em análise: <strong>{produtos.length}</strong>
+              Produtos em análise: <strong>{produtos.length.toLocaleString('pt-BR')}</strong>
+              {produtosVisiveis.length > MAX_LISTA ? ` · mostrando ${MAX_LISTA} de ${produtosVisiveis.length.toLocaleString('pt-BR')} (use o filtro acima)` : ''}
               {!modoFixo && produtos.length >= 50 ? ' (primeiros 50 da busca)' : ''}
             </div>
           </div>
@@ -589,8 +628,8 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
               </h4>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 {painel === 'MARGEM'
-                  ? `Aplica a margem a ${produtos.length} produto(s) em análise e recalcula o preço de venda.`
-                  : `Gera uma planilha com ${produtos.length} produto(s) em análise.`}
+                  ? `Aplica a margem a ${produtos.length.toLocaleString('pt-BR')} produto(s) em análise e recalcula o preço de venda.`
+                  : `Gera uma planilha com ${produtos.length.toLocaleString('pt-BR')} produto(s) em análise.`}
               </p>
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">Tabela *</label>
@@ -633,12 +672,14 @@ export default function AnaliseMargemModal({ isOpen, onClose, codprods, buscaIni
                   disabled={processandoLote}
                   className="inline-flex items-center gap-1 px-4 py-2 text-sm rounded-md bg-[#347AB6] text-white hover:bg-[#2a5f8f] disabled:opacity-50"
                 >
-                  {processandoLote && <Loader2 className="h-4 w-4 animate-spin" />} Confirmar
+                  {processandoLote && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {processandoLote && progressoLote ? `Gravando ${progressoLote}…` : 'Confirmar'}
                 </button>
               </div>
             </div>
           </div>
         )}
+        {ConfirmacaoSalvarModal}
       </div>
     </div>
   );

@@ -1,17 +1,21 @@
 /**
- * Formação de Preço de Venda — CONSULTA (só leitura).
+ * Formação de Preço de Venda — CONSULTA.
  *
  * Uma linha por produto com o preço de cada tabela lado a lado, custo e estoque.
- * Alterar margem/preço fica na Análise de Margem ("Ver detalhes"), que recalcula
- * margem ↔ preço do jeito certo. Rota: POST /api/formacao-preco/consulta.
+ * Um produto: "Ver detalhes" (Análise de Margem). Vários: marcar (ou todo o filtro) e
+ * "Margem de preço" — abre a mesma Análise de Margem da tela de Produtos com os selecionados,
+ * onde "Alterar margem em lote" aplica a todos.
+ * Rotas: POST /api/formacao-preco/consulta e /api/produtos/politica-preco/lote.
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Eye } from 'lucide-react';
+import { CheckSquare, Eye, ListChecks, Square, TrendingUp, X } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
 import DataTable from '@/components/common/DataTablePadrao';
 import AnaliseMargemModal from '@/components/corpo/admin/cadastro/produtos/AnaliseMargemModal';
 import { TABELAS_PRECO, colunaPreco } from '@/lib/produtos/tabelasPreco';
+import { usePode } from '@/hooks/usePode';
+import { formatarBRL } from '@/utils/monetario';
 
 type Filtro = { campo: string; tipo: string; valor: string };
 type Status = 'ativo' | 'inativo' | 'todos';
@@ -24,8 +28,9 @@ function montarGrade(tabelas: TabelaCol[]) {
   const colsPreco = tabelas.map((t) => colunaPreco(t.tipo));
   return {
     colsPreco,
-    headers: ['ações', 'ref', 'codprod', 'descr', 'marca', 'grupo', 'custo', 'estoque', 'reservada', 'disponivel', ...colsPreco],
+    headers: ['sel', 'ações', 'ref', 'codprod', 'descr', 'marca', 'grupo', 'custo', 'estoque', 'reservada', 'disponivel', ...colsPreco],
     rotulos: {
+      sel: '✓',
       ações: 'Ações',
       ref: 'Referência',
       codprod: 'Código',
@@ -44,8 +49,8 @@ function montarGrade(tabelas: TabelaCol[]) {
 const INTEIRO = new Set(['estoque', 'reservada', 'disponivel']);
 const MAX_EXPORT = 20000;
 
-const fmtMoeda = (v: number | null) =>
-  v == null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Padrão do sistema: R$ 1.234,56 */
+const fmtMoeda = (v: number | null) => (v == null ? '' : formatarBRL(v));
 
 const DICA = (
   <div className="space-y-2">
@@ -60,7 +65,7 @@ const DICA = (
       <b>Sem preço numa tabela:</b> no filtro da coluna da tabela, escolha <b>É nulo</b>.
     </div>
     <div className="border-t border-gray-200 pt-1.5 text-gray-500 dark:border-zinc-700 dark:text-gray-400">
-      Para alterar margem ou preço, use <b>Ver detalhes</b> (Análise de Margem).
+      Para alterar margem ou preço: um produto em <b>Ver detalhes</b> (Análise de Margem); vários, marque e use <b>Margem de preço</b>.
     </div>
   </div>
 );
@@ -84,6 +89,12 @@ export default function FormacaoPrecoVendaPage() {
   const { colsPreco: COLS_PRECO, headers: HEADERS, rotulos: ROTULOS, moeda: MOEDA } = useMemo(() => montarGrade(tabelas), [tabelas]);
   const [colunasVisiveis, setColunasVisiveis] = useState<{ key: string; label: string }[]>([]);
   const seq = useRef(0);
+  // seleção para o ajuste em lote (fica entre páginas e filtros, como na tela de Produtos)
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [marcandoFiltro, setMarcandoFiltro] = useState(false);
+  const permissaoTela = (user?.permissoes || []).find((p: any) => p?.tb_telas?.PATH_TELA === '/admin/cadastros/preco');
+  const pode = usePode('/admin/cadastros/preco');
+  const podeAjustar = pode('editar', !!permissaoTela?.editar);
 
   const consultar = useCallback(
     async (extra: { page: number; perPage: number }) => {
@@ -122,14 +133,54 @@ export default function FormacaoPrecoVendaPage() {
     carregar();
   }, [carregar]);
 
+  const alternar = (cod: string) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (n.has(cod)) n.delete(cod);
+      else n.add(cod);
+      return n;
+    });
+  const marcarPagina = () => setSel((s) => new Set([...s, ...dados.data.map((r) => String(r.codprod))]));
+  const marcarFiltro = async () => {
+    setMarcandoFiltro(true);
+    try {
+      const resp = await fetch('/api/formacao-preco/consulta', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ somenteCodigos: true, busca: buscaAplicada, filtros, ordem, status }),
+      });
+      const j = await resp.json();
+      if (!resp.ok) throw new Error(j?.error || 'Erro ao selecionar.');
+      setSel(new Set(j.codigos));
+      if (j.limitado) toast.warning(`Selecionados ${j.codigos.length.toLocaleString('pt-BR')} de ${Number(j.total).toLocaleString('pt-BR')} (limite ${Number(j.limite).toLocaleString('pt-BR')}). Refine o filtro para pegar o resto.`);
+      else toast.success(`${j.codigos.length.toLocaleString('pt-BR')} produto(s) selecionado(s) (todo o filtro).`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Erro ao selecionar.');
+    } finally {
+      setMarcandoFiltro(false);
+    }
+  };
+
   const aplicarBusca = (valor = busca) => {
     setBuscaAplicada(valor.trim());
     setPagina(1);
   };
 
   const linhas = dados.data.map((r) => {
+    const cod = String(r.codprod);
+    const marcado = sel.has(cod);
     const o: Record<string, React.ReactNode> = {
       codprod: r.codprod,
+      sel: (
+        <button
+          type="button"
+          title={marcado ? 'Tirar da seleção' : 'Selecionar para ajuste em lote'}
+          onClick={(e) => { e.stopPropagation(); alternar(cod); }}
+          className="flex w-full justify-center"
+        >
+          {marcado ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4 text-gray-400" />}
+        </button>
+      ),
       ações: (
         <div className="flex justify-center">
           <button
@@ -166,7 +217,7 @@ export default function FormacaoPrecoVendaPage() {
   // ---- Exportação (todas as linhas do filtro atual, colunas visíveis) ----
   const colunasExport = () =>
     (colunasVisiveis.length ? colunasVisiveis : HEADERS.map((h) => ({ key: h, label: ROTULOS[h] || h })))
-      .filter((c) => c.key !== 'ações' && c.key !== 'selecionar');
+      .filter((c) => c.key !== 'ações' && c.key !== 'sel');
 
   const linhasExport = async () => {
     const total = Number(dados.meta?.total || 0);
@@ -199,7 +250,7 @@ export default function FormacaoPrecoVendaPage() {
           header: c.label,
           key: c.key,
           width: c.key === 'descr' ? 45 : c.key === 'marca' || c.key === 'grupo' ? 28 : 15,
-          style: MOEDA.has(c.key) ? { numFmt: '#,##0.00' } : INTEIRO.has(c.key) ? { numFmt: '#,##0' } : {},
+          style: MOEDA.has(c.key) ? { numFmt: '"R$" #,##0.00' } : INTEIRO.has(c.key) ? { numFmt: '#,##0' } : {},
         })),
       ];
       ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -263,7 +314,7 @@ export default function FormacaoPrecoVendaPage() {
       <div className="mb-2">
         <h1 className="text-xl font-bold text-gray-800 dark:text-gray-100">Consulta de Preços</h1>
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Consulta do preço de cada tabela. Para alterar margem ou preço, use <b>Ver detalhes</b>.
+          Consulta do preço de cada tabela. Um produto: <b>Ver detalhes</b>. Vários: marque os produtos (ou todo o filtro) e use <b>Margem de preço</b>.
         </p>
       </div>
       <div className="flex min-h-20 flex-1 flex-col">
@@ -279,8 +330,32 @@ export default function FormacaoPrecoVendaPage() {
           semColunaDeAcaoPadrao
           mostrarFiltrosSempre
           filtrarSomenteAoConfirmar
-          nonsortableColumns={['ações']}
-          colunasSemFiltro={['ações']}
+          nonsortableColumns={['ações', 'sel']}
+          colunasSemFiltro={['ações', 'sel']}
+          rowClassName={(r: any) => (sel.has(String(r.codprod)) ? 'bg-blue-50 dark:bg-blue-950/30' : '')}
+          headerLeftSlot={
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button type="button" onClick={marcarPagina} className="inline-flex h-8 items-center gap-1 rounded border border-gray-300 px-2 hover:bg-gray-100 dark:border-zinc-600 dark:hover:bg-zinc-700" title="Marca os produtos desta página">
+                <CheckSquare className="h-4 w-4" /> Marcar página
+              </button>
+              <button type="button" onClick={marcarFiltro} disabled={marcandoFiltro || !dados.meta?.total} className="inline-flex h-8 items-center gap-1 rounded border border-gray-300 px-2 hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:hover:bg-zinc-700" title="Marca todos os produtos do filtro atual (todas as páginas)">
+                <ListChecks className="h-4 w-4" /> {marcandoFiltro ? 'Marcando…' : 'Marcar todo o filtro'}
+              </button>
+              {sel.size > 0 && (
+                <>
+                  <span className="whitespace-nowrap"><b>{sel.size.toLocaleString('pt-BR')}</b> selecionado(s)</span>
+                  <button type="button" onClick={() => setSel(new Set())} className="inline-flex items-center gap-0.5 text-blue-600 hover:underline" title="Limpar a seleção">
+                    <X className="h-3.5 w-3.5" /> limpar
+                  </button>
+                  {podeAjustar && (
+                    <button type="button" onClick={() => setDetalhe([...sel])} title="Abre a Análise de Margem com os produtos selecionados (alterar margem em lote, exportar tabela)" className="inline-flex h-8 items-center gap-1 rounded bg-blue-600 px-3 font-medium text-white hover:bg-blue-700">
+                      <TrendingUp className="h-4 w-4" /> Margem de preço
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          }
           ordenacaoServidor
           onSort={(col, dir) => { setOrdem({ col, dir }); setPagina(1); }}
           onFiltroChange={(f) => { setFiltros(f); setPagina(1); }}

@@ -6,7 +6,8 @@ import { listarTabelasPreco } from '@/lib/produtos/tabelasPrecoServidor';
 
 /**
  * POST /api/formacao-preco/consulta  — só leitura.
- * Body: { page, perPage, busca, filtros: [{campo, tipo, valor}], ordem?: {col, dir}, status? }
+ * Body: { page, perPage, busca, filtros: [{campo, tipo, valor}], ordem?: {col, dir}, status?, somenteCodigos? }
+ *   somenteCodigos: devolve só os códigos do filtro (até 20.000), para selecionar e ajustar em lote.
  *
  * Uma linha por produto com o preço de cada tabela lado a lado (dbformacaoprvenda), custo base
  * e estoque. Alterar preço fica na Análise de Margem.
@@ -61,6 +62,8 @@ function montarColunas(tipos: number[]) {
 }
 
 const MAX_POR_PAGINA = 20000;
+/** "Selecionar todo o filtro" da Consulta de Preços (ajuste de preço em lote). */
+const MAX_CODIGOS = 20000;
 
 /** "a b;c" → [[a,b],[c]] (grupos OU de termos E). */
 const grupos = (valor: string) =>
@@ -211,6 +214,21 @@ export default async function handler(
         )
       ).rows[0]?.n || 0,
     );
+
+    // "Selecionar todo o filtro": só os códigos (até o máximo do ajuste em lote).
+    if (body.somenteCodigos) {
+      const r = await client.query(
+        `SELECT p.codprod FROM ${fromFiltro} ${whereSql} ORDER BY ${orderBy} LIMIT ${p(MAX_CODIGOS + 1)}`,
+        params,
+      );
+      const codigos = r.rows.map((x: any) => String(x.codprod).trim());
+      return res.status(200).json({
+        codigos: codigos.slice(0, MAX_CODIGOS),
+        total,
+        limitado: codigos.length > MAX_CODIGOS,
+        limite: MAX_CODIGOS,
+      });
+    }
 
     // 1) a página de códigos já filtrada/ordenada; 2) os dados completos só dessa página.
     const pagina = `SELECT s.codprod, ROW_NUMBER() OVER () AS ord FROM (
