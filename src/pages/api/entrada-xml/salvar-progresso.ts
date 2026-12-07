@@ -60,6 +60,9 @@ export default async function handler(
       await credoresDaNota(client, nfeDataResult.rows[0]?.cod_credor_cnpj),
     );
 
+    // Uma gravação por vez para a mesma NF (ver associar-itens.ts)
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('nfe_item_associacao:' || $1))`, [nfeId]);
+
     // Limpar associações antigas para esta NFe
     await client.query(
       `DELETE FROM nfe_item_associacao WHERE nfe_id = $1`,

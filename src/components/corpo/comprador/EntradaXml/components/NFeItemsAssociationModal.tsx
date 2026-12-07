@@ -226,6 +226,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
   const [showConfirmation, setShowConfirmation] = useState(false);
   // Item aguardando confirmação de "Desassociar" (null = nenhum).
   const [itemParaDesassociar, setItemParaDesassociar] = useState<NFeItem | null>(null);
+  const [confirmarDesassociarTodos, setConfirmarDesassociarTodos] = useState(false);
   // Itens que o usuário desassociou/trocou: a sugestão automática (ordem casada ou referência
   // aprendida) os levaria de volta ao produto errado, então o "Associar" abre a busca de produto.
   const [itensSemSugestao, setItensSemSugestao] = useState<Set<string>>(new Set());
@@ -839,6 +840,27 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
     toast.info('Item desassociado. Salve o progresso para confirmar.');
   };
 
+  // Desassocia TODOS os itens de uma vez (mesmo efeito do botão da linha, em todos).
+  const handleDesassociarTodos = () => {
+    const alvo = items.filter((i) => i.produtoAssociado || (i.associacoes?.length ?? 0) > 0);
+    setItensSemSugestao((prev) => {
+      const s = new Set(prev);
+      alvo.forEach((i) => s.add(i.id));
+      return s;
+    });
+    setItems((prev) =>
+      prev.map((i) =>
+        i.produtoAssociado || (i.associacoes?.length ?? 0) > 0
+          ? { ...i, produtoAssociado: undefined, associacoes: [], status: 'pending' as const }
+          : i,
+      ),
+    );
+    setTempRateioData(new Map());
+    setItemExpandido(null);
+    setConfirmarDesassociarTodos(false);
+    toast.info(`${alvo.length} item(ns) desassociado(s). Salve o progresso para confirmar.`);
+  };
+
   const handleConfirmarAssociacoes = async () => {
     // Verificar se já está salvando (evita cliques duplos)
     if (salvandoAssociacoes) {
@@ -1084,6 +1106,9 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
 
   // Função para salvar progresso
   const handleSalvarProgresso = async () => {
+    // mesmo bloqueio do Concluir: salvar e concluir ao mesmo tempo gravavam a NF duas vezes
+    if (salvandoAssociacoes) return;
+    setSalvandoAssociacoes(true);
     try {
       const response = await fetch('/api/entrada-xml/salvar-progresso', {
         method: 'POST',
@@ -1126,6 +1151,8 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
       toast.error('Erro ao salvar progresso', {
         description: 'Não foi possível salvar o progresso. Tente novamente.'
       });
+    } finally {
+      setSalvandoAssociacoes(false);
     }
   };
 
@@ -1337,6 +1364,11 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                 >
                   {mostrarSugestao ? '▲ Ocultar sugestão automática' : '▼ Mostrar sugestão automática'}
                 </button>
+              )}
+              {!ordemAutomatica && !loadingOrdemAutomatica && (
+                <div className="mb-2 text-xs text-gray-400 dark:text-gray-500">
+                  Sem sugestão automática: nenhuma ordem aberta do fornecedor tem itens desta nota.
+                </div>
               )}
               {mostrarSugestao && (
                 <div className="max-h-[42vh] overflow-y-auto pr-1 pb-2">
@@ -1787,6 +1819,19 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                   <option value="pending">Pendentes ({items.filter((i) => i.status !== 'associated').length})</option>
                   <option value="associated">Associados ({items.filter((i) => i.status === 'associated').length})</option>
                 </select>
+                {items.some((i) => i.produtoAssociado || (i.associacoes?.length ?? 0) > 0) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmarDesassociarTodos(true)}
+                    disabled={loading || salvandoAssociacoes}
+                    title="Remover a associação de todos os itens da nota"
+                    className="h-7 px-2 text-xs border-red-300 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/30"
+                  >
+                    <Trash2 size={13} className="mr-1" />
+                    Desassociar todos
+                  </Button>
+                )}
                 <span className="ml-auto italic">Clique na linha para ver os detalhes (NCM, CFOP, etc.)</span>
               </div>
 
@@ -1801,6 +1846,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                       <th className="px-2 py-2 text-right w-16">Qt NF</th>
                       <th className="px-2 py-2 text-left">Produto Melo</th>
                       <th className="px-2 py-2 text-center w-20">Qt Ass.</th>
+                      <th className="px-2 py-2 text-center w-28">Ordem</th>
                       <th className="px-2 py-2 text-center w-44">Meia Nota</th>
                       <th className="px-2 py-2 text-center w-28">Ação</th>
                     </tr>
@@ -1874,6 +1920,22 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                               >
                                 {qtdAss}/{item.quantidade}
                               </td>
+                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                                {(item.associacoes?.length ?? 0) > 0 ? (
+                                  item.associacoes!.map((a, k) => (
+                                    <div
+                                      key={`${a.pedidoId}-${k}`}
+                                      className="font-mono text-gray-700 dark:text-gray-300"
+                                      title={`Ordem ${a.pedidoId}: ${a.quantidade} un.`}
+                                    >
+                                      {a.pedidoId}
+                                      {item.associacoes!.length > 1 && <span className="text-gray-400"> ({a.quantidade})</span>}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-300">—</span>
+                                )}
+                              </td>
                               <td className="px-2 py-1.5 text-center">
                                 {item.status === 'associated' && meia ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-300 text-[0.7rem] font-medium">
@@ -1918,7 +1980,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                             </tr>
                             {expandido && (
                               <tr className={rowBg}>
-                                <td colSpan={9} className="px-4 py-3 bg-gray-50 dark:bg-zinc-900/40 border-t border-gray-100 dark:border-zinc-800">
+                                <td colSpan={10} className="px-4 py-3 bg-gray-50 dark:bg-zinc-900/40 border-t border-gray-100 dark:border-zinc-800">
                                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                                     <div><Label className="font-medium">NCM</Label><div>{item.ncm}</div></div>
                                     <div><Label className="font-medium">CFOP</Label><div>{item.cfop}</div></div>
@@ -2053,6 +2115,18 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
         cancelText="Cancelar"
         onClose={() => setItemParaDesassociar(null)}
         onConfirm={() => itemParaDesassociar && handleDesassociarItem(itemParaDesassociar)}
+      />
+
+      {/* Confirmação de Desassociar todos */}
+      <ConfirmationModal
+        isOpen={confirmarDesassociarTodos}
+        type="danger"
+        title="Desassociar todos os itens"
+        message={`Remover a associação de todos os itens desta nota (${items.filter((i) => i.produtoAssociado || (i.associacoes?.length ?? 0) > 0).length})?\n\nOs produtos e as ordens vinculadas serão removidos e os itens voltarão para "pendente". Salve o progresso para confirmar no banco.`}
+        confirmText="Desassociar todos"
+        cancelText="Cancelar"
+        onClose={() => setConfirmarDesassociarTodos(false)}
+        onConfirm={handleDesassociarTodos}
       />
 
       {/* Modal de Busca de Produtos */}

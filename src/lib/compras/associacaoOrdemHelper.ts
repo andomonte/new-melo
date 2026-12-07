@@ -914,8 +914,12 @@ export async function buscarAssociacaoOrdem(
 
   // Combinar resultados se houver sugestões
   if (resultSugestao.ordens.length > 0) {
-    // Ordenar ordens por data ASC (mais antigo primeiro)
-    resultSugestao.ordens.sort((a, b) => new Date(a.data_ordem).getTime() - new Date(b.data_ordem).getTime());
+    // Primeiro as ordens que casam itens da NF (mais itens primeiro), depois a mais antiga.
+    // Antes era só por data: com muitas ordens abertas do fornecedor, a tela pede as 5 primeiras
+    // e as que casavam ficavam de fora — a sugestão automática sumia (NF 3150456, 07/12/2026).
+    const casados = (o: OrdemEncontrada) => o.itens_match?.length || 0;
+    resultSugestao.ordens.sort((a, b) =>
+      (casados(b) - casados(a)) || (new Date(a.data_ordem).getTime() - new Date(b.data_ordem).getTime()));
     return {
       ...resultSugestao,
       detalhes: {

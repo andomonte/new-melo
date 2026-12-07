@@ -105,6 +105,10 @@ export default async function handler(
     // Motivo: Configuração de pagamento agora é feita POR NFe, não por ordem
     // O pagamento antecipado (parcela 0) continua vinculado à ordem e não precisa ser resetado
 
+    // Uma gravação por vez para a mesma NF (salvar progresso × concluir): sem isso, duas gravações
+    // juntas apagam o que existia antes e as duas inserem → uk_nfe_item_produto (07/12/2026).
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('nfe_item_associacao:' || $1))`, [nfeIdFinal]);
+
     // Limpar associações anteriores
     await client.query(`
       DELETE FROM nfe_item_associacao WHERE nfe_id = $1
