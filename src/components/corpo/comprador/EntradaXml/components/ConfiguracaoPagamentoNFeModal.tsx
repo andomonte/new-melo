@@ -82,6 +82,8 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
   const [pagamentoConfigurado, setPagamentoConfigurado] = useState(false);
   // Adiantamento(s) da ordem ainda não pago(s): travam a cobrança (regra de 25/11/2026)
   const [adiantamentosNaoPagos, setAdiantamentosNaoPagos] = useState<any[]>([]);
+  // De qual ordem vem cada parte do antecipado (várias ordens com adiantamento somam)
+  const [antecipadoPorOrdem, setAntecipadoPorOrdem] = useState<DetalhePagamentoAntecipado[]>([]);
   const bloqueadoPorAdiantamento = !pagamentoConfigurado && adiantamentosNaoPagos.length > 0;
 
   // Data mínima: amanhã (pelo menos 1 dia após hoje)
@@ -98,6 +100,7 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
       // Reset do estado ao abrir o modal
       setError(null);
       setParcelas([]);
+      setAntecipadoPorOrdem([]);
       setValorNFe(0);
       setValorEntrada(0);
       setHabilitarEntrada(false);
@@ -213,6 +216,7 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
         const pagoAuto =
           !veioSelecaoManual && !!parcelaAntecipado?.detalhes?.some((d: DetalhePagamentoAntecipado) => d.paga);
         setAntecipadoPagoAuto(pagoAuto);
+        setAntecipadoPorOrdem(veioSelecaoManual ? [] : (parcelaAntecipado?.detalhes || []));
         if (entradaEfetiva > 0) {
           setHabilitarEntrada(true);
           setValorEntrada(entradaEfetiva);
@@ -570,6 +574,15 @@ export const ConfiguracaoPagamentoNFeModal: React.FC<
                           minimumFractionDigits: 2,
                         })}
                       </span>
+                      {antecipadoPorOrdem.length > 1 && (
+                        <ul className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                          {antecipadoPorOrdem.map((d) => (
+                            <li key={d.ordemId}>
+                              OC {d.ordemId}: R$ {Number(d.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   )}
                 </div>

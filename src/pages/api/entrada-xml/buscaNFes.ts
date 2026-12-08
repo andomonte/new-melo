@@ -339,6 +339,7 @@ export default async function handler(
         n.vpis, n.vcofins, n.voutro, n.pesol, n.pesob, n.exec, n.nprot,
         n.natop, n.finnfe, n.qvol, n.vicms, n.vbc, n.vst, n.vbcst, n.vii,
         n.processando_por, n.processando_nome, n.processando_desde,
+        COALESCE(n.pagamento_configurado, false) AS pagamento_configurado,
         e.xnome as emitente_nome, e.cpf_cnpj as emitente_cnpj, e.ie as emitente_ie,
         e.xlgr as emitente_logradouro, e.xbairro as emitente_bairro,
         e.xmun as emitente_municipio, e.uf as emitente_uf, e.cep as emitente_cep,
@@ -406,6 +407,8 @@ export default async function handler(
         serie: nfe.serie ? nfe.serie.toString() : '',
         chaveNFe: nfe.chave || '',
         codent: nfe.codent || null, // nº da entrada gerada (dbent), quando houver
+        // selo "Pgto Configurado" da lista (antes não vinha e o selo nunca aparecia)
+        pagamentoConfigurado: nfe.pagamento_configurado === true,
         versao: nfe.versao || '4.00',
         cuf: nfe.cuf || 0,
         protocolo: nfe.nprot || '',
