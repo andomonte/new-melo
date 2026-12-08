@@ -122,7 +122,20 @@ export interface VendaBalcao {
   prazo: string | null;
   usuarioResp: string | null;
   operacao: string | null;
+  /** Prazos da venda em dias (dbprazo_pagamento ou o texto de dbvenda.prazo); [0] = à vista. */
+  prazosVenda: number[];
   itens: ItemBalcao[];
+}
+
+/**
+ * Prazos do texto de dbvenda.prazo, nos dois formatos que existem: "020 030 040 000 000 …"
+ * (Delphi) e "20  30  40". Zeros são casas vazias; tudo zero = à vista ([0]).
+ */
+export function prazosDoTexto(prazo: string | null | undefined): number[] {
+  const nums = (String(prazo ?? '').match(/\d+/g) || []).map(Number).filter((n) => Number.isFinite(n));
+  if (!nums.length) return [];
+  const dias = Array.from(new Set(nums.filter((n) => n > 0))).sort((a, b) => a - b);
+  return dias.length ? dias : [0];
 }
 
 /**
@@ -177,6 +190,13 @@ export async function carregarVendaBalcao(db: Db, nroOuCod: string, travar = fal
     `SELECT cod_operacao || ' - ' || descr AS d FROM dboperacao_venda WHERE cod_operacao::text = $1::text LIMIT 1`,
     [v.operacao ?? '1'])).rows[0];
 
+  // prazos: os salvos na venda pelo web (dbprazo_pagamento, os mesmos que o faturamento usa);
+  // venda do Delphi não tem, então vale o texto de dbvenda.prazo.
+  const pz = (await db.query(
+    `SELECT dia FROM dbprazo_pagamento WHERE codvenda = $1 AND dia IS NOT NULL ORDER BY dia`, [v.codvenda],
+  ).catch(() => ({ rows: [] as any[] }))).rows.map((r: any) => Number(r.dia)).filter((n: number) => n >= 0);
+  const prazosVenda = pz.length ? Array.from(new Set<number>(pz)) : prazosDoTexto(v.prazo);
+
   const itens = (await db.query(
     `SELECT i.codprod, COALESCE(NULLIF(TRIM(i.ref),''), TRIM(p.ref)) AS ref, COALESCE(i.descr, p.descr) AS descr,
             i.qtd, i.prunit, i.nrequis, i.nritem, i.arm_id,
@@ -224,6 +244,7 @@ export async function carregarVendaBalcao(db: Db, nroOuCod: string, travar = fal
     prazo: v.prazo ?? null,
     usuarioResp: usr?.nomeusr ?? null,
     operacao: op?.d ?? (v.operacao != null ? String(v.operacao) : null),
+    prazosVenda,
     itens,
   };
 }
@@ -371,9 +392,18 @@ export async function processarVendaBalcao(db: Db, p: ParamsProcessar): Promise<
   if (!(limite >= LIMITE_MINIMO_NOTA_BALCAO && limite <= LIMITE_MAXIMO_NOTA_BALCAO)) {
     throw new Error(`Limite por nota inválido (R$ ${limite}).`);
   }
-  const prazos = (p.prazos || []).map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0);
+  const prazos = Array.from(
+    new Set((p.prazos || []).map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0)),
+  ).sort((a, b) => a - b);
   if (!prazos.length) throw new Error('NECESSÁRIO DEFINIR UM PRAZO.');
   if (prazos.length > 12) throw new Error('No máximo 12 prazos.');
+  // como o faturamento: a última parcela não passa de 12 meses
+  const lim = new Date();
+  lim.setMonth(lim.getMonth() + 12);
+  const limite12m = `${lim.getFullYear()}-${String(lim.getMonth() + 1).padStart(2, '0')}-${String(lim.getDate()).padStart(2, '0')}`;
+  if (hojeMais(prazos[prazos.length - 1]) > limite12m) {
+    throw new Error('O último vencimento passa de 12 meses. Reduza os prazos.');
+  }
 
   const v = await carregarVendaBalcao(db, p.nrovenda, true);
   const notas = planejarNotas(v.itens, limite);
