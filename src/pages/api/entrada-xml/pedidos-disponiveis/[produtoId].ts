@@ -99,56 +99,12 @@ export default async function handler(
 
     query += ` ORDER BY o.orc_data ASC, o.orc_id ASC LIMIT 20`;
 
-    let result = await client.query(query, params);
+    const result = await client.query(query, params);
 
     console.log('Pedidos encontrados no banco:', result.rows.length);
 
-    // Fallback: se não encontrou pelo produto, buscar por fornecedor CNPJ
-    if (result.rows.length === 0 && fornecedorCnpj && typeof fornecedorCnpj === 'string') {
-      console.log('Nenhuma OC pelo produto, tentando fallback por fornecedor CNPJ:', fornecedorCnpj);
-      const cnpjLimpo = limparDocumentoAlfa(fornecedorCnpj);
-
-      let fallbackQuery = `
-        SELECT
-          o.orc_id as id,
-          r.req_id_composto as codigo_requisicao,
-          'MATRIZ' as filial,
-          COALESCE(r.req_cod_credor::text, '') as cod_credor,
-          COALESCE(c.nome, c.nome_fant, 'FORNECEDOR NÃO INFORMADO') as fornecedor,
-          c.cpf_cgc as fornecedor_cnpj,
-          ri.itr_codprod as produto_id,
-          p.descr as produto_descricao,
-          COALESCE(m.descr, 'SEM MARCA') as marca_descricao,
-          ri.itr_quantidade as quantidade_pedida,
-          COALESCE(ri.itr_quantidade - COALESCE(ri.itr_quantidade_atendida, 0), 0) as quantidade_disponivel,
-          COALESCE(ri.itr_pr_unitario, 0) as valor_unitario,
-          CURRENT_DATE + INTERVAL '30 days' as data_previsao,
-          1 as multiplo,
-          5.50 as dolar_atual
-        FROM cmp_ordem_compra o
-        INNER JOIN cmp_requisicao r ON o.orc_req_id = r.req_id AND o.orc_req_versao = r.req_versao
-        INNER JOIN cmp_it_requisicao ri ON r.req_id = ri.itr_req_id AND r.req_versao = ri.itr_req_versao
-        INNER JOIN dbprod p ON ri.itr_codprod = p.codprod
-        LEFT JOIN dbmarcas m ON p.codmarca = m.codmarca
-        LEFT JOIN dbcredor c ON r.req_cod_credor = c.cod_credor
-        WHERE o.orc_status = 'A'
-          AND (ri.itr_quantidade - COALESCE(ri.itr_quantidade_atendida, 0)) > 0
-          AND upper(REPLACE(REPLACE(REPLACE(c.cpf_cgc, '.', ''), '-', ''), '/', '')) = $1
-      `;
-      const fallbackParams: (string | number)[] = [cnpjLimpo];
-      let fbIdx = 2;
-
-      if (ordemId && typeof ordemId === 'string') {
-        fallbackQuery += ` AND o.orc_id = $${fbIdx}`;
-        fallbackParams.push(parseInt(ordemId));
-        fbIdx++;
-      }
-
-      fallbackQuery += ` ORDER BY o.orc_data ASC, o.orc_id ASC LIMIT 20`;
-
-      result = await client.query(fallbackQuery, fallbackParams);
-      console.log('Fallback por fornecedor encontrou:', result.rows.length, 'ordens');
-    }
+    // Sem fallback por fornecedor: listar ordens que não têm este produto deixava associar o
+    // item a uma OC errada (a quantidade mostrada era de outro produto) e a conclusão recusava.
 
     // Mapear os dados reais
     const ordens: OrdemCompraDisponivel[] = result.rows.map((row: any) => ({
@@ -182,28 +138,8 @@ export default async function handler(
   } catch (error) {
     console.error('Erro ao buscar pedidos disponíveis:', error);
 
-    // Fallback em caso de erro
-    const ordensFallback: OrdemCompraDisponivel[] = [
-      {
-        id: `ERRO-${produtoId}`,
-        codigoRequisicao: `ERRO-${produtoId}`,
-        filial: 'MATRIZ',
-        codCredor: '00001',
-        fornecedor: 'ERRO - FALLBACK',
-        quantidadeDisponivel: 10,
-        quantidadePedida: 10,
-        valorUnitario: 1.00,
-        dataPrevisao: new Date().toISOString().split('T')[0],
-        multiplo: 1,
-        descricaoMarca: 'TESTE',
-        precoCompra: 1.00,
-        dolar: 5.20
-      }
-    ];
-
-    return res.status(200).json({
-      success: true,
-      data: ordensFallback
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Erro ao buscar pedidos disponíveis'
     });
   } finally {
     if (client) {

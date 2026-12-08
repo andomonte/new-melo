@@ -140,8 +140,8 @@ interface OrdemAutomatica {
     nItem_nfe?: string;      // Número do item na NFe (1, 2, 3...)
     cProd_nfe?: string;      // Código do produto na NFe (referência fornecedor)
     descricao_nfe?: string;  // Descrição do item na NFe
-    /** Como foi casado; 'descricao' é fraco (só sugestão, não associa direto). */
-    criterio?: 'codigo' | 'referencia' | 'aprendido' | 'ref_na_descricao' | 'preco' | 'descricao';
+    /** Como foi casado; 'ref_parecida' e 'descricao' são fracos (só sugestão, não associam direto). */
+    criterio?: 'codigo' | 'referencia' | 'aprendido' | 'ref_na_descricao' | 'preco' | 'ref_parecida' | 'descricao';
   }>;
   itens_oc?: ItemOC[]; // Todos os itens da OC para associação
 }
@@ -450,7 +450,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
         const { metodo_utilizado, ordens, detalhes } = result.data;
 
         // Filtrar apenas ordens com pelo menos 1 match e ordenar por mais matches
-        const fortes = (o: any) => (o.itens_match || []).filter((m: any) => m.criterio !== 'descricao').length;
+        const fortes = (o: any) => (o.itens_match || []).filter((m: any) => m.criterio !== 'descricao' && m.criterio !== 'ref_parecida').length;
         const ordensComMatch = ordens
           .filter((o: any) => (o.itens_match?.length || 0) > 0)
           .sort((a: any, b: any) => (fortes(b) - fortes(a)) || ((b.itens_match?.length || 0) - (a.itens_match?.length || 0)));
@@ -537,10 +537,10 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
       return;
     }
 
-    // Se já tem produto associado mas não tem associações completas, buscar sugestões automáticas de OCs
+    // Já tem produto (ex.: a associação automática achou o produto em mais de uma ordem) mas
+    // não tem ordem: abre a lista de ordens abertas do produto para o usuário escolher.
     if (item.produtoAssociado) {
-      setProdutoSugestaoSelecionado(item.produtoAssociado.id);
-      setShowSugestoesAutomaticas(true);
+      setShowPedidosModal(true);
       return;
     }
 
@@ -556,7 +556,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
     if (ordemAutomatica && ordemAutomatica.itens_match && ordemAutomatica.itens_match.length > 0) {
       const match = ordemAutomatica.itens_match.find((m) => m.nItem_nfe === item.id);
       // Casamento só por descrição é fraco: não associa direto, segue para a busca normal
-      if (match && match.criterio !== 'descricao') {
+      if (match && match.criterio !== 'descricao' && match.criterio !== 'ref_parecida') {
         const itemOC: ItemOC = {
           codprod: match.codprod,
           descricao: match.descricao,
@@ -1065,16 +1065,21 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
 
       // Toast com stats
       const { stats } = result;
-      if (stats.associados > 0 && stats.nao_associados === 0 && stats.parciais === 0) {
+      const escolher = stats.escolher_ordem || 0;
+      if (stats.associados > 0 && stats.nao_associados === 0 && stats.parciais === 0 && escolher === 0) {
         toast.success(`Todos os ${stats.associados} itens associados automaticamente!`);
       } else {
         const partes: string[] = [];
         if (stats.associados > 0) partes.push(`${stats.associados} associado(s)`);
         if (stats.parciais > 0) partes.push(`${stats.parciais} parcial(is)`);
+        if (escolher > 0) partes.push(`${escolher} em mais de uma ordem`);
         if (stats.nao_associados > 0) partes.push(`${stats.nao_associados} não encontrado(s)`);
+        const dicas: string[] = [];
+        if (escolher > 0) dicas.push('Itens com o produto em mais de uma ordem aberta: clique em Associar e escolha a ordem');
+        if (stats.nao_associados > 0) dicas.push('Associe manualmente os itens não encontrados');
         toast.info(`Resultado: ${partes.join(', ')}`, {
-          description: stats.nao_associados > 0 ? 'Associe manualmente os itens restantes' : undefined,
-          duration: 5000
+          description: dicas.length ? dicas.join('. ') : undefined,
+          duration: 7000
         });
       }
     } catch (error) {
@@ -1581,14 +1586,16 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
                                       ) : itemNFeCorrespondente ? (
                                         <button
                                           className="px-2 py-0.5 text-xs bg-green-600 hover:bg-green-700 text-white rounded font-medium transition-colors"
-                                          title={itemMatch.criterio === 'descricao' ? 'Sugestão só pela descrição: confira o produto' : undefined}
+                                          title={itemMatch.criterio === 'descricao' ? 'Sugestão só pela descrição: confira o produto'
+                                            : itemMatch.criterio === 'ref_parecida' ? `Referência parecida (${itemMatch.referencia} × ${itemMatch.cProd_nfe || ''}), pode ser de outra marca: confira o produto`
+                                            : undefined}
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             // Passar o item da NFe diretamente para evitar problema de estado assíncrono
                                             handleAssociarItemOC(itemOCDoMatch, itemNFeCorrespondente);
                                           }}
                                         >
-                                          {itemMatch.criterio === 'descricao' ? 'Associar?' : 'Associar'}
+                                          {itemMatch.criterio === 'descricao' || itemMatch.criterio === 'ref_parecida' ? 'Associar?' : 'Associar'}
                                         </button>
                                       ) : (
                                         <span className="text-amber-600 dark:text-amber-400 text-xs">?</span>
@@ -2528,6 +2535,14 @@ const ProductSearchModal: React.FC<ProductSearchModalProps> = ({
                         <span>Cód: {produto.id}</span>
                         {produto.ref && (
                           <span className="text-blue-700 dark:text-blue-300 font-mono text-sm">Ref: {produto.ref}</span>
+                        )}
+                        {(produto as any).refParecida && (
+                          <span
+                            className="px-1.5 py-0.5 text-[11px] rounded border border-amber-400 text-amber-700 bg-amber-50 dark:bg-amber-900/30 dark:text-amber-300"
+                            title="A referência difere da buscada em um caractere: costuma ser o mesmo item de outra marca. Confira antes de selecionar."
+                          >
+                            Referência parecida
+                          </span>
                         )}
                       </div>
                       <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">{produto.descricao}</div>

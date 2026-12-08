@@ -60,7 +60,10 @@ export default async function handler(
     } as any);
   }
 
-  const { nfeId, banco, tipoDocumento, parcelas, xmlNf, ordensAssociadas, valorAntecipadoManual, userId, userName } = validation.data;
+  const { nfeId, banco, tipoDocumento, parcelas, xmlNf, ordensAssociadas, valorAntecipadoManual, userId } = validation.data;
+  // A tela nem sempre manda o nome: cai no login da sessão (mesmo critério do histórico da NF),
+  // senão o uso do crédito e os vínculos ficavam sem usuário.
+  const userName = usuarioDoHistorico(req, userId, validation.data.userName).userName;
 
   console.log(`\n💳 ===== CONFIGURANDO PAGAMENTO DA NFe ${nfeId} =====`);
   console.log(`Banco: ${banco}`);

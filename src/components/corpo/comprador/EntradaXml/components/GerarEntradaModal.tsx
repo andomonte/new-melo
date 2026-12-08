@@ -71,7 +71,11 @@ export const GerarEntradaModal: React.FC<GerarEntradaModalProps> = ({
   });
 
   // Ao finalizar: gerar a entrada agora (cria dbent) ou salvar e gerar depois (fila).
-  const [gerarAgora, setGerarAgora] = useState(true);
+  // Padrão: "Salvar e gerar depois" (pedido do usuário); volta ao padrão a cada abertura.
+  const [gerarAgora, setGerarAgora] = useState(false);
+  useEffect(() => {
+    if (isOpen) setGerarAgora(false);
+  }, [isOpen]);
 
   const [confirmacoesPendentes, setConfirmacoesPendentes] = useState<string[]>([]);
   const [showConfirmation, setShowConfirmation] = useState(false);

@@ -16,12 +16,14 @@ interface AssociacaoResultado {
   nfeItemId: string;
   produtoId: string;
   produtoDescricao: string;
-  status: 'associated' | 'partial' | 'not_found';
+  /** 'escolher_ordem': produto achado, mas com saldo em mais de uma ordem — o usuário escolhe. */
+  status: 'associated' | 'partial' | 'not_found' | 'escolher_ordem';
   pedidos: Array<{
     pedidoId: string;
     quantidade: number;
     valorUnitario: number;
   }>;
+  ordensPossiveis?: string[];
 }
 
 interface AssociarAutomaticoResponse {
@@ -32,6 +34,7 @@ interface AssociarAutomaticoResponse {
     associados: number;
     parciais: number;
     nao_associados: number;
+    escolher_ordem?: number;
   };
   message?: string;
 }
@@ -215,7 +218,7 @@ export default async function handler(
     const casadoPorItem = new Map<string, { codprod: string; descricao: string }>();
     const casamentos = ocIds.map((ocId: any) => ({
       ocId,
-      itens: casarItensNFeComOC(itensPorOC[ocId] || [], itens as any).filter((m) => m.criterio !== 'descricao'),
+      itens: casarItensNFeComOC(itensPorOC[ocId] || [], itens as any).filter((m) => m.criterio !== 'descricao' && m.criterio !== 'ref_parecida'),
     })).sort((a: any, b: any) => b.itens.length - a.itens.length);
     for (const c of casamentos) {
       for (const m of c.itens) {
@@ -319,7 +322,25 @@ export default async function handler(
         continue;
       }
 
-      // 4b. Alocar quantidade nas OCs da mais antiga para a mais nova
+      // 4b. Produto com saldo em mais de uma ordem: quem escolhe a ordem é o usuário
+      // (a mais antiga nem sempre é a certa, ex.: a ordem do adiantamento).
+      const ordensComSaldo = ordensResult.rows
+        .filter((o: any) => (qtdDisponivel.get(`${o.orc_id}|${produtoEncontrado!.codprod}`) || 0) > 0)
+        .map((o: any) => o.orc_id.toString());
+      if (ordensComSaldo.length > 1) {
+        console.log(`🤖 [Auto] Item ${itemNFe.nItem}: ${produtoEncontrado.codprod} em ${ordensComSaldo.length} ordens → usuário escolhe`);
+        associacoes.push({
+          nfeItemId: itemNFe.nItem,
+          produtoId: produtoEncontrado.codprod,
+          produtoDescricao: produtoEncontrado.descricao,
+          status: 'escolher_ordem',
+          pedidos: [],
+          ordensPossiveis: ordensComSaldo,
+        });
+        continue;
+      }
+
+      // 4c. Uma ordem só: aloca nela
       let qtdRestante = itemNFe.qCom;
       const pedidosAlocados: AssociacaoResultado['pedidos'] = [];
 
@@ -389,7 +410,8 @@ export default async function handler(
       total: itens.length,
       associados: associacoes.filter(a => a.status === 'associated').length,
       parciais: associacoes.filter(a => a.status === 'partial').length,
-      nao_associados: associacoes.filter(a => a.status === 'not_found').length
+      nao_associados: associacoes.filter(a => a.status === 'not_found').length,
+      escolher_ordem: associacoes.filter(a => a.status === 'escolher_ordem').length
     };
 
     console.log('🤖 [Auto] Resultado:', stats);

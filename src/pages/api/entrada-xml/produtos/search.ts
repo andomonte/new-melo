@@ -11,6 +11,8 @@ interface Produto {
   estoque: number;
   tipo: string;
   localizacao?: string;
+  /** Achado por referência com um caractere a mais ou a menos (outra marca, cadastro diferente). */
+  refParecida?: boolean;
 }
 
 interface ProdutoSearchResponse {
@@ -153,6 +155,7 @@ export default async function handler(
           LOWER(p.descr) LIKE LOWER($${searchParams.length + 1})
           OR LOWER(p.ref) LIKE LOWER($${searchParams.length + 1})
           OR p.codbar LIKE $${searchParams.length + 2}
+          OR p.codprod = TRIM($${searchParams.length + 2})
           OR (${whereConditions})
         )
         ORDER BY
@@ -161,6 +164,8 @@ export default async function handler(
             WHEN p.ref = $${searchParams.length + 2} THEN 1
             -- Prioridade 2: Match EXATO de código de barras
             WHEN p.codbar = $${searchParams.length + 2} THEN 2
+            -- Código interno digitado (ex.: 437197): depois da referência e do código de barras
+            WHEN p.codprod = TRIM($${searchParams.length + 2}) THEN 2
             -- Prioridade 3: Referência começa com o termo (mas não é exato)
             WHEN LOWER(p.ref) LIKE LOWER($${searchParams.length + 1}) THEN 3
             -- Prioridade 4: Descrição contém o termo
@@ -171,6 +176,40 @@ export default async function handler(
           p.descr
         LIMIT 10
       `, [...searchParams, `%${search}%`, search]);
+    }
+
+    // Referência parecida: um caractere a mais ou a menos no código da peça (o mesmo item
+    // cadastrado em outra marca, ex.: "GC0590066 STD" METAL LEVE × "GC059066 STD" MAHLE).
+    // Troca de caractere não entra: "GC0590066" × "GC0590067" são peças diferentes.
+    const termo = search.trim().toUpperCase().split(/\s+/)[0].replace(/[^A-Z0-9]/g, '');
+    if (termo.length >= 6 && /\d/.test(termo)) {
+      const semUm = [...new Set([...termo].map((_, i) => termo.slice(0, i) + termo.slice(i + 1)))];
+      const comUm = [...termo, ''].map((_, i) => `${termo.slice(0, i)}_${termo.slice(i)}`);
+      const jaAchados = result.rows.map((r: any) => String(r.id));
+      const parecidas = await client.query(`
+        SELECT
+          p.codprod as id,
+          p.codprod as referencia,
+          p.ref as ref,
+          p.descr as descricao,
+          p.codbar as codigo_barras,
+          COALESCE(m.descr, 'SEM MARCA') as marca,
+          COALESCE(p.qtest, 0) - COALESCE(p.qtdreservada, 0) as estoque,
+          p.tipo as tipo,
+          COALESCE(p.local, 'MERCADORIA') as localizacao,
+          true as ref_parecida
+        FROM (
+          SELECT p.*, REGEXP_REPLACE(UPPER(SPLIT_PART(TRIM(p.ref), ' ', 1)), '[^A-Z0-9]', '', 'g') AS ref_peca
+          FROM dbprod p
+          WHERE p.ref IS NOT NULL
+        ) p
+        LEFT JOIN dbmarcas m ON p.codmarca = m.codmarca
+        WHERE (p.ref_peca = ANY($1::text[]) OR p.ref_peca LIKE ANY($2::text[]))
+          AND NOT (p.codprod = ANY($3::text[]))
+        ORDER BY p.ref, p.codprod
+        LIMIT 5
+      `, [semUm, comUm, jaAchados]);
+      result = { ...result, rows: [...result.rows, ...parecidas.rows] };
     }
     }
 
@@ -193,7 +232,8 @@ export default async function handler(
       marca: row.marca || 'MARCA NÃO INFORMADA',
       estoque: parseInt(row.estoque || 0),
       tipo: row.tipo || 'PRODUTO',
-      localizacao: row.localizacao || 'NÃO INFORMADO'
+      localizacao: row.localizacao || 'NÃO INFORMADO',
+      ...(row.ref_parecida ? { refParecida: true } : {}),
     }));
 
     console.log(`Encontrados ${produtos.length} produtos para busca: ${search}`);

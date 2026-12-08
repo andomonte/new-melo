@@ -74,9 +74,10 @@ export interface OrdemEncontrada {
     descricao_nfe?: string;  // Descrição do item na NFe
     /**
      * Como o item foi casado. Fortes: 'codigo', 'referencia', 'aprendido' (referência do
-     * fornecedor já associada antes), 'ref_na_descricao', 'preco'. Fraco: 'descricao'.
+     * fornecedor já associada antes), 'ref_na_descricao', 'preco'. Fracos (o usuário confirma):
+     * 'ref_parecida' (um caractere de diferença) e 'descricao'.
      */
-    criterio?: 'codigo' | 'referencia' | 'aprendido' | 'ref_na_descricao' | 'preco' | 'descricao';
+    criterio?: 'codigo' | 'referencia' | 'aprendido' | 'ref_na_descricao' | 'preco' | 'ref_parecida' | 'descricao';
   }>;
   itens_oc?: ItemOC[]; // Todos os itens da OC para exibir no frontend
 }
@@ -165,6 +166,19 @@ const PALAVRAS_GENERICAS = new Set([
 /** Só letras e números, maiúsculo ("K-9825 STD" → "K9825STD"). */
 const compactar = (v: string | null | undefined) =>
   String(v ?? '').toUpperCase().normalize('NFD').replace(/[^A-Z0-9]/g, '');
+
+/**
+ * Referências iguais a menos de UM caractere sobrando ou faltando ("GC059066" × "GC0590066").
+ * Troca de caractere não vale: "GC0590066" × "GC0590067" são peças diferentes.
+ */
+function difereUmCaractere(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) !== 1) return false;
+  const [curta, longa] = a.length < b.length ? [a, b] : [b, a];
+  for (let i = 0; i < longa.length; i++) {
+    if (longa.slice(0, i) + longa.slice(i + 1) === curta) return true;
+  }
+  return false;
+}
 
 /** Números com 3+ dígitos ("PA9889 STD" → ["9889"]). */
 const numerosChave = (v: string | null | undefined) =>
@@ -290,6 +304,28 @@ export function casarItensNFeComOC(
       temSaldo(oc) && mesmoPreco(oc, itemNFe) &&
       numerosChave(oc.ref_fabricante).some((n) => numsNF.has(n) || [...numsNF].some((m) => m.includes(n))));
     if (candidatos.length === 1) registrar(itemNFe, candidatos[0], 'preco');
+  }
+
+  // PASSADA 1d: referência da ordem quase igual à da NF, com um caractere a mais ou a menos
+  // (cadastros de marcas diferentes: "GC059066 STD" MAHLE × "GC0590066 STD" METAL LEVE).
+  // Fraco: só sugestão, o usuário confirma.
+  for (const itemNFe of itensNFe) {
+    if (itensNFeMatcheados.has(itemNFe.nItem)) continue;
+    const termosNF = new Set(
+      [itemNFe.cProd, itemNFe.xProd]
+        .flatMap((t) => String(t || '').split(/[\s\-/]+/))
+        .map(compactar)
+        .filter((t) => t.length >= 6 && /\d/.test(t)),
+    );
+    const candidatos = itensOC.filter((oc) => {
+      if (!temSaldo(oc)) return false;
+      const ref = compactar(String(oc.ref_fabricante || '').split(/[\s/]+/)[0]);
+      if (ref.length < 6 || !/\d/.test(ref)) return false;
+      return [...termosNF].some((t) => difereUmCaractere(t, ref));
+    });
+    if (!candidatos.length) continue;
+    candidatos.sort((a, b) => Number(mesmoPreco(b, itemNFe)) - Number(mesmoPreco(a, itemNFe)));
+    if (candidatos.length === 1 || mesmoPreco(candidatos[0], itemNFe)) registrar(itemNFe, candidatos[0], 'ref_parecida');
   }
 
   // PASSADA 2: Match por similaridade de descrição (APENAS para itens não matcheados)
@@ -805,7 +841,7 @@ export async function buscarSugestoesFornecedor(
     // Mesmo casamento da busca por xPed/infCpl (casarItensNFeComOC); match fraco
     // (só descrição) vale meio ponto no score.
     const itensMatch = casarItensNFeComOC(itensOC, itens, aprendidosFornecedor);
-    const produtosComum = itensMatch.reduce((acc, m) => acc + (m.criterio === 'descricao' ? 0.5 : 1), 0);
+    const produtosComum = itensMatch.reduce((acc, m) => acc + (m.criterio === 'descricao' || m.criterio === 'ref_parecida' ? 0.5 : 1), 0);
 
     // Score baseado em % de produtos comum
     const scoreProdutos = itens.length > 0
