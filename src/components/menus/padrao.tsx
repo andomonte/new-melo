@@ -32,6 +32,7 @@ import {
   FileTextIcon,
   Truck,
   PackageSearch,
+  Repeat,
 } from 'lucide-react';
 import {
   LiaFileInvoiceSolid,
@@ -116,6 +117,7 @@ const HistoricoCompra = lazy(() => import('@/components/corpo/comprador/historic
 const NovaCompra = lazy(() => import('@/components/corpo/comprador/novaCompra'));
 const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoard'));
 const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
+const TransferenciaReferencia = lazy(() => import('@/components/corpo/estoque/TransferenciaReferencia'));
 const EntradasMain = lazy(() => import('@/components/corpo/comprador/Entradas'));
 const EntradaXmlMain = lazy(() => import('@/components/corpo/comprador/EntradaXml'));
 const RecebimentoEntradaPage = lazy(() => import('@/components/corpo/recebimento-entrada'));
@@ -551,6 +553,13 @@ export const menus = [
             href: '/admin/estoque',
             icon: WarehouseIcon,
             corpo: Estoque,
+          },
+          {
+            // Delphi: Estoque › Transferência por Referência (troca o estoque de uma referência para outra).
+            name: 'Transferência por Referência',
+            href: '/estoque/transferencia-referencia',
+            icon: Repeat,
+            corpo: TransferenciaReferencia,
           },
           {
             // Mercadoria que chega das compras: recebe a nota e guarda no endereço.
