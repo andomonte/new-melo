@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
+import { devolverEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * API para editar vendas finalizadas (não faturadas).
@@ -163,15 +164,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [idAnalise, item.codprod, String(qtdOriginal), String(novaQtd)],
         );
 
-        // Liberar reserva da diferença (por armazém)
+        // Devolve ao estoque a diferença (a venda baixou ao ser salva)
         const diff = qtdOriginal - novaQtd;
         if (diff > 0) {
-          await client.query(
-            `UPDATE cad_armazem_produto
-             SET arp_qtest_reservada = GREATEST(COALESCE(arp_qtest_reservada, 0) - $2, 0)
-             WHERE arp_codprod = $1 AND arp_arm_id = $3`,
-            [item.codprod, diff, armId],
-          );
+          await devolverEstoqueVenda(client, { codprod: item.codprod, qtd: diff, arm_id: armId });
         }
       }
     }
@@ -196,14 +192,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [codvenda, codprod],
         );
 
-        // Liberar reserva (por armazém)
+        // Devolve ao estoque (a venda baixou ao ser salva)
         if (qtdDel > 0) {
-          await client.query(
-            `UPDATE cad_armazem_produto
-             SET arp_qtest_reservada = GREATEST(COALESCE(arp_qtest_reservada, 0) - $2, 0)
-             WHERE arp_codprod = $1 AND arp_arm_id = $3`,
-            [codprod, qtdDel, armIdDel],
-          );
+          await devolverEstoqueVenda(client, { codprod, qtd: qtdDel, arm_id: armIdDel });
         }
 
         // Registrar auditoria

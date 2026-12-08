@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * API para cancelar vendas não faturadas.
@@ -11,7 +12,7 @@ import { semAcao } from '@/lib/acessos/exigirAcao';
  * Regras:
  * - Só vendas com status 'N' (não faturada) ou 'B' (bloqueada)
  * - Faturadas (F) e já canceladas (C) não podem ser canceladas
- * - Libera reserva de estoque (arp_qtest_reservada) por armazém
+ * - Devolve o estoque (arp_qtest e dbprod.qtest), baixado quando a venda foi salva
  * - Muda status para 'C' (cancelada)
  * - Registra auditoria em dbanalise_liberacao
  */
@@ -38,7 +39,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // 1. Verificar status da venda
     const vendaResult = await client.query(
-      'SELECT status, codcli, total FROM dbvenda WHERE codvenda = $1',
+      'SELECT status, codcli, total, cancel FROM dbvenda WHERE codvenda = $1 FOR UPDATE',
       [codvenda],
     );
     if (vendaResult.rows.length === 0) {
@@ -46,36 +47,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(404).json({ error: 'Venda não encontrada' });
     }
 
-    const { status, codcli, total } = vendaResult.rows[0];
+    const { status, codcli, total, cancel } = vendaResult.rows[0];
     if (status === 'F') {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Venda já faturada — não pode ser cancelada' });
     }
-    if (status === 'C') {
+    if (status === 'C' || cancel === 'S') {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Venda já está cancelada' });
     }
 
     const user = usuario || 'SISTEMA';
 
-    // 2. Buscar itens para liberar reserva
-    const itens = await client.query(
-      'SELECT codprod, qtd, arm_id FROM dbitvenda WHERE codvenda = $1',
-      [codvenda],
-    );
-
-    // 3. Liberar reserva de estoque por armazém
-    for (const item of itens.rows) {
-      const qtd = Number(item.qtd);
-      if (qtd > 0 && item.arm_id) {
-        await client.query(
-          `UPDATE cad_armazem_produto
-           SET arp_qtest_reservada = GREATEST(COALESCE(arp_qtest_reservada, 0) - $2, 0)
-           WHERE arp_codprod = $1 AND arp_arm_id = $3`,
-          [item.codprod, qtd, item.arm_id],
-        );
-      }
-    }
+    // 2-3. Devolve o estoque que a venda baixou ao ser salva (como VENDAS.Canc_Venda).
+    const qtdItens = await devolverEstoqueDaVenda(client, codvenda);
 
     // 4. Mudar status para cancelada
     await client.query(
@@ -102,7 +87,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     return res.status(200).json({
       ok: true,
-      message: `Venda ${codvenda} cancelada. Estoque reservado liberado (${itens.rows.length} itens).`,
+      message: `Venda ${codvenda} cancelada. Estoque devolvido (${qtdItens} itens).`,
     });
   } catch (error: any) {
     await client.query('ROLLBACK');

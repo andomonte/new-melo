@@ -1303,7 +1303,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
             <AlertDialogHeader>
               <AlertDialogTitle>Não autorizar venda {codvenda}?</AlertDialogTitle>
               <AlertDialogDescription>
-                A venda será <strong>cancelada</strong> e o estoque reservado será <strong>liberado</strong>. Esta ação não pode ser desfeita.
+                A venda será <strong>cancelada</strong> e o estoque será <strong>devolvido</strong>. Esta ação não pode ser desfeita.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

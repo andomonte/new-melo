@@ -8,7 +8,7 @@ import { getPgPoolFilial } from '@/lib/pg';
  * na ordem inversa e numa única transação. Usado quando a emissão da NF-e falha
  * (decisão do usuário: falhou → desfaz tudo).
  *
- * Desfaz: estoque (cad_armazem_produto + dbprod) → dbprazo_pagamento → dbreceb →
+ * Desfaz: dbprazo_pagamento → dbreceb →
  * dbprodfat → dbfat_nfe (linhas rejeitadas) → fatura_venda → dbvenda status volta 'N'
  * → dbfatura.
  *
@@ -43,30 +43,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
     const vendas: string[] = vendasR.rows.map((r) => r.codvenda);
 
-    // 1) restaura estoque de cada item das vendas (inverso da baixa do salvar.ts)
-    for (const codvenda of vendas) {
-      const itens = await client.query(
-        `SELECT codprod, qtd, arm_id FROM dbitvenda WHERE codvenda = $1`,
-        [codvenda],
-      );
-      for (const it of itens.rows) {
-        const qtd = parseFloat(it.qtd) || 0;
-        if (qtd <= 0 || !it.codprod) continue;
-        if (it.arm_id) {
-          await client.query(
-            `UPDATE cad_armazem_produto
-                SET arp_qtest = COALESCE(arp_qtest,0) + $1,
-                    arp_qtest_reservada = COALESCE(arp_qtest_reservada,0) + $1
-              WHERE arp_codprod = $2 AND arp_arm_id = $3`,
-            [qtd, it.codprod, it.arm_id],
-          );
-        }
-        await client.query(
-          `UPDATE dbprod SET qtest = COALESCE(qtest,0) + $1 WHERE codprod = $2`,
-          [qtd, it.codprod],
-        );
-      }
-    }
+    // 1) estoque: nada a desfazer — o faturamento não baixa estoque (a baixa é feita
+    //    quando a venda é salva, e a venda volta para pré-venda valendo).
 
     // 2) cobrança: parcelas + títulos
     if (vendas.length > 0) {
@@ -98,7 +76,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       codfat,
       vendas,
       titulos_removidos: delReceb.rowCount,
-      mensagem: 'Fatura desfeita (estoque, cobrança, itens e status da venda revertidos).',
+      mensagem: 'Fatura desfeita (cobrança, itens e status da venda revertidos).',
     });
   } catch (error: any) {
     await client.query('ROLLBACK').catch(() => {});

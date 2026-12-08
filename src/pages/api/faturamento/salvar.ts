@@ -661,66 +661,15 @@ export default async function handler(
         `🧾 DBPRODFAT (recalc PG ${movFat}/${opFat}): ${qtdItens} item(ns) da venda ${codvenda} na fatura ${novoCodfat}`,
       );
 
-      // ===== BAIXA DE ESTOQUE =====
-      // Buscar itens da venda para fazer a baixa de estoque
-      const itensVenda = await client.query(
-        `SELECT codprod, qtd, arm_id FROM dbitvenda WHERE codvenda = $1`,
-        [codvenda],
-      );
-
-      console.log(`📦 Processando baixa de estoque para ${itensVenda.rows.length} itens da venda ${codvenda}`);
-
-      for (const item of itensVenda.rows) {
-        const { codprod, qtd, arm_id } = item;
-        const quantidade = parseFloat(qtd) || 0;
-
-        if (quantidade <= 0 || !codprod) {
-          console.log(`⚠️ Item ignorado (sem quantidade ou codprod): codprod=${codprod}, qtd=${quantidade}`);
-          continue;
-        }
-
-        // 1. Atualizar cad_armazem_produto: subtrair de arp_qtest e arp_qtest_reservada
-        if (arm_id) {
-          const updateArmazem = await client.query(
-            `UPDATE cad_armazem_produto
-             SET arp_qtest = GREATEST(0, COALESCE(arp_qtest, 0) - $1),
-                 arp_qtest_reservada = GREATEST(0, COALESCE(arp_qtest_reservada, 0) - $1)
-             WHERE arp_codprod = $2 AND arp_arm_id = $3
-             RETURNING arp_qtest, arp_qtest_reservada`,
-            [quantidade, codprod, arm_id],
-          );
-
-          if (updateArmazem.rowCount && updateArmazem.rowCount > 0) {
-            console.log(`✅ Estoque armazém atualizado: codprod=${codprod}, arm_id=${arm_id}, qtd=${quantidade}, novo_qtest=${updateArmazem.rows[0]?.arp_qtest}`);
-          } else {
-            console.log(`⚠️ Registro não encontrado em cad_armazem_produto: codprod=${codprod}, arm_id=${arm_id}`);
-          }
-        }
-
-        // 2. Atualizar dbprod: subtrair de qtest (estoque total)
-        const updateProd = await client.query(
-          `UPDATE dbprod
-           SET qtest = GREATEST(0, COALESCE(qtest, 0) - $1)
-           WHERE codprod = $2
-           RETURNING qtest`,
-          [quantidade, codprod],
-        );
-
-        if (updateProd.rowCount && updateProd.rowCount > 0) {
-          console.log(`✅ Estoque produto atualizado: codprod=${codprod}, qtd=${quantidade}, novo_qtest=${updateProd.rows[0]?.qtest}`);
-        } else {
-          console.log(`⚠️ Produto não encontrado em dbprod: codprod=${codprod}`);
-        }
-      }
-
-      console.log(`📦 Baixa de estoque concluída para venda ${codvenda}`);
+      // ESTOQUE: o faturamento não mexe no estoque (igual ao Delphi — FATURAMENTOS não baixa).
+      // A baixa acontece ao salvar a venda (finalizarVenda → src/lib/vendas/estoqueVenda.ts).
     }
 
     // cfop1/cfop2 do cabeçalho = CFOPs dos itens recalculados (Delphi: CarregarTotalProd).
     await gravarCfopsCabecalho(client, novoCodfat, fatFag);
 
     // ===== COBRANÇA NA MESMA TRANSAÇÃO (atomicidade fatura + cobrança) =====
-    // Fiel ao GERAR_FATURA do Delphi: fatura, baixa de estoque e cobrança são UMA
+    // Fiel ao GERAR_FATURA do Delphi: fatura e cobrança são UMA
     // unidade. Se a cobrança falhar aqui, o catch abaixo faz ROLLBACK de tudo — não
     // sobra fatura órfã (o bug de antes, quando a cobrança era uma 2ª chamada HTTP).
     if (cobranca === 'S' && cobranca_dados) {

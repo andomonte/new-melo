@@ -33,6 +33,7 @@ import {
   Truck,
   PackageSearch,
   Repeat,
+  Store,
 } from 'lucide-react';
 import {
   LiaFileInvoiceSolid,
@@ -118,6 +119,7 @@ const NovaCompra = lazy(() => import('@/components/corpo/comprador/novaCompra'))
 const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoard'));
 const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
 const TransferenciaReferencia = lazy(() => import('@/components/corpo/estoque/TransferenciaReferencia'));
+const VendaBalcao = lazy(() => import('@/components/corpo/vendas/vendaBalcao'));
 const EntradasMain = lazy(() => import('@/components/corpo/comprador/Entradas'));
 const EntradaXmlMain = lazy(() => import('@/components/corpo/comprador/EntradaXml'));
 const RecebimentoEntradaPage = lazy(() => import('@/components/corpo/recebimento-entrada'));
@@ -466,6 +468,13 @@ export const menus = [
             href: '/vendas/garantias',
             icon: ShieldIcon,
             corpo: GarantiasPage,
+          },
+          {
+            // Delphi: Operação de venda > Venda Balcão (pré-pedido → FAG + NFC-e do 99999 BALCAO)
+            name: 'Venda Balcão',
+            href: '/vendas/venda-balcao',
+            icon: Store,
+            corpo: VendaBalcao,
           },
           // Removido do menu: "Locais de Peças" (dblocal) — tela solta/legada,
           // só dado de teste (1 registro por schema) e não referenciada em nenhum

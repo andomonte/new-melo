@@ -2153,7 +2153,7 @@ const VendasPage = () => {
               <AlertDialogTitle>Cancelar venda {codvendaCancelar}?</AlertDialogTitle>
               <AlertDialogDescription>
                 <div className="space-y-2">
-                  <p>A venda será <strong>cancelada permanentemente</strong> e o estoque reservado será <strong>liberado</strong>.</p>
+                  <p>A venda será <strong>cancelada permanentemente</strong> e o estoque será <strong>devolvido</strong>.</p>
                   <p className="text-red-600 font-semibold">Esta ação não pode ser desfeita.</p>
                 </div>
               </AlertDialogDescription>

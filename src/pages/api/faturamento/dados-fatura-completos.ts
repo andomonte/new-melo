@@ -176,7 +176,44 @@ export default async function handler(
     `;
 
     console.log('🔍 Buscando dados completos para fatura:', codfat);
-    const { rows } = await client.query(query, [codfat]);
+    let { rows } = await client.query(query, [codfat]);
+
+    // Fatura de DOCUMENTO INTERNO (tipodoc 'I': Venda Balcão, transferência por referência):
+    // não tem venda ligada — os itens e impostos vêm da própria dbprodfat.
+    if (rows.length === 0) {
+      let queryDI = query;
+      const trocas: [string, string][] = [
+        [
+          `JOIN fatura_venda fv ON fv.codfat = f.codfat
+      JOIN dbvenda v ON v.codvenda = fv.codvenda
+      JOIN dbitvenda i ON i.codvenda = v.codvenda`,
+          `JOIN dbprodfat i ON i.codfat = f.codfat
+      LEFT JOIN dbvenda v ON false`,
+        ],
+        ['i.qtd,', 'i.qtde AS qtd,'],
+        ['i.demanda,', 'NULL AS demanda,'],
+        ['i.comissao,', 'NULL AS comissao,'],
+        ['i.origemcom,', 'NULL AS origemcom,'],
+        ['i.codoperador,', 'NULL AS codoperador,'],
+        ['i.codvend AS item_codvend', 'NULL AS item_codvend'],
+        ['DISTINCT ON (i.codvenda, i.nritem, i.codprod)', 'DISTINCT ON (i.nroitemnfe, i.nritem, i.codprod)'],
+        ['ORDER BY i.codvenda, i.nritem, i.codprod', 'ORDER BY i.nroitemnfe, i.nritem, i.codprod'],
+      ];
+      let ok = true;
+      for (const [de, para] of trocas) {
+        if (!queryDI.includes(de)) ok = false;
+        queryDI = queryDI.replace(de, para);
+      }
+      if (ok) {
+        const di = await client.query(
+          `SELECT 1 FROM dbfatura WHERE codfat = $1 AND tipodoc = 'I'`,
+          [codfat],
+        );
+        if (di.rows.length) rows = (await client.query(queryDI, [codfat])).rows;
+      } else {
+        console.warn('⚠️ dados-fatura-completos: consulta de documento interno não montada (query mudou)');
+      }
+    }
 
     if (rows.length === 0) {
       return res.status(404).json({

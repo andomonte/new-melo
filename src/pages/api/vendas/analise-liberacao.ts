@@ -4,6 +4,7 @@ import { parseCookies } from 'nookies';
 import { historicoDescontos } from '@/lib/vendas/historicoDescontos';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
+import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * API para análise completa de uma venda bloqueada para liberação
@@ -171,21 +172,8 @@ export default async function handler(
           }
         } catch (e: any) { /* não bloqueia */ }
       } else if (resultado === 'NAO_AUTORIZADA') {
-        // Cancelar venda e liberar estoque reservado (por armazém)
-        const itens = await client.query(
-          'SELECT codprod, qtd, arm_id FROM dbitvenda WHERE codvenda = $1',
-          [codvenda],
-        );
-        for (const item of itens.rows) {
-          if (Number(item.qtd) > 0 && item.arm_id) {
-            await client.query(
-              `UPDATE cad_armazem_produto
-               SET arp_qtest_reservada = GREATEST(COALESCE(arp_qtest_reservada, 0) - $2, 0)
-               WHERE arp_codprod = $1 AND arp_arm_id = $3`,
-              [item.codprod, Number(item.qtd), item.arm_id],
-            );
-          }
-        }
+        // Cancelar venda e devolver o estoque (baixado quando a venda foi salva)
+        await devolverEstoqueDaVenda(client, codvenda);
         await client.query(
           "UPDATE dbvenda SET status = 'C' WHERE codvenda = $1",
           [codvenda],

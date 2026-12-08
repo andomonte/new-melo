@@ -6,6 +6,7 @@ import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
 import { consumirCredito, formaIsentaCredito } from '@/lib/vendas/creditoTemporario';
 import { marcarUtilizada } from '@/lib/vendas/solicitacaoCredito';
+import { baixarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 import type { PermissaoPreco } from '@/lib/vendas/regraPreco';
 import {
   conferirPrecosVenda,
@@ -597,26 +598,10 @@ async function insertPgItensAndStock(
         `Item inválido (codprod/qtd/prunit/arm_id obrigatórios).`,
       );
 
-    // RESERVA DE ESTOQUE: Ao finalizar a venda, apenas reservamos o estoque
-    // incrementando arp_qtest_reservada. O estoque físico (arp_qtest) só será
-    // decrementado no momento do faturamento.
-    // Disponível = arp_qtest - arp_qtest_reservada
-    const updArm = await client.query(
-      `UPDATE cad_armazem_produto
-        SET arp_qtest_reservada = COALESCE(arp_qtest_reservada, 0) + $1
-        WHERE arp_codprod = $2 AND arp_arm_id = $3
-        AND (COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0)) >= $1`,
-      [it.qtd, it.codprod, it.arm_id],
-    );
-    if (updArm.rowCount !== 1)
-      throw new Error(
-        `ESTOQUE INSUFICIENTE - REF: ${it.ref ?? it.codprod} | ARMAZEM: ${
-          it.arm_id
-        }`,
-      );
-
-    // NOTA: Não atualizamos dbprod.qtest aqui porque estamos apenas reservando.
-    // O estoque total só será decrementado no faturamento.
+    // BAIXA DE ESTOQUE ao salvar a venda, como VENDAS.SALVAR_VENDA do Delphi: confere o
+    // disponível (arp_qtest - arp_qtest_reservada) e tira de arp_qtest e dbprod.qtest.
+    // O faturamento não mexe mais no estoque (ver src/lib/vendas/estoqueVenda.ts).
+    await baixarEstoqueVenda(client, it);
 
     const p = await client.query(
       `SELECT descr, ref, prcompra, prmedio, dolar, txdolarcompra FROM dbprod WHERE codprod = $1`,
