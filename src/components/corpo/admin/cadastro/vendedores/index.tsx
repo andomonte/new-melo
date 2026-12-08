@@ -15,6 +15,7 @@ import Editar from './modalEditar';
 import { GoPencil } from 'react-icons/go';
 import { PlusIcon, CircleChevronDown, Ban, CheckCircle2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 
 const CLASSE_INATIVO = '001'; // classe que marca o vendedor como inativo (Delphi)
@@ -518,7 +519,7 @@ const VendedoresPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[vendedor.codvend] = el;
+                  dropdownRefs.current[vendedor.codvend] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5 focus:outline-none"

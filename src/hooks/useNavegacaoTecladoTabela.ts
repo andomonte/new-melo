@@ -21,6 +21,12 @@ export const CLASSE_LINHA_ATIVA = 'linha-tabela-ativa';
 export interface AtalhoTabela<T> {
   key: string;
   ctrl?: boolean;
+  /**
+   * Se true, exige Alt junto (ex.: Ctrl+Alt+C). Se false/omitido, exige Alt solto.
+   * Com Alt a tecla é comparada pelo `e.code` (KeyC, KeyT...), porque no Windows
+   * Ctrl+Alt vira AltGr e o `e.key` muda de caractere.
+   */
+  alt?: boolean;
   precisaLinha?: boolean;
   handler: (row: T | undefined, index: number) => void;
 }
@@ -143,7 +149,11 @@ export function useNavegacaoTecladoTabela<T>({
 
       for (const at of atalhosRef.current) {
         const ctrlOk = at.ctrl ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey;
-        if (e.key.toLowerCase() !== at.key.toLowerCase() || !ctrlOk) continue;
+        const altOk = at.alt ? e.altKey : !e.altKey;
+        const teclaOk = at.alt
+          ? at.key.length === 1 && e.code === `Key${at.key.toUpperCase()}`
+          : e.key.toLowerCase() === at.key.toLowerCase();
+        if (!teclaOk || !ctrlOk || !altOk) continue;
         const precisaLinha = at.precisaLinha !== false;
         if (precisaLinha && !linhaValida) continue;
         e.preventDefault();

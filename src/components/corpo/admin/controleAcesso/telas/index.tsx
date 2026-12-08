@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import CadastrarTelaModal from './modalCadastrarTela'; // Renomeado
 import EditarTelaModal from './modalEditarTela'; // Renomeado
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 import type { Permissao } from '@/data/Permissoes/permissao';
@@ -382,7 +383,7 @@ const TelasPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[tela.CODIGO_TELA] = el;
+                  dropdownRefs.current[tela.CODIGO_TELA] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

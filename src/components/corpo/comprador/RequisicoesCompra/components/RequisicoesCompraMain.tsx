@@ -19,6 +19,7 @@ import { RequisitionItemsManager } from './RequisitionItemsManager';
 import { BudgetModal } from './BudgetModal';
 import { HistoricoModal } from './HistoricoModal';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import api from '@/components/services/api';
 import { AuthContext } from '@/contexts/authContexts';
 import { useToast } from '@/hooks/use-toast';
@@ -889,7 +890,7 @@ export const RequisicoesCompraMain: React.FC<RequisicoesCompraMainProps> = ({
               key={`portal-dropdown-${item.id}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[item.id] = el;
+                  dropdownRefs.current[item.id] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

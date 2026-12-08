@@ -13,6 +13,7 @@ import { useToast } from '@/hooks/use-toast';
 import Cadastrar from './modalCadastrar';
 import Editar from './modalEditar';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 
@@ -419,7 +420,7 @@ const ClientesPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[filial.codigo_filial] = el;
+                  dropdownRefs.current[filial.codigo_filial] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

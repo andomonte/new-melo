@@ -21,6 +21,7 @@ import CadastrarDadosEmpresaModal from './modalCadastrarDadosEmpresa';
 import EditarDadosEmpresaModal from './modalEditarDadosEmpresa';
 
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 
@@ -486,7 +487,7 @@ const DadosEmpresaPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[empresaItem.cgc] = el;
+                  dropdownRefs.current[empresaItem.cgc] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

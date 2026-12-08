@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ChangeEvent, KeyboardEvent } from 'react';
 import { CircleChevronDown, Eye, Edit3, Trash2, FileText } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import DataTableFiltroV3 from '@/components/common/DataTableFiltroV3';
 import { EntradaDTO, EntradasMeta } from '../types';
 import { formatCurrency, formatDate, getStatusLabel, getStatusColor } from '../utils/formatters';
@@ -167,7 +168,7 @@ export const EntradasTable: React.FC<EntradasTableProps> = ({
               key={`portal-dropdown-${entrada.id}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[entrada.id] = el;
+                  dropdownRefs.current[entrada.id] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 border border-gray-200 dark:border-gray-600"

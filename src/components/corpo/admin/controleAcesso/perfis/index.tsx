@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import CadastrarPerfil from './modalCadastrarPerfil';
 import EditarPerfil from './modalEditarPerfil';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
 import Carregamento from '@/utils/carregamento';
 import { AuthContext } from '@/contexts/authContexts';
@@ -410,7 +411,7 @@ const PerfisPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[perfil.login_perfil_name] = el;
+                  dropdownRefs.current[perfil.login_perfil_name] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

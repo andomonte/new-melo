@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useContext, useMemo } from 'react';
 import SelectPadrao from '@/components/common/SelectPadrao';
 import { Upload, Package, CircleChevronDown, Eye, Settings, Trash2, DollarSign, Play, Filter, History, Unlock, RotateCcw, Undo2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { Button } from '@/components/ui/button';
 import { usePermissions } from '@/hooks/usePermissions';
 import { AuthContext } from '@/contexts/authContexts';
@@ -1017,7 +1018,7 @@ export const NFeMain: React.FC = () => {
             key={`portal-dropdown-${nfe.id}`}
             ref={(el) => {
               if (el) {
-                dropdownRefs.current[nfe.id] = el;
+                dropdownRefs.current[nfe.id] = el; ajustarMenuNaTela(el);
               }
             }}
             className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

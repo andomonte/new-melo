@@ -21,6 +21,7 @@ import { useToast } from '@/hooks/use-toast';
 import Cadastrar from './modalCadastrar';
 import Editar from './modalEditar';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 
@@ -502,7 +503,7 @@ const MarcasPage = () => {
               <div
                 ref={(el) => {
                   if (el) {
-                    dropdownRefs.current[marcaItem.codmarca] = el;
+                    dropdownRefs.current[marcaItem.codmarca] = el; ajustarMenuNaTela(el);
                   }
                 }}
                 className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

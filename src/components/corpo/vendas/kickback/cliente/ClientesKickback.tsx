@@ -6,6 +6,7 @@ import React, {
   useCallback,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { useDebouncedCallback } from 'use-debounce';
 import { CircleChevronDown, PlusIcon, Trash2, Upload } from 'lucide-react';
 
@@ -359,7 +360,7 @@ const ClientesKickbackPage = () => {
           createPortal(
             <div
               ref={(el) => {
-                if (el) dropdownRefs.current[cliente.codcli] = el;
+                if (el) dropdownRefs.current[cliente.codcli] = el; ajustarMenuNaTela(el);
               }}
               className="absolute bg-white dark:bg-slate-800 rounded-md shadow-lg border dark:border-slate-700 py-1 z-10"
               style={{

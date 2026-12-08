@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import CadastrarPromocaoModal from './modalCadastrarPromocao';
 import EditarPromocaoModal from './modalEditarPromocao';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 import ModalVerItensPromocao from './ModalVerItensPromocao';
@@ -673,7 +674,7 @@ const PromocoesPage = () => {
               createPortal(
                 <div
                   ref={(el) => {
-                    if (el) dropdownRefs.current[promocaoItem.id_promocao] = el;
+                    if (el) dropdownRefs.current[promocaoItem.id_promocao] = el; ajustarMenuNaTela(el);
                   }}
                   className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5"
                   style={{

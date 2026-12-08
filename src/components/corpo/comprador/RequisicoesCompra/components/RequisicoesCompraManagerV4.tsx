@@ -6,6 +6,7 @@ import { colunasDbRequisicao } from '../colunasDbRequisicao';
 import DataTableFiltroV3 from '@/components/common/DataTableFiltroV3';
 import { PlusIcon, CircleChevronDown, Package, Send, CheckCircle, XCircle, Eye, Edit3, Trash2, Ban, FileDown, DollarSign, Calendar, Truck, Replace, Archive, Download, CheckSquare, Settings, FileSpreadsheet } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import api from '@/components/services/api';
 import { AuthContext } from '@/contexts/authContexts';
 import { RequisitionItemsManager } from './RequisitionItemsManagerV3';
@@ -352,7 +353,7 @@ export default function RequisicoesCompraManagerV4({
               key={`portal-dropdown-${item.id}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[item.id] = el;
+                  dropdownRefs.current[item.id] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

@@ -4,12 +4,14 @@ import React, {
   useState,
   useContext,
   useCallback,
+  useMemo,
 } from 'react';
 import { Produtos, getProdutos } from '@/data/produtos/produtos';
 import { obterNomeAmigavel } from '@/utils/mapeamentoColunas';
 import { useDebouncedCallback } from 'use-debounce';
 import DataTable from '@/components/common/DataTablePadrao';
-import { useNavegacaoTecladoTabela, CLASSE_LINHA_ATIVA } from '@/hooks/useNavegacaoTecladoTabela';
+import { useNavegacaoTecladoTabela, CLASSE_LINHA_ATIVA, type AtalhoTabela } from '@/hooks/useNavegacaoTecladoTabela';
+import { useRouter } from 'next/router';
 import { DefaultButton } from '@/components/common/Buttons';
 import SelectInput from '@/components/common/SelectPadrao';
 import { useToast } from '@/hooks/use-toast';
@@ -17,7 +19,7 @@ import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import CadastrarProduto from './modalCadastrar';
 import EditarProduto from './modalEditar';
 import { ProdutoZoomModal } from './ProdutoZoomModal';
-import { ProdutoDetalheExpandido } from './ProdutoDetalheExpandido';
+import { EstoqueArmazemModal } from './EstoqueArmazemModal';
 import { CopiarProdutoModal } from './CopiarProdutoModal';
 import { AlteracaoMassaModal } from './AlteracaoMassaModal';
 import { AlterarCamposListaModal } from './AlterarCamposListaModal';
@@ -48,14 +50,24 @@ import {
   Ban,
   RotateCcw,
   Percent,
+  Factory,
+  PackageOpen,
+  UserRound,
+  Lock,
+  Clock,
+  UserSearch,
+  Warehouse,
 } from 'lucide-react';
+import { ConsultaProdutoModal, type TipoConsultaProduto } from './ConsultaProdutoModal';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu';
 
 // ========================================
@@ -202,6 +214,10 @@ const ProdutosPage = () => {
   const [isDemandaOpen, setIsDemandaOpen] = useState(false);
   const [produtoToDemanda, setProdutoToDemanda] = useState<any>(null);
   const [isExtratoOpen, setIsExtratoOpen] = useState(false);
+  // Consultas do menu do Delphi (Pedidos na Fábrica, Entradas, Saídas, Reservas, Pendências)
+  const [consultaTipo, setConsultaTipo] = useState<TipoConsultaProduto | null>(null);
+  const [produtoConsulta, setProdutoConsulta] = useState<any>(null);
+  const [produtoEstoque, setProdutoEstoque] = useState<any>(null);
   const [produtoToExtrato, setProdutoToExtrato] = useState<any>(null);
   const [isEquivalentesOpen, setIsEquivalentesOpen] = useState(false);
   const [produtoToEquivalentes, setProdutoToEquivalentes] = useState<any>(null);
@@ -243,6 +259,7 @@ const ProdutosPage = () => {
     message: 'Deseja realmente continuar?',
   });
   const { user } = useContext(AuthContext) as AuthContextProps;
+  const router = useRouter();
 
   // Permissões
   const [userPermissions, setUserPermissions] = useState<UserPermissions>({
@@ -867,6 +884,12 @@ const ProdutosPage = () => {
     closeAllDropdowns();
   };
 
+  const abrirConsulta = (tipo: TipoConsultaProduto, produto: any) => {
+    setProdutoConsulta(produto ?? null);
+    setConsultaTipo(tipo);
+    closeAllDropdowns();
+  };
+
   /**
    * Extrato de Item
    */
@@ -1195,24 +1218,84 @@ const ProdutosPage = () => {
     isAnaliseMargemOpen ||
     isDemandaOpen ||
     isExtratoOpen ||
+    consultaTipo !== null ||
+    produtoEstoque !== null ||
     isEquivalentesOpen ||
     isRelacionadosOpen;
 
+  // ===== Atalhos do Delphi =====
+  // Ctrl+N e Ctrl+T são reservados pelo navegador (nova janela/aba): não chegam
+  // à página. Para eles há alternativas Alt+N e Alt+T.
+  const [limparFiltrosToken, setLimparFiltrosToken] = useState(0);
+  const focarCampo = (seletor: string) => {
+    const el = document.querySelector<HTMLInputElement>(seletor);
+    if (el) {
+      el.focus();
+      el.select?.();
+    }
+  };
+  // Ações que trabalham sobre a seleção: sem nenhum marcado, usa a linha atual.
+  const abrirComSelecao = (row: any, abrir: () => void) => {
+    if (selectedProducts.size === 0) {
+      if (!row?.codprod) return;
+      setSelectedProducts(new Set([String(row.codprod)]));
+    }
+    abrir();
+  };
+  const atalhosProdutos: AtalhoTabela<any>[] = [
+    // Localiza Referência
+    { key: 'l', ctrl: true, precisaLinha: false, handler: () => focarCampo('input[placeholder="Digite pelo menos 3 caracteres para buscar..."]') },
+    // Filtro / Desfazer filtro
+    { key: 'f', ctrl: true, precisaLinha: false, handler: () => focarCampo('input[placeholder^="Filtrar "]') },
+    { key: 'e', ctrl: true, precisaLinha: false, handler: () => setLimparFiltrosToken((t) => t + 1) },
+    { key: 'z', ctrl: true, handler: (row) => row && handleZoom(row) },
+    { key: 'd', ctrl: true, handler: (row) => row && handleDemanda(row) },
+    { key: 'b', ctrl: true, handler: (row) => row && abrirConsulta('pedidos-fabrica', row) },
+    { key: 's', ctrl: true, handler: (row) => row && abrirConsulta('saidas-cliente', row) },
+    { key: 'r', ctrl: true, handler: (row) => row && abrirConsulta('reservas', row) },
+    // Entradas do Produto: Ctrl+N (Delphi) — o navegador não deixa; Alt+N funciona
+    { key: 'n', ctrl: true, handler: (row) => row && abrirConsulta('entradas', row) },
+    { key: 'n', alt: true, handler: (row) => row && abrirConsulta('entradas', row) },
+    // Promoção e Informativos ficam em outras telas do web
+    { key: 'p', ctrl: true, precisaLinha: false, handler: () => router.push('/vendas/promocoes') },
+    { key: 'i', ctrl: true, precisaLinha: false, handler: () => router.push('/admin/cadastros/informativos') },
+    ...(userPermissions.editar
+      ? ([
+          { key: 'm', ctrl: true, handler: (row) => { if (row?.codprod) abrirAnaliseMargem([String(row.codprod)]); } },
+          // Alterar Campo: Ctrl+T (Delphi) — o navegador não deixa; Alt+T funciona
+          { key: 't', ctrl: true, handler: (row) => abrirComSelecao(row, () => setIsAlteracaoMassaOpen(true)) },
+          { key: 't', alt: true, handler: (row) => abrirComSelecao(row, () => setIsAlteracaoMassaOpen(true)) },
+          { key: 't', ctrl: true, alt: true, handler: (row) => abrirComSelecao(row, () => setIsCamposListaOpen(true)) },
+          { key: 'c', ctrl: true, alt: true, precisaLinha: false, handler: () => setIsAtualizarCustoOpen(true) },
+          { key: 'r', ctrl: true, alt: true, handler: (row) => row && handleSubstituir(row) },
+        ] as AtalhoTabela<any>[])
+      : []),
+  ];
+
+  // As setas seguem a ordem EXIBIDA na grade (que pode estar ordenada por coluna),
+  // não a ordem em que a API devolveu — senão a seleção "pula" linhas.
+  const produtosNaOrdem = useMemo(() => {
+    const lista = produtos.data || [];
+    if (ordemNavCodprods.length === 0) return lista;
+    const porCod = new Map(lista.map((p: any) => [String(p.codprod), p]));
+    const ordenados = ordemNavCodprods.map((c) => porCod.get(String(c))).filter(Boolean);
+    // Ordem defasada (lista acabou de mudar): usa a da API até a grade reportar.
+    return ordenados.length === ordemNavCodprods.length ? ordenados : lista;
+  }, [produtos.data, ordemNavCodprods]);
+
   const { linhaSelecionada, setLinhaSelecionada } =
     useNavegacaoTecladoTabela<any>({
-      data: produtos.data,
+      data: produtosNaOrdem,
       ativo: !algumModalProdutoAberto,
       onEnter: (row) => {
         if (row?.codprod) abrirEdicaoComNav(row.codprod);
       },
-      // Ctrl+M (como no Delphi): Análise de Margem / tela de preço do produto da linha.
-      atalhos: userPermissions.editar
-        ? [{ key: 'm', ctrl: true, handler: (row) => { if (row?.codprod) abrirAnaliseMargem([String(row.codprod)]); } }]
-        : [],
+      // Mesmos atalhos do menu do botão direito do Delphi (UNIPRODUTO).
+      atalhos: atalhosProdutos,
     });
 
   const codprodSelecionado =
-    linhaSelecionada >= 0 ? produtos.data?.[linhaSelecionada]?.codprod : undefined;
+    linhaSelecionada >= 0 ? produtosNaOrdem[linhaSelecionada]?.codprod : undefined;
 
   // ========================================
   // EFFECTS
@@ -1381,7 +1464,7 @@ const ProdutosPage = () => {
               createPortal(
                 <div
                   ref={(el) => {
-                    if (el) dropdownRefs.current[produto.codprod] = el;
+                    if (el) dropdownRefs.current[produto.codprod] = el; ajustarMenuNaTela(el);
                   }}
                   className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5 focus:outline-none"
                   style={{
@@ -1403,7 +1486,7 @@ const ProdutosPage = () => {
                         className="mr-2 text-gray-400 dark:text-gray-500"
                         size={16}
                       />
-                      ZOOM (Inspeção)
+                      ZOOM (Ctrl+Z)
                     </button>
 
                     {/* Editar */}
@@ -1454,7 +1537,7 @@ const ProdutosPage = () => {
                         className="mr-2 text-gray-400 dark:text-gray-500"
                         size={16}
                       />
-                      Demanda
+                      Demanda (Ctrl+D)
                     </button>
 
                     {/* Extrato de Item */}
@@ -1468,6 +1551,69 @@ const ProdutosPage = () => {
                         size={16}
                       />
                       Extrato de Item
+                    </button>
+
+                    {/* Estoque por Armazém (antes ficava no expandir da linha) */}
+                    <button
+                      onClick={() => {
+                        setProdutoEstoque(produto);
+                        closeAllDropdowns();
+                      }}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Estoque do produto em cada armazém"
+                    >
+                      <Warehouse className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Estoque por Armazém
+                    </button>
+
+                    {/* Consultas do menu do Delphi */}
+                    <button
+                      onClick={() => abrirConsulta('pedidos-fabrica', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Ordens de compra em aberto para o produto"
+                    >
+                      <Factory className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Pedidos na Fábrica (Ctrl+B)
+                    </button>
+                    <button
+                      onClick={() => abrirConsulta('entradas', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Entradas do produto no período (Ctrl+N no Delphi)"
+                    >
+                      <PackageOpen className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Entradas do Produto (Alt+N)
+                    </button>
+                    <button
+                      onClick={() => abrirConsulta('saidas-cliente', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Vendas/notas do produto para um cliente"
+                    >
+                      <UserRound className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Saída para Cliente (Ctrl+S)
+                    </button>
+                    <button
+                      onClick={() => abrirConsulta('reservas', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Quantidade reservada por armazém"
+                    >
+                      <Lock className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Reservas (Ctrl+R)
+                    </button>
+                    <button
+                      onClick={() => abrirConsulta('pendencias-produto', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Clientes com pendência deste produto"
+                    >
+                      <Clock className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Pendências do Produto
+                    </button>
+                    <button
+                      onClick={() => abrirConsulta('pendencias-cliente', produto)}
+                      className="flex items-center px-4 py-2 text-sm text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-slate-700 w-full text-left"
+                      title="Produtos pendentes de um cliente"
+                    >
+                      <UserSearch className="mr-2 text-gray-400 dark:text-gray-500" size={16} />
+                      Pendências de Cliente
                     </button>
 
                     {/* Produtos Equivalentes */}
@@ -1507,7 +1653,7 @@ const ProdutosPage = () => {
                           className="mr-2 text-gray-400 dark:text-gray-500"
                           size={16}
                         />
-                        Substituir Produto
+                        Substituir Produto (Ctrl+Alt+R)
                       </button>
                     )}
 
@@ -1650,9 +1796,6 @@ const ProdutosPage = () => {
           rows={rows || []}
           semColunaDeAcaoPadrao={true}
           nonsortableColumns={['Ações', 'selecionar']}
-          expandableRowRender={(row) => (
-            <ProdutoDetalheExpandido produto={(row as any).__produto} />
-          )}
           rowClassName={(row) =>
             codprodSelecionado && (row as any).__codprod === codprodSelecionado
               ? `bg-blue-100 dark:bg-blue-900/50 ${CLASSE_LINHA_ATIVA}`
@@ -1660,9 +1803,9 @@ const ProdutosPage = () => {
           }
           onRowClick={(row) =>
             setLinhaSelecionada(
-              produtos.data?.findIndex(
+              produtosNaOrdem.findIndex(
                 (p: any) => p.codprod === (row as any).__codprod,
-              ) ?? -1,
+              ),
             )
           }
           onOrderedRowsChange={(ordered) => {
@@ -1704,6 +1847,7 @@ const ProdutosPage = () => {
             </div>
           ) : 'Nenhum produto encontrado'}
           colunasFiltro={colunasDbProd}
+          limparFiltrosColunaToken={limparFiltrosToken}
           onExportarExcel={handleExportarExcel}
           onExportarPDF={handleExportarPDF}
           onColunasVisiveisChange={setColunasExportacao}
@@ -1767,6 +1911,7 @@ const ProdutosPage = () => {
                 <DropdownMenuItem onClick={handleAlteracaoMassa}>
                   <Edit3 className="mr-2 size-4 text-blue-500 dark:text-blue-300" />
                   Alteração em Massa
+                  <DropdownMenuShortcut>Alt+T</DropdownMenuShortcut>
                 </DropdownMenuItem>
               )}
 
@@ -1774,6 +1919,7 @@ const ProdutosPage = () => {
                 <DropdownMenuItem onClick={handleCamposLista}>
                   <Edit3 className="mr-2 size-4 text-indigo-500 dark:text-indigo-300" />
                   Alterar Campos Lista
+                  <DropdownMenuShortcut>Ctrl+Alt+T</DropdownMenuShortcut>
                 </DropdownMenuItem>
               )}
 
@@ -1781,6 +1927,7 @@ const ProdutosPage = () => {
                 <DropdownMenuItem onClick={() => setIsAtualizarCustoOpen(true)}>
                   <Edit3 className="mr-2 size-4 text-emerald-500 dark:text-emerald-300" />
                   Atualizar Custo da Mercadoria
+                  <DropdownMenuShortcut>Ctrl+Alt+C</DropdownMenuShortcut>
                 </DropdownMenuItem>
               )}
 
@@ -1960,6 +2107,23 @@ const ProdutosPage = () => {
           setProdutoToDemanda(null);
         }}
         produto={produtoToDemanda}
+      />
+
+      <EstoqueArmazemModal
+        isOpen={produtoEstoque !== null}
+        produto={produtoEstoque}
+        onClose={() => setProdutoEstoque(null)}
+      />
+
+      {/* Consultas do menu do Delphi */}
+      <ConsultaProdutoModal
+        isOpen={consultaTipo !== null}
+        tipo={consultaTipo}
+        produto={produtoConsulta}
+        onClose={() => {
+          setConsultaTipo(null);
+          setProdutoConsulta(null);
+        }}
       />
 
       {/* Modal Extrato de Item */}

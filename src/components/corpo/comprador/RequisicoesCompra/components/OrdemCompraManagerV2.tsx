@@ -8,6 +8,7 @@ import DataTable from '@/components/common/DataTablePadrao';
 import { useNavegacaoTecladoTabela, CLASSE_LINHA_ATIVA } from '@/hooks/useNavegacaoTecladoTabela';
 import { PlusIcon, CircleChevronDown, Package, Send, CheckCircle, XCircle, Eye, Edit3, Trash2, Ban, FileDown, DollarSign, Calendar, Truck, Replace, Archive, Download, CheckSquare, X, FileSpreadsheet, Clock } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import api from '@/components/services/api';
 import { AuthContext } from '@/contexts/authContexts';
 import AlterarPrevisaoChegadaModal from './AlterarPrevisaoChegadaModal';
@@ -649,7 +650,7 @@ export default function OrdensComprasListImproved({
               key={`portal-dropdown-${item.orc_id}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[item.orc_id] = el;
+                  dropdownRefs.current[item.orc_id] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

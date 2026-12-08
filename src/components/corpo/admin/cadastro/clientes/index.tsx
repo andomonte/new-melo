@@ -36,6 +36,7 @@ import {
   FileDown,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import {
   DropdownMenuItem,
@@ -650,7 +651,7 @@ const ClientesPage = () => {
               createPortal(
                 <div
                   ref={(el) => {
-                    if (el) dropdownRefs.current[id] = el;
+                    if (el) dropdownRefs.current[id] = el; ajustarMenuNaTela(el);
                   }}
                   className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5 focus:outline-none"
                   style={{

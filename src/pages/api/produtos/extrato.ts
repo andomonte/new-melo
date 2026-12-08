@@ -1,243 +1,186 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import { getPgPoolFilial } from '@/lib/pg';
+import { queryWithReleaseFilial } from '@/lib/pg';
 
 /**
- * API para consultar extrato de movimentações de produto
- *
- * Mostra todas entradas e saídas do produto em um período
+ * Extrato de Item (Delphi TFrmRelatorioGeral / aba Extrato de Item —
+ * Oracle CONSULTAPRODUTO.EXTRATO_ITEM).
  *
  * POST /api/produtos/extrato
- * Body: {
- *   codprod: string,
- *   dataInicial: string (YYYY-MM-DD),
- *   dataFinal: string (YYYY-MM-DD),
- *   armazem?: string
- * }
+ * Body: { codprod, dataInicial: 'YYYY-MM-DD', dataFinal: 'YYYY-MM-DD', armazem?: arm_id (padrão GERAL) }
+ *
+ * Movimentos por armazém: garantia (S), venda (S), entrada (E), inventário (E/S)
+ * e transferência entre armazéns (E/S). Sem saldo acumulado — rodapé com
+ * (E), (S), saldo e preço médio de venda, como no Delphi.
+ *
+ * Adaptações ao PG: NF da venda também por fatura_venda/dbprodfat (dbfecharvendas
+ * incompleto); entrada migrada sem romaneio por armazém conta no GERAL;
+ * transferências filtradas pelo período. Acerto de estoque (dbacerto, parado
+ * desde 2015) não existe no PG.
  */
-export default async function handle(
-  req: NextApiRequest,
-  res: NextApiResponse,
-): Promise<void> {
+const SQL_EXTRATO = `
+WITH geral AS (SELECT min(arm_id) AS arm_id FROM cad_armazem WHERE arm_descricao = 'GERAL'),
+mov AS (
+  ---- GARANTIAS
+  SELECT g.dt_gar::date AS data, 'G' || g.codgar AS coddoc, NULL::text AS notafiscal,
+         g.codcli AS codcf, c.nome AS nomecf, 'S' AS sit, ig.qtde AS quant, ig.prunit AS preco, 'GARANTIA' AS operacao
+    FROM dbitgarantiaprod ig JOIN dbgarantiaprod g ON g.codgar = ig.codgar
+    JOIN dbclien c ON c.codcli = g.codcli
+   WHERE ig.codprod = $1 AND g.cancel = 'N' AND ig.arm_id = $4::int
+     AND g.dt_gar >= $2::date AND g.dt_gar < $3::date + 1
+  UNION ALL
+  ---- VENDAS (pedido; NF só quando status = 'F')
+  SELECT v.data::date, COALESCE(v.tipo, '') || v.nrovenda,
+         CASE WHEN v.status = 'F' THEN
+           (SELECT min(CASE WHEN f.tipofat = '3' THEN 'F.' || f.codfat
+                            WHEN f.nroform IS NOT NULL THEN f.nroform
+                            WHEN x.status <> '1' THEN 'FECHADO' END)
+              FROM (SELECT fh.codfat, fh.status FROM dbfecharvendas fh WHERE fh.codvenda = v.codvenda
+                    UNION SELECT fw.codfat, '1' FROM fatura_venda fw WHERE fw.codvenda = v.codvenda AND fw.status <> 'cancelado'
+                    UNION SELECT pf.codfat, '1' FROM dbprodfat pf WHERE pf.codvenda = v.codvenda AND pf.codprod = iv.codprod) x
+              LEFT JOIN dbfatura f ON f.codfat = x.codfat AND f.cancel = 'N') END,
+         v.codcli, c.nome, 'S', iv.qtd, iv.prunit, 'VENDA'
+    FROM dbitvenda iv JOIN dbvenda v ON v.codvenda = iv.codvenda
+    JOIN dbclien c ON c.codcli = v.codcli
+   WHERE iv.codprod = $1 AND v.cancel = 'N' AND v.estoque_virtual = 'N' AND iv.arm_id = $4::int
+     AND v.data >= $2::date AND v.data < $3::date + 1
+  UNION ALL
+  ---- ENTRADAS (romaneio por armazém; sem romaneio no PG -> conta no GERAL)  + quant_filial no GERAL
+  SELECT data, coddoc, nf, codcf, nomecf, 'E', sum(q), preco, 'ENTRADA'
+    FROM (
+      SELECT e.dtent::date AS data, e.codent AS coddoc, e.nroform AS nf, e.cod_credor AS codcf, cr.nome AS nomecf,
+             COALESCE((SELECT sum(a.qtd) FROM dbitent_armazem a
+                        WHERE a.codent = ie.codent AND a.codprod = ie.codprod
+                          AND a.codreq IS NOT DISTINCT FROM ie.codreq AND a.arm_id = $4::int),
+                      CASE WHEN $4::int = (SELECT arm_id FROM geral)
+                            AND NOT EXISTS (SELECT 1 FROM dbitent_armazem a WHERE a.codent = ie.codent AND a.codprod = ie.codprod)
+                           THEN ie.quant END) AS q,
+             ie.prunit AS preco
+        FROM dbitent ie JOIN dbent e ON e.codent = ie.codent
+        JOIN dbcredor cr ON cr.cod_credor = e.cod_credor
+       WHERE ie.codprod = $1 AND e.status <> 'C'
+         AND e.dtent >= $2::date AND e.dtent < $3::date + 1
+      UNION ALL
+      SELECT e.dtent::date, e.codent, ' ', e.cod_credor, cr.nome, ie.quant_filial, ie.prunit
+        FROM dbitent ie JOIN dbent e ON e.codent = ie.codent
+        JOIN dbcredor cr ON cr.cod_credor = e.cod_credor
+       WHERE ie.codprod = $1 AND e.status <> 'C' AND ie.quant_filial > 0
+         AND $4::int = (SELECT arm_id FROM geral)
+         AND e.dtent >= $2::date AND e.dtent < $3::date + 1
+    ) x
+   WHERE q IS NOT NULL
+   GROUP BY data, coddoc, nf, codcf, nomecf, preco
+  UNION ALL
+  ---- ACERTO DE INVENTÁRIO
+  SELECT iv.data::date, 'A' || lpad((row_number() OVER ())::text, 9, '0'), NULL, NULL, 'MELO DISTRIBUIDORA',
+         CASE WHEN iv.operacao = 'SUBTRAIU' THEN 'S' ELSE 'E' END,
+         abs(iv.qtd_ant - iv.qtd_cont), 0, 'INVENTÁRIO'
+    FROM dbinventario_melo iv
+   WHERE lpad(iv.codprod, 6, '0') = $1 AND iv.ajuste <> 0 AND iv.arm_id = $4::int
+     AND iv.data >= $2::date AND iv.data < $3::date + 1
+  UNION ALL
+  ---- TRANSFERÊNCIA ENTRE ARMAZÉNS - saída da origem (enviada ou recebida)
+  SELECT t.tra_data, t.tra_id::text, NULL, d.arm_id::text, d.arm_descricao, 'S', it.itt_qtd, 0, 'TRANSFERÊNCIA'
+    FROM arm_transferencia t JOIN arm_it_transferencia it ON it.itt_tra_id = t.tra_id
+    JOIN cad_armazem d ON d.arm_id = t.tra_arm_id_destino
+   WHERE it.itt_codprod = $1 AND t.tra_arm_id_origem = $4::int
+     AND t.tra_status IN ('N', 'E', 'A') AND t.tra_cancel = 'N'
+     AND t.tra_data BETWEEN $2::date AND $3::date  -- o Oracle não filtra período aqui (erro dele)
+  UNION ALL
+  ---- TRANSFERÊNCIA ENTRE ARMAZÉNS - entrada no destino (só recebida)
+  SELECT t.tra_data, t.tra_id::text, NULL, o.arm_id::text, o.arm_descricao, 'E', it.itt_qtd, 0, 'TRANSFERÊNCIA'
+    FROM arm_transferencia t JOIN arm_it_transferencia it ON it.itt_tra_id = t.tra_id
+    JOIN cad_armazem o ON o.arm_id = t.tra_arm_id_origem
+   WHERE it.itt_codprod = $1 AND t.tra_arm_id_destino = $4::int
+     AND t.tra_status = 'A' AND t.tra_cancel = 'N'
+     AND t.tra_data BETWEEN $2::date AND $3::date
+)
+SELECT to_char(m.data, 'YYYY-MM-DD')               AS data,
+       m.coddoc                                    AS nro_documento,
+       NULLIF(trim(m.notafiscal), '')              AS nota_fiscal,
+       trim(COALESCE(m.codcf || ' - ', '') || COALESCE(m.nomecf, '')) AS cliente_fornecedor,
+       m.operacao,
+       m.sit,
+       COALESCE(m.preco, 0)::numeric(14,2)         AS preco_unitario,
+       (CASE WHEN m.sit = 'E' THEN 1 ELSE -1 END * m.quant)::numeric AS quantidade,
+       (SELECT arm_descricao FROM cad_armazem WHERE arm_id = $4::int) AS armazem
+  FROM mov m
+ ORDER BY m.data, m.sit, m.coddoc`;
+
+const SQL_ESTOQUE = `
+SELECT COALESCE(arp_qtest, 0) AS fisico,
+       COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) AS disponivel
+  FROM cad_armazem_produto
+ WHERE arp_codprod = $1 AND arp_arm_id = $2::int`;
+
+const SQL_ARMAZENS = `
+SELECT arm_id, arm_descricao FROM cad_armazem
+ WHERE COALESCE(arm_status, 'A') <> 'I'
+ ORDER BY arm_id`;
+
+const dataValida = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+export default async function handle(req: NextApiRequest, res: NextApiResponse): Promise<void> {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido' });
   }
 
-  const { codprod, dataInicial, dataFinal, armazem } = req.body;
-
-  console.log('📊 API Extrato - Parâmetros recebidos:', {
-    codprod,
-    dataInicial,
-    dataFinal,
-    armazem,
-  });
-
+  const { codprod, dataInicial, dataFinal, armazem } = req.body || {};
   if (!codprod) {
     return res.status(400).json({ error: 'Código do produto é obrigatório' });
   }
-
-  if (!dataInicial || !dataFinal) {
-    return res
-      .status(400)
-      .json({ error: 'Data inicial e final são obrigatórias' });
+  if (!dataValida(dataInicial) || !dataValida(dataFinal)) {
+    return res.status(400).json({ error: 'Informe o período' });
   }
 
-  const pool = await getPgPoolFilial(req);
-
   try {
-    // Array para armazenar todas as movimentações
-    const movimentacoes: any[] = [];
+    const armazens = (await queryWithReleaseFilial(req, SQL_ARMAZENS)).rows;
+    const geral = armazens.find((a: any) => String(a.arm_descricao).trim() === 'GERAL');
+    const armId = Number(armazem) || Number(geral?.arm_id) || 1001;
 
-    // 1. ENTRADAS (Notas Fiscais de Entrada)
-    const queryEntradas = `
-      SELECT
-        e.dtentrada as data,
-        e.nrodoc as nro_documento,
-        e.nronf as nota_fiscal,
-        f.nomefant as cliente_fornecedor,
-        'ENTRADA' as operacao,
-        ei.prunit as preco_unitario,
-        ei.quantidade,
-        e.codfilial as armazem
-      FROM dbentradaitens ei
-      INNER JOIN dbentrada e ON ei.nrodoc = e.nrodoc
-      LEFT JOIN dbfornec f ON e.codfornec = f.codfornec
-      WHERE ei.codprod = $1
-        AND e.dtentrada >= $2
-        AND e.dtentrada <= $3
-        ${armazem ? 'AND e.codfilial = $4' : ''}
-      ORDER BY e.dtentrada DESC
-    `;
+    const [mov, est] = await Promise.all([
+      queryWithReleaseFilial(req, SQL_EXTRATO, [String(codprod), dataInicial, dataFinal, armId]),
+      queryWithReleaseFilial(req, SQL_ESTOQUE, [String(codprod), armId]),
+    ]);
 
-    const paramsEntradas = armazem
-      ? [codprod, dataInicial, dataFinal, armazem]
-      : [codprod, dataInicial, dataFinal];
+    const movimentacoes = mov.rows.map((r: any) => ({
+      ...r,
+      preco_unitario: Number(r.preco_unitario) || 0,
+      quantidade: Number(r.quantidade) || 0,
+    }));
 
-    const resultEntradas = await pool.query(queryEntradas, paramsEntradas);
-    movimentacoes.push(...resultEntradas.rows);
-
-    // 2. SAÍDAS/VENDAS (Notas Fiscais de Venda)
-    const queryVendas = `
-      SELECT
-        v.dtemissao as data,
-        v.numvenda as nro_documento,
-        v.nronf as nota_fiscal,
-        c.nome as cliente_fornecedor,
-        'VENDA' as operacao,
-        vi.prunit as preco_unitario,
-        vi.quantidade * -1 as quantidade,
-        v.codfilial as armazem
-      FROM dbvendaitens vi
-      INNER JOIN dbvenda v ON vi.numvenda = v.numvenda
-      LEFT JOIN dbcliente c ON v.codcliente = c.codcliente
-      WHERE vi.codprod = $1
-        AND v.dtemissao >= $2
-        AND v.dtemissao <= $3
-        AND v.situacao IN ('F', 'E')
-        ${armazem ? 'AND v.codfilial = $4' : ''}
-      ORDER BY v.dtemissao DESC
-    `;
-
-    const paramsVendas = armazem
-      ? [codprod, dataInicial, dataFinal, armazem]
-      : [codprod, dataInicial, dataFinal];
-
-    const resultVendas = await pool.query(queryVendas, paramsVendas);
-    movimentacoes.push(...resultVendas.rows);
-
-    // 3. TRANSFERÊNCIAS (Saídas)
-    const queryTransferencias = `
-      SELECT
-        t.dtemissao as data,
-        t.numtrans as nro_documento,
-        t.nronf as nota_fiscal,
-        'FILIAL ' || t.codfilialdest as cliente_fornecedor,
-        'TRANSFERÊNCIA' as operacao,
-        ti.prunit as preco_unitario,
-        ti.quantidade * -1 as quantidade,
-        t.codfilial as armazem
-      FROM dbtransitens ti
-      INNER JOIN dbtrans t ON ti.numtrans = t.numtrans
-      WHERE ti.codprod = $1
-        AND t.dtemissao >= $2
-        AND t.dtemissao <= $3
-        ${armazem ? 'AND t.codfilial = $4' : ''}
-      ORDER BY t.dtemissao DESC
-    `;
-
-    const paramsTransferencias = armazem
-      ? [codprod, dataInicial, dataFinal, armazem]
-      : [codprod, dataInicial, dataFinal];
-
-    const resultTransferencias = await pool.query(
-      queryTransferencias,
-      paramsTransferencias,
-    );
-    movimentacoes.push(...resultTransferencias.rows);
-
-    // 4. DEVOLUÇÕES
-    const queryDevolucoes = `
-      SELECT
-        d.dtdevolucao as data,
-        d.numdevolucao as nro_documento,
-        d.nronf as nota_fiscal,
-        c.nome as cliente_fornecedor,
-        'DEVOLUÇÃO' as operacao,
-        di.prunit as preco_unitario,
-        di.quantidade as quantidade,
-        d.codfilial as armazem
-      FROM dbdevolucaoitens di
-      INNER JOIN dbdevolucao d ON di.numdevolucao = d.numdevolucao
-      LEFT JOIN dbcliente c ON d.codcliente = c.codcliente
-      WHERE di.codprod = $1
-        AND d.dtdevolucao >= $2
-        AND d.dtdevolucao <= $3
-        ${armazem ? 'AND d.codfilial = $4' : ''}
-      ORDER BY d.dtdevolucao DESC
-    `;
-
-    const paramsDevolucoes = armazem
-      ? [codprod, dataInicial, dataFinal, armazem]
-      : [codprod, dataInicial, dataFinal];
-
-    const resultDevolucoes = await pool.query(
-      queryDevolucoes,
-      paramsDevolucoes,
-    );
-    movimentacoes.push(...resultDevolucoes.rows);
-
-    // Ordenar todas as movimentações por data (mais recente primeiro)
-    movimentacoes.sort((a, b) => {
-      const dataA = new Date(a.data).getTime();
-      const dataB = new Date(b.data).getTime();
-      return dataB - dataA;
-    });
-
-    // Calcular estatísticas
-    const totalEntradas = movimentacoes
-      .filter((m) => parseFloat(m.quantidade) > 0)
-      .reduce((sum, m) => sum + parseFloat(m.quantidade), 0);
-
-    const totalSaidas = Math.abs(
-      movimentacoes
-        .filter((m) => parseFloat(m.quantidade) < 0)
-        .reduce((sum, m) => sum + parseFloat(m.quantidade), 0),
-    );
-
-    const saldo = totalEntradas - totalSaidas;
-
-    // Calcular preço médio ponderado das entradas
-    const entradasComPreco = movimentacoes.filter(
-      (m) => parseFloat(m.quantidade) > 0 && parseFloat(m.preco_unitario) > 0,
-    );
-    const somaValorEntradas = entradasComPreco.reduce(
-      (sum, m) =>
-        sum + parseFloat(m.quantidade) * parseFloat(m.preco_unitario),
-      0,
-    );
-    const precoMedio =
-      totalEntradas > 0 ? somaValorEntradas / totalEntradas : 0;
-
-    // Buscar estoque atual
-    const queryEstoque = `
-      SELECT qtest, qtdreservada
-      FROM dbproduto
-      WHERE codprod = $1
-    `;
-    const resultEstoque = await pool.query(queryEstoque, [codprod]);
-    const estoque = resultEstoque.rows[0] || {
-      qtest: 0,
-      qtdreservada: 0,
-    };
-
-    const estoqueDisponivel =
-      parseFloat(estoque.qtest || 0) - parseFloat(estoque.qtdreservada || 0);
-
-    console.log(`📊 API Extrato - Retornando ${movimentacoes.length} movimentações`);
-    console.log('📊 API Extrato - Stats:', {
-      estoqueDisponivel,
-      estoqueFisico: parseFloat(estoque.qtest || 0),
-      totalEntradas,
-      totalSaidas,
-      saldo,
-      precoMedio,
-    });
+    let totalEntradas = 0;
+    let totalSaidas = 0;
+    // Preço médio de venda: média ponderada das saídas que não são inventário (A) nem garantia (G).
+    let qtdVenda = 0;
+    let valorVenda = 0;
+    for (const m of movimentacoes) {
+      const q = Math.abs(m.quantidade);
+      if (m.sit === 'E') totalEntradas += q;
+      else {
+        totalSaidas += q;
+        const doc = String(m.nro_documento || '');
+        if (!doc.startsWith('A') && !doc.startsWith('G')) {
+          qtdVenda += q;
+          valorVenda += q * m.preco_unitario;
+        }
+      }
+    }
 
     return res.status(200).json({
+      armazem: armId,
+      armazens: armazens.map((a: any) => ({ id: Number(a.arm_id), nome: String(a.arm_descricao).trim() })),
       movimentacoes,
       stats: {
-        estoqueDisponivel: estoqueDisponivel,
-        estoqueFisico: parseFloat(estoque.qtest || 0),
-        totalEntradas: totalEntradas,
-        totalSaidas: totalSaidas,
-        saldo: saldo,
-        precoMedio: precoMedio,
+        estoqueFisico: Number(est.rows[0]?.fisico) || 0,
+        estoqueDisponivel: Number(est.rows[0]?.disponivel) || 0,
+        totalEntradas,
+        totalSaidas,
+        saldo: totalEntradas - totalSaidas,
+        precoMedio: qtdVenda > 0 ? valorVenda / qtdVenda : 0,
       },
     });
   } catch (error: any) {
-    console.error('Erro ao buscar extrato:', error);
-    return res.status(500).json({
-      error: 'Erro ao buscar extrato',
-      message: error.message,
-    });
+    console.error('Erro ao buscar extrato do item:', error);
+    return res.status(500).json({ error: error?.message || 'Erro ao buscar extrato' });
   }
 }

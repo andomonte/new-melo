@@ -17,6 +17,7 @@ import CadastrarArmazemModal from './modalCadastrarArmazem';
 import EditarArmazemModal from './modalEditarArmazem';
 
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 
@@ -440,7 +441,7 @@ const ArmazensPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[armazemItem.id_armazem] = el;
+                  dropdownRefs.current[armazemItem.id_armazem] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

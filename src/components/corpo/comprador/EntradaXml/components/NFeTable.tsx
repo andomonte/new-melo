@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ChangeEvent, KeyboardEvent } from 'react';
 import { CircleChevronDown, Eye, Play, Trash2, Settings } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import DataTableFiltroV3 from '@/components/common/DataTableFiltroV3';
 import { NFeDTO, NFesMeta } from '../types';
 import { formatCurrency, formatDateTime, getNFeStatusLabel, getNFeStatusColor, formatChaveNFe, isNFeProcessable } from '../utils/formatters';
@@ -194,7 +195,7 @@ export const NFeTable: React.FC<NFeTableProps> = ({
               key={`portal-dropdown-${nfe.id}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[nfe.id] = el;
+                  dropdownRefs.current[nfe.id] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 border border-gray-200 dark:border-gray-600"

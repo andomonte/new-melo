@@ -8,6 +8,7 @@ import { CircleChevronDown, Eye, LockOpen, Keyboard } from 'lucide-react';
 import DataTable from '@/components/common/DataTablePadrao';
 import { useToast } from '@/hooks/use-toast';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import ModalVerItensVenda from '../centralVendas/ModalVerItensVenda';
 import ModalAnaliseLiberacao from './ModalAnaliseLiberacao';
@@ -258,7 +259,7 @@ const VendasBloqueadasPage = () => {
             {dropdownStates[v.codvenda] && dropdownPositions[v.codvenda] &&
               createPortal(
                 <div
-                  ref={(el) => { if (el) dropdownRefs.current[v.codvenda] = el; }}
+                  ref={(el) => { if (el) dropdownRefs.current[v.codvenda] = el; ajustarMenuNaTela(el); }}
                   className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5"
                   style={{ position: 'absolute', top: dropdownPositions[v.codvenda]?.top, left: dropdownPositions[v.codvenda]?.left, minWidth: '180px', zIndex: 999 }}
                 >

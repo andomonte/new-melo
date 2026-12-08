@@ -33,6 +33,7 @@ interface Movimentacao {
   nota_fiscal: string;
   cliente_fornecedor: string;
   operacao: string;
+  sit?: 'E' | 'S';
   preco_unitario: number;
   quantidade: number;
   armazem: string;
@@ -63,16 +64,15 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
     precoMedio: 0,
   });
 
-  // Filtros - padrão últimos 30 dias
+  // Filtros - padrão do Delphi: dia 1º do mês até hoje (datas locais, sem UTC)
+  const ymd = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const hoje = new Date();
-  const trintaDiasAtras = new Date();
-  trintaDiasAtras.setDate(hoje.getDate() - 30);
-
-  const [dataInicial, setDataInicial] = useState(
-    trintaDiasAtras.toISOString().split('T')[0],
-  );
-  const [dataFinal, setDataFinal] = useState(hoje.toISOString().split('T')[0]);
+  const [dataInicial, setDataInicial] = useState(ymd(new Date(hoje.getFullYear(), hoje.getMonth(), 1)));
+  const [dataFinal, setDataFinal] = useState(ymd(hoje));
+  // Armazém (cad_armazem). Vazio = a API usa o GERAL.
   const [armazem, setArmazem] = useState('');
+  const [armazens, setArmazens] = useState<{ id: number; nome: string }[]>([]);
 
   const { toast } = useToast();
 
@@ -99,7 +99,8 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
       });
 
       if (!response.ok) {
-        throw new Error('Erro ao buscar extrato');
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || 'Erro ao buscar extrato');
       }
 
       const data = await response.json();
@@ -108,6 +109,8 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
       console.log('📊 Stats:', data.stats);
 
       setMovimentacoes(data.movimentacoes || []);
+      if (Array.isArray(data.armazens)) setArmazens(data.armazens);
+      if (data.armazem) setArmazem(String(data.armazem));
       setStats(
         data.stats || {
           estoqueDisponivel: 0,
@@ -151,22 +154,16 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
 
   const formatDate = (dateString: string) => {
     if (!dateString) return '-';
-    const date = new Date(dateString);
-    return date.toLocaleDateString('pt-BR');
+    // 'YYYY-MM-DD' formatado direto (new Date() mostraria o dia anterior).
+    const [a, m, d] = dateString.slice(0, 10).split('-');
+    return d && m && a ? `${d}/${m}/${a}` : dateString;
   };
 
-  const getOperacaoColor = (operacao: string) => {
-    switch (operacao) {
-      case 'ENTRADA':
-      case 'DEVOLUÇÃO':
-        return 'text-green-600 dark:text-green-400';
-      case 'VENDA':
-      case 'TRANSFERÊNCIA':
-        return 'text-red-600 dark:text-red-400';
-      default:
-        return 'text-gray-600 dark:text-gray-400';
-    }
-  };
+  // Cor pela situação (E/S): transferência pode ser entrada ou saída.
+  const getOperacaoColor = (mov: Movimentacao) =>
+    (mov.sit ?? (mov.quantidade > 0 ? 'E' : 'S')) === 'E'
+      ? 'text-green-600 dark:text-green-400'
+      : 'text-red-600 dark:text-red-400';
 
   if (!produto) return null;
 
@@ -209,15 +206,14 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
             <Label htmlFor="armazem">Armazém</Label>
             <Select value={armazem} onValueChange={setArmazem} disabled={loading}>
               <SelectTrigger>
-                <SelectValue placeholder="Todos" />
+                <SelectValue placeholder="GERAL" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Todos</SelectItem>
-                <SelectItem value="1">MANAUS</SelectItem>
-                <SelectItem value="2">PORTO VELHO</SelectItem>
-                <SelectItem value="3">FORTALEZA</SelectItem>
-                <SelectItem value="4">RECIFE</SelectItem>
-                <SelectItem value="5">JOÃO PESSOA</SelectItem>
+                {armazens.map((a) => (
+                  <SelectItem key={a.id} value={String(a.id)}>
+                    {a.id} - {a.nome}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -275,8 +271,8 @@ export const ExtratoItemModal: React.FC<ExtratoItemModalProps> = ({
                       <td className="p-2">{mov.nro_documento || '-'}</td>
                       <td className="p-2">{mov.nota_fiscal || '-'}</td>
                       <td className="p-2">{mov.cliente_fornecedor || '-'}</td>
-                      <td className={`p-2 font-semibold ${getOperacaoColor(mov.operacao)}`}>
-                        {mov.operacao}
+                      <td className={`p-2 font-semibold ${getOperacaoColor(mov)}`}>
+                        {mov.operacao} ({mov.sit ?? (mov.quantidade > 0 ? 'E' : 'S')})
                       </td>
                       <td className="p-2 text-right">
                         {formatCurrency(mov.preco_unitario)}

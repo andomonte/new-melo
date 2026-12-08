@@ -17,6 +17,7 @@ import { DefaultButton } from '@/components/common/Buttons';
 import SelectInput from '@/components/common/SelectPadrao'; // NOSSO COMPONENTE PADRÃO
 import { useToast } from '@/hooks/use-toast';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import ModalVerItensVenda from './ModalVerItensVenda';
 import CompartilharOrcamentoModal from './CompartilharOrcamentoModal';
@@ -1317,7 +1318,7 @@ const VendasPage = () => {
               <div
                 key={`portal-dropdown-${vendaItem.codvenda}`}
                 ref={(el) => {
-                  if (el) dropdownRefs.current[vendaItem.codvenda] = el;
+                  if (el) dropdownRefs.current[vendaItem.codvenda] = el; ajustarMenuNaTela(el);
                 }}
                 className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"
                 style={{

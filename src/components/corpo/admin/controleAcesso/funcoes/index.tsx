@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import CadastrarFuncaoModal from './modalCadastrarFuncao'; // Renomeado
 import EditarFuncaoModal from './modalEditar'; // Renomeado
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 import type { Permissao } from '@/data/Permissoes/permissao';
@@ -397,7 +398,7 @@ const FuncaosPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[funcao.id_functions] = el;
+                  dropdownRefs.current[funcao.id_functions] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

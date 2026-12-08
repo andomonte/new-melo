@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import CadastrarUsuario from './modalCadastrarUsuario'; // Seu componente de cadastro
 import EditarUsuario from './modalEditarUsuario'; // Seu componente de edição
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
 import Carregamento from '@/utils/carregamento';
 import { AuthContext } from '@/contexts/authContexts';
@@ -558,7 +559,7 @@ const UsuariosPage = () => {
               <div
                 ref={(el) => {
                   if (el) {
-                    dropdownRefs.current[usuario.login_user_login] = el;
+                    dropdownRefs.current[usuario.login_user_login] = el; ajustarMenuNaTela(el);
                   }
                 }}
                 className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

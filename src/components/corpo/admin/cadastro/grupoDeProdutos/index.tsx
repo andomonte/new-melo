@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/use-toast';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 
 import {
   GruposDeProdutosResponse,
@@ -575,7 +576,7 @@ const GruposDeProdutosPage = () => {
             <div
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[grupoProdutoItem.codgpp] = el;
+                  dropdownRefs.current[grupoProdutoItem.codgpp] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5 focus:outline-none"

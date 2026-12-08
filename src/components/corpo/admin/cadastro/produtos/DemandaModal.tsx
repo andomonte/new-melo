@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -9,12 +9,16 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, Loader2, FileDown } from 'lucide-react';
+import { TrendingUp, Loader2 } from 'lucide-react';
 import { Produto } from '@/data/produtos/produtos';
 
+/**
+ * Demanda do produto (Delphi TfrmConsultaDemanda, Ctrl+D).
+ * Mês corrente + 12 anteriores. As abas de filiais do Delphi (PVH/REC/FLZ/JPS)
+ * dependiam das bases das filiais e não existem no web; a aba TOTAIS soma as
+ * abas visíveis — aqui, só Manaus.
+ */
 interface DemandaModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -33,81 +37,67 @@ interface DemandaItem {
   total: number;
 }
 
-export const DemandaModal: React.FC<DemandaModalProps> = ({
-  isOpen,
-  onClose,
-  produto,
-}) => {
+interface Stats {
+  media12Meses: number;
+  media3Meses: number;
+  atualizadoEm: string | null;
+}
+
+const COLUNAS: { campo: keyof DemandaItem; titulo: string }[] = [
+  { campo: 'demanda', titulo: 'DEMANDA' },
+  { campo: 'pendencia', titulo: 'PENDENCIA' },
+  { campo: 'mao_gar', titulo: 'MAO GAR' },
+  { campo: 'pph_transf', titulo: 'PVH TRANSF' },
+  { campo: 'rec_transf', titulo: 'REC TRANSF' },
+  { campo: 'fl2_transf', titulo: 'FLZ TRANSF' },
+  { campo: 'dp5_transf', titulo: 'JPS TRANSF' },
+  { campo: 'total', titulo: 'TOTAL' },
+];
+
+const fmt = (n: number, casas = 0) =>
+  (n || 0).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+
+export const DemandaModal: React.FC<DemandaModalProps> = ({ isOpen, onClose, produto }) => {
   const [loading, setLoading] = useState(false);
   const [demandaData, setDemandaData] = useState<DemandaItem[]>([]);
-  const [filiais, setFiliais] = useState({
-    portoVelho: false,
-    fortaleza: false,
-    recife: false,
-    joaoPessoa: false,
-  });
+  const [stats, setStats] = useState<Stats>({ media12Meses: 0, media3Meses: 0, atualizadoEm: null });
   const { toast } = useToast();
 
-  // Estatísticas
-  const [stats, setStats] = useState({
-    demanda12Meses: 0,
-    mao12Meses: 0,
-    ultimos3Meses: 0,
-  });
-
-  useEffect(() => {
-    if (isOpen && produto) {
-      fetchDemanda();
-    }
-  }, [isOpen, produto, filiais]);
-
-  const fetchDemanda = async () => {
+  const fetchDemanda = useCallback(async () => {
     if (!produto) return;
-
     setLoading(true);
     try {
       const response = await fetch('/api/produtos/demanda', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          codprod: produto.codprod,
-          filiais: {
-            portoVelho: filiais.portoVelho,
-            fortaleza: filiais.fortaleza,
-            recife: filiais.recife,
-            joaoPessoa: filiais.joaoPessoa,
-          },
-        }),
+        body: JSON.stringify({ codprod: produto.codprod }),
       });
-
-      if (!response.ok) {
-        throw new Error('Erro ao buscar demanda');
-      }
-
       const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Erro ao buscar demanda');
       setDemandaData(data.demanda || []);
-      setStats(data.stats || { demanda12Meses: 0, mao12Meses: 0, ultimos3Meses: 0 });
+      setStats(data.stats || { media12Meses: 0, media3Meses: 0, atualizadoEm: null });
     } catch (error: any) {
-      console.error('Erro ao buscar demanda:', error);
-      toast({
-        title: 'Erro ao carregar demanda',
-        description: error.message,
-        variant: 'destructive',
-      });
+      toast({ title: 'Erro ao carregar demanda', description: error.message, variant: 'destructive' });
       setDemandaData([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [produto, toast]);
 
-  const handleExportExcel = () => {
-    toast({
-      title: 'Exportar para Excel',
-      description: 'Funcionalidade em desenvolvimento.',
-    });
-  };
+  useEffect(() => {
+    if (isOpen && produto) fetchDemanda();
+  }, [isOpen, produto, fetchDemanda]);
 
   if (!produto) return null;
+
+  const soma = (campo: keyof DemandaItem) =>
+    demandaData.reduce((s, item) => s + (Number(item[campo]) || 0), 0);
+
+  const carregando = (
+    <div className="flex items-center justify-center py-8">
+      <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+    </div>
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -118,7 +108,8 @@ export const DemandaModal: React.FC<DemandaModalProps> = ({
             Demanda do Produto
           </DialogTitle>
           <DialogDescription>
-            {produto.codprod} - {produto.descr}
+            {produto.codprod} - {produto.ref ? `${produto.ref} - ` : ''}
+            {produto.descr}
           </DialogDescription>
         </DialogHeader>
 
@@ -129,123 +120,51 @@ export const DemandaModal: React.FC<DemandaModalProps> = ({
           </TabsList>
 
           <TabsContent value="manaus" className="space-y-4">
-            {/* Filtros de Filiais */}
-            <div className="flex flex-wrap gap-4 p-4 bg-gray-50 dark:bg-slate-800 rounded-lg">
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="portoVelho"
-                  checked={filiais.portoVelho}
-                  onCheckedChange={(checked) =>
-                    setFiliais({ ...filiais, portoVelho: checked as boolean })
-                  }
-                />
-                <Label htmlFor="portoVelho">PORTO VELHO</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="fortaleza"
-                  checked={filiais.fortaleza}
-                  onCheckedChange={(checked) =>
-                    setFiliais({ ...filiais, fortaleza: checked as boolean })
-                  }
-                />
-                <Label htmlFor="fortaleza">FORTALEZA</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="recife"
-                  checked={filiais.recife}
-                  onCheckedChange={(checked) =>
-                    setFiliais({ ...filiais, recife: checked as boolean })
-                  }
-                />
-                <Label htmlFor="recife">RECIFE</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="joaoPessoa"
-                  checked={filiais.joaoPessoa}
-                  onCheckedChange={(checked) =>
-                    setFiliais({ ...filiais, joaoPessoa: checked as boolean })
-                  }
-                />
-                <Label htmlFor="joaoPessoa">JOÃO PESSOA</Label>
-              </div>
-            </div>
-
-            {/* Tabela de Demanda */}
             {loading ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
-              </div>
+              carregando
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-blue-600 text-white">
                     <tr>
                       <th className="p-2 text-left">PERIODO</th>
-                      <th className="p-2 text-right">DEMANDA</th>
-                      <th className="p-2 text-right">PENDENCIA</th>
-                      <th className="p-2 text-right">MAO GAR</th>
-                      <th className="p-2 text-right">PPH TRANSF</th>
-                      <th className="p-2 text-right">REC TRANSF</th>
-                      <th className="p-2 text-right">FL2 TRANSF</th>
-                      <th className="p-2 text-right">DP5 TRANSF</th>
-                      <th className="p-2 text-right">TOTAL</th>
+                      {COLUNAS.map((c) => (
+                        <th key={c.campo} className="p-2 text-right">
+                          {c.titulo}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
                     {demandaData.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="p-4 text-center text-muted-foreground">
+                        <td colSpan={COLUNAS.length + 1} className="p-4 text-center text-muted-foreground">
                           Nenhum dado de demanda encontrado
                         </td>
                       </tr>
                     ) : (
-                      demandaData.map((item, index) => (
-                        <tr
-                          key={index}
-                          className="border-b hover:bg-gray-50 dark:hover:bg-slate-800"
-                        >
+                      demandaData.map((item) => (
+                        <tr key={item.periodo} className="border-b hover:bg-gray-50 dark:hover:bg-slate-800">
                           <td className="p-2">{item.periodo}</td>
-                          <td className="p-2 text-right">{item.demanda}</td>
-                          <td className="p-2 text-right">{item.pendencia}</td>
-                          <td className="p-2 text-right">{item.mao_gar}</td>
-                          <td className="p-2 text-right">{item.pph_transf}</td>
-                          <td className="p-2 text-right">{item.rec_transf}</td>
-                          <td className="p-2 text-right">{item.fl2_transf}</td>
-                          <td className="p-2 text-right">{item.dp5_transf}</td>
-                          <td className="p-2 text-right font-semibold">{item.total}</td>
+                          {COLUNAS.map((c) => (
+                            <td
+                              key={c.campo}
+                              className={`p-2 text-right tabular-nums ${c.campo === 'total' ? 'font-semibold' : ''}`}
+                            >
+                              {fmt(Number(item[c.campo]))}
+                            </td>
+                          ))}
                         </tr>
                       ))
                     )}
                     {demandaData.length > 0 && (
                       <tr className="bg-yellow-100 dark:bg-yellow-900 font-semibold">
                         <td className="p-2">TOTAL</td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.demanda, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.pendencia, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.mao_gar, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.pph_transf, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.rec_transf, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.fl2_transf, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.dp5_transf, 0)}
-                        </td>
-                        <td className="p-2 text-right">
-                          {demandaData.reduce((sum, item) => sum + item.total, 0)}
-                        </td>
+                        {COLUNAS.map((c) => (
+                          <td key={c.campo} className="p-2 text-right tabular-nums">
+                            {fmt(soma(c.campo))}
+                          </td>
+                        ))}
                       </tr>
                     )}
                   </tbody>
@@ -253,37 +172,62 @@ export const DemandaModal: React.FC<DemandaModalProps> = ({
               </div>
             )}
 
-            {/* Estatísticas */}
             <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50 dark:bg-slate-800 rounded-lg">
               <div>
-                <p className="text-xs text-muted-foreground">DEMANDA</p>
-                <p className="text-xs text-muted-foreground">12 MESES:</p>
-                <p className="text-lg font-semibold">{stats.demanda12Meses.toFixed(2)}</p>
+                <p className="text-xs text-muted-foreground">DEMANDA 12 MESES (média):</p>
+                <p className="text-lg font-semibold">{fmt(stats.media12Meses, 2)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">MAO</p>
-                <p className="text-xs text-muted-foreground">12 MESES:</p>
-                <p className="text-lg font-semibold">{stats.mao12Meses.toFixed(2)}</p>
+                <p className="text-xs text-muted-foreground">3 ÚLT. MESES (média):</p>
+                <p className="text-lg font-semibold">{fmt(stats.media3Meses, 2)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">3 ÚLT. MESES:</p>
-                <p className="text-lg font-semibold">{stats.ultimos3Meses.toFixed(2)}</p>
+                <p className="text-xs text-muted-foreground">Hora de atualização:</p>
+                <p className="text-lg font-semibold">
+                  {stats.atualizadoEm ? new Date(stats.atualizadoEm).toLocaleString('pt-BR') : '-'}
+                </p>
               </div>
             </div>
+            <p className="text-xs text-muted-foreground">
+              Médias da coluna DEMANDA nos meses anteriores ao mês corrente. O TOTAL não inclui JPS TRANSF
+              (igual ao Delphi).
+            </p>
           </TabsContent>
 
           <TabsContent value="totais">
-            <div className="p-8 text-center text-muted-foreground">
-              Visualização de totais em desenvolvimento
-            </div>
+            {loading ? (
+              carregando
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="bg-blue-600 text-white">
+                  <tr>
+                    <th className="p-2 text-left">PERIODO</th>
+                    <th className="p-2 text-right">MANAUS</th>
+                    <th className="p-2 text-right">TOTAL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {demandaData.map((item) => (
+                    <tr key={item.periodo} className="border-b">
+                      <td className="p-2">{item.periodo}</td>
+                      <td className="p-2 text-right tabular-nums">{fmt(item.total)}</td>
+                      <td className="p-2 text-right tabular-nums font-semibold">{fmt(item.total)}</td>
+                    </tr>
+                  ))}
+                  {demandaData.length > 0 && (
+                    <tr className="bg-yellow-100 dark:bg-yellow-900 font-semibold">
+                      <td className="p-2">TOTAL</td>
+                      <td className="p-2 text-right tabular-nums">{fmt(soma('total'))}</td>
+                      <td className="p-2 text-right tabular-nums">{fmt(soma('total'))}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            )}
           </TabsContent>
         </Tabs>
 
-        <DialogFooter className="flex justify-between">
-          <Button variant="outline" onClick={handleExportExcel}>
-            <FileDown className="mr-2 h-4 w-4" />
-            EXCEL
-          </Button>
+        <DialogFooter>
           <Button onClick={onClose}>FECHAR</Button>
         </DialogFooter>
       </DialogContent>

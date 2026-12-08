@@ -14,6 +14,7 @@ import { GoPencil } from 'react-icons/go';
 import { BsTruck } from 'react-icons/bs';
 import { PlusIcon, CircleChevronDown } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 
 const TransportadorasPage = () => {
@@ -167,7 +168,7 @@ const TransportadorasPage = () => {
             </button>
             {dropdownStates[id] && dropdownPositions[id] && createPortal(
               <div
-                ref={(el) => { if (el) dropdownRefs.current[id] = el; }}
+                ref={(el) => { if (el) dropdownRefs.current[id] = el; ajustarMenuNaTela(el); }}
                 className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 rounded-md shadow-lg py-1 ring-1 ring-black ring-opacity-5"
                 style={{ position: 'absolute', top: dropdownPositions[id]?.top, left: dropdownPositions[id]?.left, minWidth: '144px', zIndex: 999 }}
               >

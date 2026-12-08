@@ -19,6 +19,7 @@ import { DefaultButton } from '@/components/common/Buttons';
 import { useToast } from '@/hooks/use-toast';
 
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
 import Carregamento from '@/utils/carregamento';
 import CadastrarLocalPecaModal from './modalCadastrarLocalPeca';
@@ -465,7 +466,7 @@ const LocaisPecasPage = () => {
               key={`portal-dropdown-${localItem.id_local}`}
               ref={(el) => {
                 if (el) {
-                  dropdownRefs.current[localItem.id_local] = el;
+                  dropdownRefs.current[localItem.id_local] = el; ajustarMenuNaTela(el);
                 }
               }}
               className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800"

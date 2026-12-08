@@ -70,6 +70,9 @@ interface DataTablePadraoProps {
   /** Chamado pelo botão "Limpar filtros" — a tela zera busca e filtros no seu estado.
    *  Sem ele, o grid avisa onFiltroChange([]) e onSearch(''). */
   onLimparFiltros?: () => void;
+  /** Ao mudar (ex.: incrementar), zera só os filtros de coluna e avisa onFiltroChange([]).
+   *  Usado por atalhos de teclado (Ctrl+E "Desfazer filtro" do Delphi). */
+  limparFiltrosColunaToken?: number;
   colunasFiltro?: string[];
   /** Colunas (pelo header/campo) que NÃO devem ter o input de filtro na linha
    *  de filtros — ex.: status filtrado por um dropdown à parte. */
@@ -162,6 +165,7 @@ export default function DataTablePadrao({
   noDataMessage = 'Nenhum dado encontrado.',
   onFiltroChange,
   onLimparFiltros,
+  limparFiltrosColunaToken,
   colunasFiltro = [],
   colunasSemFiltro = [],
   onExportarExcel,
@@ -564,6 +568,17 @@ export default function DataTablePadrao({
     if (debounceRef.current) clearTimeout(debounceRef.current);
     aplicarFiltro(novos);
   };
+
+  // Atalho externo (Ctrl+E): zera só os filtros de coluna, mantém a busca global.
+  const tokenLimparRef = useRef(limparFiltrosColunaToken);
+  useEffect(() => {
+    if (limparFiltrosColunaToken === undefined || limparFiltrosColunaToken === tokenLimparRef.current) return;
+    tokenLimparRef.current = limparFiltrosColunaToken;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setFiltrosColuna({});
+    onFiltroChange?.([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [limparFiltrosColunaToken]);
 
   /** Botão "Limpar filtros": zera filtros de coluna e a busca global. Telas cuja busca só
    *  vale no Enter/blur passam `onLimparFiltros` para zerar a busca aplicada. */

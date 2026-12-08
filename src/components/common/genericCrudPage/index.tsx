@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useDebouncedCallback } from 'use-debounce';
 import { createPortal } from 'react-dom';
+import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { useToast } from '@/hooks/use-toast';
 import { z } from 'zod';
 import { GoPencil } from 'react-icons/go';
@@ -475,7 +476,7 @@ export function GenericCrudPage<T extends { [key: string]: any }>({
             createPortal(
               <div
                 ref={(el) => {
-                  dropdownRefs.current[uiKey] = el;
+                  dropdownRefs.current[uiKey] = el; ajustarMenuNaTela(el);
                 }}
                 className="text-slate-800 bg-white dark:text-gray-100 dark:bg-slate-800 border border-gray-200 dark:border-slate-600"
                 style={{
