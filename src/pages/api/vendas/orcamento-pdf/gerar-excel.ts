@@ -97,7 +97,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const stValor = Number(item.impostos?.valorICMS_Subst || item.campos?.totalsubst_trib || item.totalsubst_trib || 0);
       const totalComImp = totalItem + ipiValor + stValor;
 
-      itensProcessados.push({ ref, descr, marca: String(marca || '').trim(), ncm: ncm || item.campos?.ncm || item.ncm || '', qtd, prunit, desconto, totalItem, icmsValor, ipiValor, stValor, pisValor, cofinsValor, totalComImp });
+      itensProcessados.push({ codprod: String(codprod || ''), ref, descr, marca: String(marca || '').trim(), ncm: ncm || item.campos?.ncm || item.ncm || '', qtd, prunit, desconto, totalItem, icmsValor, ipiValor, stValor, pisValor, cofinsValor, totalComImp });
     }
 
     // Gerar Excel
@@ -122,7 +122,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // Tabela de itens - Header
     const headerRow = 7;
-    const headers = ['REF', 'DESCRIÇÃO', 'MARCA', 'NCM', 'QTD', 'UNIT.', 'DESC%', 'SUBTOTAL', 'ICMS', 'IPI', 'ST', 'PIS', 'COFINS', 'TOTAL'];
+    const headers = ['CÓDIGO', 'DESCRIÇÃO', 'MARCA', 'NCM', 'QTD', 'UNIT.', 'DESC%', 'SUBTOTAL', 'ICMS', 'IPI', 'ST', 'PIS', 'COFINS', 'TOTAL'];
     headers.forEach((h, i) => {
       const cell = ws.getCell(headerRow, i + 1);
       cell.value = h;
@@ -136,7 +136,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let totalGeral = 0, totalIcms = 0, totalIpi = 0, totalSt = 0, totalPis = 0, totalCofins = 0, totalComImpGeral = 0;
     itensProcessados.forEach((item, idx) => {
       const row = headerRow + 1 + idx;
-      ws.getCell(row, 1).value = item.ref;
+      ws.getCell(row, 1).value = item.codprod || item.ref; // código interno do produto
       ws.getCell(row, 2).value = item.descr;
       ws.getCell(row, 3).value = item.marca || '-';
       ws.getCell(row, 4).value = item.ncm || '-';

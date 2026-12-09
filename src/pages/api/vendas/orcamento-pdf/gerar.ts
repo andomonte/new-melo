@@ -379,12 +379,12 @@ export default async function handler(
 
     autoTable(doc, {
       startY,
-      head: [['REF', 'DESCRIÇÃO', 'MARCA', 'NCM', 'QTD', 'UNIT.', 'DESC%', 'SUBTOTAL', 'ICMS', 'IPI', 'ST', 'PIS', 'COFINS', 'TOTAL']],
+      head: [['CÓDIGO', 'DESCRIÇÃO', 'MARCA', 'NCM', 'QTD', 'UNIT.', 'DESC%', 'SUBTOTAL', 'ICMS', 'IPI', 'ST', 'PIS', 'COFINS', 'TOTAL']],
       body: dadosOrcamento.itens.map((item) => {
         const stValor = Number((item as any).st_valor || 0);
         const totalItem = item.total + item.ipi_valor + stValor;
         return [
-          item.ref,
+          item.codprod || item.ref, // código interno do produto (pedido do usuário em 09/12/2026)
           item.descr.substring(0, 45),
           (item.marca || '-').substring(0, 18),
           item.ncm || '-',
