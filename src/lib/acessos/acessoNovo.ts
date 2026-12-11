@@ -82,7 +82,7 @@ export async function acessoEfetivo(login: string, filial?: string | null): Prom
   )).rows[0]?.nome ?? null;
 
   const { rows } = codigoFilial == null ? { rows: [] as any[] } : await pool.query(
-    `SELECT a.id, a.tela_path, a.tela_nome, a.chave
+    `SELECT a.id, a.tela_path, a.tela_nome, a.chave, a.nivel
        FROM db_manaus.acs_acesso_efetivo($1, $2) e
        JOIN db_manaus.acs_acao a ON a.id = e.acao_id
       ORDER BY a.modulo, a.ordem`,
@@ -91,36 +91,57 @@ export async function acessoEfetivo(login: string, filial?: string | null): Prom
   return { ativo: true, perfil, codigoFilial, ...(await montarFormatoLegado(rows, perfil)) };
 }
 
+/** Ações que só consultam: não contam para liberar editar/cadastrar no formato antigo. */
+const CHAVES_CONSULTA = new Set(['ver', 'exportar', 'imprimir']);
+
 async function montarFormatoLegado(
-  rows: { id: number; tela_path: string; tela_nome: string; chave: string }[],
+  rows: { id: number; tela_path: string; tela_nome: string; chave: string; nivel?: number | null }[],
   perfil: string | null,
 ): Promise<{ permissoes: PermissaoLegada[]; funcoes: FuncaoLegada[]; acoes: string[] }> {
   const pool = getPgPool();
-  const porTela = new Map<string, { nome: string; idVer?: number; chaves: Set<string> }>();
+  const porTela = new Map<string, { nome: string; idVer?: number; chaves: Set<string>; operacional: boolean; completo: boolean }>();
   for (const r of rows) {
-    const t = porTela.get(r.tela_path) ?? { nome: r.tela_nome, chaves: new Set<string>() };
+    const t = porTela.get(r.tela_path) ?? { nome: r.tela_nome, chaves: new Set<string>(), operacional: false, completo: false };
     t.chaves.add(r.chave);
     if (r.chave === 'ver') t.idVer = r.id;
+    if (!CHAVES_CONSULTA.has(r.chave)) t.operacional = true;
+    if (Number(r.nivel) >= 3) t.completo = true;
     porTela.set(r.tela_path, t);
   }
   const telasVisiveis = [...porTela.entries()].filter(([, t]) => t.chaves.has('ver'));
 
   const codigos = new Map<string, { codigo: number; nome: string }>();
+  // Chaves que existem no catálogo de cada tela (para saber se a tela tem "editar"/"incluir"/"excluir").
+  const catalogo = new Map<string, Set<string>>();
   if (telasVisiveis.length) {
+    const caminhos = telasVisiveis.map(([p]) => p);
     const r = await pool.query(
       `SELECT "PATH_TELA" AS p, min("CODIGO_TELA") AS c, min("NOME_TELA") AS n
          FROM db_manaus.tb_telas WHERE "PATH_TELA" = ANY($1::text[]) GROUP BY "PATH_TELA"`,
-      [telasVisiveis.map(([p]) => p)],
+      [caminhos],
     );
     for (const x of r.rows) codigos.set(x.p, { codigo: Number(x.c), nome: x.n });
+    const cat = await pool.query(
+      `SELECT tela_path, array_agg(chave) AS chaves FROM db_manaus.acs_acao
+        WHERE ativo AND tela_path = ANY($1::text[]) GROUP BY tela_path`,
+      [caminhos],
+    );
+    for (const x of cat.rows) catalogo.set(x.tela_path, new Set<string>(x.chaves));
   }
+  // Sinais do modelo atual (editar/cadastrar/remover/exportar), que muitas telas ainda usam.
+  // Se a tela tem a ação no catálogo, vale a ação. Se o catálogo da tela NÃO tem essa ação
+  // (ex.: Entrada por XML não tem "editar"; as operações são ações específicas), o sinal
+  // segue o que a pessoa pode fazer na tela: alguma ação além de consultar → editar/cadastrar;
+  // alguma ação de nível Completo → remover. Assim a tela não esconde o que o perfil libera.
+  const sinal = (path: string, t: { chaves: Set<string> }, chave: string, semNoCatalogo: boolean) =>
+    t.chaves.has(chave) || (!(catalogo.get(path)?.has(chave)) && semNoCatalogo);
   const permissoes: PermissaoLegada[] = telasVisiveis.map(([path, t]) => ({
     id: t.idVer!,
     grupoId: perfil ?? '',
-    editar: t.chaves.has('editar'),
-    cadastrar: t.chaves.has('incluir'),
-    remover: t.chaves.has('excluir'),
-    exportar: t.chaves.has('exportar'),
+    editar: sinal(path, t, 'editar', t.operacional),
+    cadastrar: sinal(path, t, 'incluir', t.operacional),
+    remover: sinal(path, t, 'excluir', t.completo),
+    exportar: sinal(path, t, 'exportar', true),
     tb_telas: {
       CODIGO_TELA: codigos.get(path)?.codigo ?? 0,
       PATH_TELA: path,

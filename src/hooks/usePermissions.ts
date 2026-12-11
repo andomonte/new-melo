@@ -59,6 +59,38 @@ export function usePermissions(): UserPermissions {
     };
   }
 
+  // Modelo novo de acessos: vale o que o perfil libera na tela atual (ações do catálogo),
+  // não o nome do perfil. Ver lib/acessos/acessoNovo.ts (sinais editar/cadastrar/remover).
+  if (user.acessoNovo) {
+    let tela = '';
+    try {
+      const t = sessionStorage.getItem('telaAtualMelo');
+      tela = t ? String(JSON.parse(t)) : '';
+    } catch {
+      tela = '';
+    }
+    if (!tela && typeof window !== 'undefined') tela = window.location.pathname;
+    const acoes = new Set(user.acoes ?? []);
+    const tem = (chave: string) => acoes.has(`${tela}:${chave}`);
+    const legado = user.permissoes?.find((p) => p.tb_telas?.PATH_TELA === tela);
+    const editar = !!legado?.editar;
+    const cadastrar = !!legado?.cadastrar;
+    return {
+      canCreate: cadastrar,
+      canEdit: editar || cadastrar,
+      canDelete: !!legado?.remover,
+      canView: !!legado,
+      canSubmit: tem('submeter') || tem('submeter-selecionadas'),
+      canApprove: tem('aprovar') || tem('aprovar-selecionadas'),
+      canReject: tem('reprovar') || tem('reprovar-selecionadas'),
+      canManageItems: editar || cadastrar,
+      canCancel: tem('cancelar') || editar,
+      canManageUsers: acoes.has('/admin/acessos:editar-usuarios'),
+      canViewReports: true,
+      canExport: legado?.exportar !== false,
+    };
+  }
+
   // Verificar se o usuário tem acesso às telas de compras
   const hasComprasAccess = user.permissoes?.some(p => 
     p.tb_telas?.PATH_TELA?.includes('compra') || 

@@ -267,7 +267,7 @@ export async function detalheUsuario(login: string) {
     `SELECT up.codigo_filial, up.perfil_id, p.nome AS perfil FROM db_manaus.acs_usuario_perfil up
        JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id WHERE up.login = $1`, [login])).rows;
   const perfisAtuais = (await pool.query(
-    `SELECT codigo_filial, perfil_name FROM db_manaus.tb_user_perfil WHERE user_login_id = $1`, [login])).rows;
+    `SELECT codigo_filial, perfil_name, codusr_delphi FROM db_manaus.tb_user_perfil WHERE user_login_id = $1`, [login])).rows;
   const excecoes = (await pool.query(
     `SELECT e.id, e.acao_id, e.codigo_filial, e.efeito, e.motivo, e.valido_ate, e.criado_por, e.criado_em,
             a.modulo, a.tela_nome, a.nome AS acao_nome,
@@ -280,6 +280,7 @@ export async function detalheUsuario(login: string) {
       ...f,
       perfil_id: perfis.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_id ?? null,
       perfil_atual: perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_name ?? null,
+      codusr_delphi: perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.codusr_delphi?.trim() || null,
     })),
     excecoes,
   };
@@ -372,6 +373,8 @@ export type ExcecaoCompacta = [acaoId: number, efeito: 'P' | 'N', motivo: number
 
 export async function salvarAcessoUsuario(usuario: string, login: string, d: {
   perfil_id: number; filiais: number[]; motivos: string[]; excecoes: ExcecaoCompacta[]; codusr_delphi?: string | null;
+  /** Código Delphi por filial → tb_user_perfil.codusr_delphi (o que faturamento e caixa usam). */
+  delphi_filial?: Record<string, string | null>;
 }) {
   const perfilId = Number(d.perfil_id);
   if (!perfilId) throw new ErroAcesso('Escolha o perfil.');
@@ -396,6 +399,38 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
        ON CONFLICT (login) DO UPDATE SET codusr_delphi = COALESCE(EXCLUDED.codusr_delphi, db_manaus.acs_usuario.codusr_delphi),
          atualizado_em = now()`, [login, d.codusr_delphi?.trim() || null]);
     await c.query(`SELECT 1 FROM db_manaus.acs_usuario WHERE login = $1 FOR UPDATE`, [login]);
+
+    // Código Delphi por filial (tb_user_perfil, a linha da filial no cadastro de hoje).
+    if (d.delphi_filial && typeof d.delphi_filial === 'object') {
+      const nomes = new Map((await filiaisDoUsuario(login)).map((f) => [f.codigo_filial, f.nome_filial]));
+      for (const [k, v] of Object.entries(d.delphi_filial)) {
+        const cf = Number(k);
+        if (!filiaisPermitidas.has(cf)) continue;
+        const novo = String(v ?? '').trim().slice(0, 10) || null;
+        const atual = (await c.query(
+          `SELECT codusr_delphi FROM db_manaus.tb_user_perfil WHERE user_login_id = $1 AND codigo_filial = $2 FOR UPDATE`,
+          [login, cf])).rows;
+        const antes = atual.length ? (String(atual[0].codusr_delphi ?? '').trim() || null) : null;
+        if (antes === novo) continue;
+        if (atual.length) {
+          await c.query(`UPDATE db_manaus.tb_user_perfil SET codusr_delphi = $3 WHERE user_login_id = $1 AND codigo_filial = $2`,
+            [login, cf, novo]);
+        } else if (novo) {
+          const nome = nomes.get(cf) ?? (await c.query(
+            `SELECT nome_filial FROM db_manaus.tb_filial WHERE codigo_filial = $1`, [cf])).rows[0]?.nome_filial ?? null;
+          await c.query(
+            `INSERT INTO db_manaus.tb_user_perfil (user_login_id, perfil_name, codigo_filial, nome_filial, codusr_delphi)
+             VALUES ($1,$2,$3,$4,$5)`, [login, PERFIL_RESERVA, cf, nome, novo]);
+        }
+        await auditar(c, usuario, 'USUARIO', login, 'ALTERAR', { filial: cf, codusr_delphi: antes }, { filial: cf, codusr_delphi: novo });
+      }
+      // No modelo novo fica o da primeira filial que tiver (normalmente Manaus), para a lista.
+      await c.query(
+        `UPDATE db_manaus.acs_usuario SET codusr_delphi = (
+            SELECT NULLIF(trim(codusr_delphi), '') FROM db_manaus.tb_user_perfil
+             WHERE user_login_id = $1 AND NULLIF(trim(codusr_delphi), '') IS NOT NULL ORDER BY codigo_filial LIMIT 1)
+          WHERE login = $1`, [login]);
+    }
 
     // perfil
     const perfisAntes = (await c.query(
@@ -527,13 +562,21 @@ export async function listarFiliais() {
  * - tb_user_perfil.perfil_name = 'ACESSO NOVO' (migration 110): perfil de reserva sem telas no
  *   modelo atual; se o acesso novo for desligado, o usuário fica sem acesso (e não com acesso
  *   indevido).
- * Armazéns e funções do modelo atual não são gravados (ficam na tela de hoje, se precisar).
+ * Vínculos por filial (vendedor, comprador, operador, código Delphi, armazéns) vão para
+ * tb_user_perfil e tb_login_armazem_user, como na tela antiga. Funções valem pelo perfil novo.
  */
 const PERFIL_RESERVA = 'ACESSO NOVO';
+
+export type VinculoFilial = {
+  codvend?: string | null; codcomprador?: string | null; cod_conta?: string | null;
+  codusr_delphi?: string | null; armazens?: number[];
+};
 
 export async function criarUsuario(usuario: string, d: {
   login: string; nome: string; perfil_id: number; filiais: number[]; codusr_delphi?: string | null;
   codvend?: string | null; ligar?: boolean;
+  /** Vínculos por filial (como na tela antiga): vendedor, comprador, operador de caixa, código Delphi, armazéns. */
+  vinculos?: Record<string, VinculoFilial | undefined>;
 }) {
   const login = String(d.login || '').trim().toUpperCase();
   const nome = String(d.nome || '').trim().toUpperCase();
@@ -555,26 +598,58 @@ export async function criarUsuario(usuario: string, d: {
     await c.query(
       `INSERT INTO db_manaus.tb_login_user (login_user_login, login_user_name, login_user_password) VALUES ($1,$2,$3)`,
       [login, nome, hash]);
+    const txt = (v: unknown, max: number) => {
+      const t = String(v ?? '').trim();
+      return t ? t.slice(0, max) : null;
+    };
+    const vinc: Record<number, { codvend: string | null; codcomprador: string | null; cod_conta: string | null; codusr_delphi: string | null; armazens: number[] }> = {};
     for (const f of fil) {
+      const v = d.vinculos?.[String(f.codigo_filial)] ?? {};
+      vinc[f.codigo_filial] = {
+        codvend: txt(v.codvend ?? d.codvend, 10),
+        codcomprador: txt(v.codcomprador, 10),
+        cod_conta: txt(v.cod_conta, 10),
+        codusr_delphi: txt(v.codusr_delphi ?? d.codusr_delphi, 10),
+        armazens: [...new Set((v.armazens ?? []).map(Number).filter((x) => Number.isInteger(x) && x > 0))],
+      };
+    }
+    for (const f of fil) {
+      const v = vinc[f.codigo_filial];
       await c.query(
-        `INSERT INTO db_manaus.tb_user_perfil (user_login_id, perfil_name, codigo_filial, nome_filial, codvend, codusr_delphi)
-         VALUES ($1,$2,$3,$4,$5,$6)`,
-        [login, PERFIL_RESERVA, f.codigo_filial, f.nome_filial, d.codvend?.trim() || null, d.codusr_delphi?.trim() || null]);
+        `INSERT INTO db_manaus.tb_user_perfil (user_login_id, perfil_name, codigo_filial, nome_filial, codvend, codcomprador, cod_conta, codusr_delphi)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [login, PERFIL_RESERVA, f.codigo_filial, f.nome_filial, v.codvend, v.codcomprador, v.cod_conta, v.codusr_delphi]);
       await c.query(
         `INSERT INTO db_manaus.tb_login_filiais (login_user_login, codigo_filial, nome_filial) VALUES ($1,$2,$3)`,
         [login, f.codigo_filial, f.nome_filial]);
+      if (v.armazens.length) {
+        // Só armazéns ativos daquela filial (dbarmazem.filial guarda o nome da filial).
+        const ok = (await c.query(
+          `SELECT id_armazem FROM db_manaus.dbarmazem
+            WHERE id_armazem = ANY($1::int[]) AND upper(trim(filial)) = upper(trim($2))`,
+          [v.armazens, f.nome_filial])).rows.map((r) => Number(r.id_armazem));
+        if (ok.length !== v.armazens.length) throw new ErroAcesso(`Armazém que não é da filial ${f.nome_filial}.`);
+        for (const a of ok) {
+          await c.query(
+            `INSERT INTO db_manaus.tb_login_armazem_user (id_armazem, login_user_login, login_perfil_name, codigo_filial)
+             VALUES ($1,$2,$3,$4)`,
+            [a, login, PERFIL_RESERVA, f.codigo_filial]);
+        }
+      }
     }
+    // Código Delphi do modelo novo: o da primeira filial que tiver (normalmente Manaus).
+    const delphi = fil.map((f) => vinc[f.codigo_filial].codusr_delphi).find(Boolean) ?? null;
     const ligar = d.ligar !== false;
     await c.query(
       `INSERT INTO db_manaus.acs_usuario (login, usa_acesso_novo, codusr_delphi, ativado_em, ativado_por)
        VALUES ($1,$2,$3, CASE WHEN $2 THEN now() END, CASE WHEN $2 THEN $4 END)`,
-      [login, ligar, d.codusr_delphi?.trim() || null, usuario]);
+      [login, ligar, delphi, usuario]);
     for (const f of fil) {
       await c.query(`INSERT INTO db_manaus.acs_usuario_perfil (login, codigo_filial, perfil_id) VALUES ($1,$2,$3)`,
         [login, f.codigo_filial, d.perfil_id]);
     }
     await auditar(c, usuario, 'USUARIO', login, 'INCLUIR', null,
-      { novo_login: true, nome, perfil: p.nome, filiais, codusr_delphi: d.codusr_delphi || null, codvend: d.codvend || null, acesso_novo: ligar });
+      { novo_login: true, nome, perfil: p.nome, filiais, vinculos: vinc, acesso_novo: ligar });
     return { login, senha_inicial: 'igual ao login' };
   });
 }

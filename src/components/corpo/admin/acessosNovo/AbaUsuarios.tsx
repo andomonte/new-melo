@@ -17,7 +17,7 @@ type UsuarioLista = {
 type Ficha = {
   login: string; nome: string; no_modelo_novo: boolean; usa_acesso_novo: boolean; codusr_delphi: string | null;
   ativado_em: string | null; ativado_por: string | null;
-  filiais: { codigo_filial: number; nome_filial: string | null; perfil_id: number | null; perfil_atual: string | null }[];
+  filiais: { codigo_filial: number; nome_filial: string | null; perfil_id: number | null; perfil_atual: string | null; codusr_delphi: string | null }[];
   excecoes: {
     id: number; acao_id: number; codigo_filial: number | null; efeito: 'PERMITIR' | 'NEGAR'; motivo: string;
     valido_ate: string | null; criado_por: string | null; modulo: string; tela_nome: string; acao_nome: string; vencida: boolean;
@@ -184,7 +184,7 @@ function FichaUsuario({
   const [salvando, setSalvando] = useState(false);
   const [confirmarChave, setConfirmarChave] = useState(false);
   const [confirmarSalvar, setConfirmarSalvar] = useState(false);
-  const [codusr, setCodusr] = useState('');
+  const [delphi, setDelphi] = useState<Record<number, string>>({});
 
   const carregar = async () => {
     try {
@@ -193,7 +193,7 @@ function FichaUsuario({
       setPerfilId(perfilPrincipal(d));
       setFiliaisSel(d.no_modelo_novo ? d.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : d.filiais.map((x) => x.codigo_filial));
       setExc(excecoesIniciais(d));
-      setCodusr(d.codusr_delphi || '');
+      setDelphi(delphiDaFicha(d));
     } catch (e) {
       toast({ title: 'Não foi possível abrir o usuário', description: erroMsg(e), variant: 'destructive' });
     }
@@ -273,7 +273,7 @@ function FichaUsuario({
     };
   }, [f, base, perfis, perfilSalvo, perfilId, filiaisSel, grupos, valorSalvo, valor, perdidas, exc, excIniciais, porId, acoesPerfil]);
 
-  const alterado = !!resumo && (resumo.linhas.length > 0 || (codusr.trim() || '') !== (f?.codusr_delphi || ''));
+  const alterado = !!resumo && (resumo.linhas.length > 0 || (!!f && f.filiais.some((x) => (delphi[x.codigo_filial] || '') !== (x.codusr_delphi || ''))));
 
   const salvar = async (motivo: string, validoAte: string | null) => {
     if (!perfilId) return;
@@ -289,7 +289,8 @@ function FichaUsuario({
     setSalvando(true);
     try {
       const r = await api.post('/api/acessos/usuarios', {
-        acao: 'salvar', login, perfil_id: perfilId, filiais: filiaisSel, motivos, excecoes, codusr_delphi: codusr.trim() || null,
+        acao: 'salvar', login, perfil_id: perfilId, filiais: filiaisSel, motivos, excecoes,
+        delphi_filial: Object.fromEntries((f?.filiais || []).map((x) => [x.codigo_filial, delphi[x.codigo_filial] || null])),
       });
       setConfirmarSalvar(false);
       toast({ title: 'Acesso salvo', description: `${r.data.data.incluidas} exceção(ões) nova(s), ${r.data.data.removidas} removida(s).` });
@@ -323,7 +324,7 @@ function FichaUsuario({
     setPerfilId(perfilPrincipal(f));
     setFiliaisSel(f.no_modelo_novo ? f.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : f.filiais.map((x) => x.codigo_filial));
     setExc(excecoesIniciais(f));
-    setCodusr(f.codusr_delphi || '');
+    setDelphi(delphiDaFicha(f));
   };
 
   const fechar = () => {
@@ -389,10 +390,12 @@ function FichaUsuario({
             })}
           </div>
         </div>
-        <div>
-          <label className="text-xs text-gray-500 block">Código Delphi</label>
-          <input className={`${inp} w-24`} disabled={!podeEditar} value={codusr} maxLength={10} onChange={(e) => setCodusr(e.target.value)} />
-        </div>
+        {f.filiais.filter((x) => filiaisSel.includes(x.codigo_filial) && x.nome_filial).map((x) => (
+          <DelphiFilial key={x.codigo_filial} nomeFilial={x.nome_filial!} disabled={!podeEditar}
+            rotulo={f.filiais.length > 1 ? `Código Delphi (${x.nome_filial})` : 'Código Delphi'}
+            valor={delphi[x.codigo_filial] || ''}
+            onChange={(v) => setDelphi((m) => ({ ...m, [x.codigo_filial]: v }))} />
+        ))}
       </div>
       {perfisDiferentes && (
         <div className="text-xs rounded px-2 py-1 bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
@@ -489,9 +492,16 @@ function NovoUsuario({
 }) {
   const { toast } = useToast();
   const [filiais, setFiliais] = useState<{ codigo_filial: number; nome_filial: string }[]>([]);
-  const [d, setD] = useState({ login: '', nome: '', perfil_id: '', codusr_delphi: '', codvend: '', ligar: podeAtivar });
+  const [d, setD] = useState({ login: '', nome: '', perfil_id: '', ligar: podeAtivar });
   const [marcadas, setMarcadas] = useState<number[]>([]);
+  const [vinculos, setVinculos] = useState<Record<number, Vinculo>>({});
+  const [armazens, setArmazens] = useState<{ id_armazem: number; nome: string; filial: string; ativo: boolean }[]>([]);
   const [salvando, setSalvando] = useState(false);
+  useEffect(() => {
+    api.get('/api/armazensUsuario/buscarArmazens', { params: { login_user_login: '' } })
+      .then((r) => setArmazens((r.data?.data || []).filter((a: any) => a.ativo !== false)))
+      .catch(() => setArmazens([]));
+  }, []);
   useEffect(() => {
     api.get('/api/acessos/usuarios', { params: { filiais: 1 } })
       .then((r) => {
@@ -506,7 +516,7 @@ function NovoUsuario({
     try {
       const r = await api.post('/api/acessos/usuarios', {
         acao: 'novo', login: d.login, nome: d.nome, perfil_id: Number(d.perfil_id), filiais: marcadas,
-        codusr_delphi: d.codusr_delphi, codvend: d.codvend, ligar: podeAtivar && d.ligar,
+        vinculos: Object.fromEntries(marcadas.map((f) => [f, vinculos[f] ?? {}])), ligar: podeAtivar && d.ligar,
       });
       const login = r.data.data.login;
       toast({ title: `Usuário ${login} criado`, description: `Senha inicial: ${login} (em maiúsculas). Peça para trocar no primeiro acesso.` });
@@ -520,7 +530,7 @@ function NovoUsuario({
   const ok = d.login.trim().length >= 3 && d.nome.trim().length >= 3 && d.perfil_id && marcadas.length > 0;
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center">
-      <div className="bg-white dark:bg-zinc-800 rounded-lg p-4 w-[520px] space-y-3">
+      <div className="bg-white dark:bg-zinc-800 rounded-lg p-4 w-[760px] max-h-[92vh] overflow-auto space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="font-semibold">Novo usuário</h3>
           <button onClick={onFechar} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
@@ -546,11 +556,16 @@ function NovoUsuario({
                 </label>
               ))}
             </div></div>
-          <div><label className="text-xs text-gray-500">Código Delphi (opcional)</label>
-            <input className={`${inp} w-full`} value={d.codusr_delphi} maxLength={10} onChange={(e) => setD({ ...d, codusr_delphi: e.target.value.trim() })} /></div>
-          <div><label className="text-xs text-gray-500">Código de vendedor (opcional)</label>
-            <input className={`${inp} w-full`} value={d.codvend} maxLength={10} onChange={(e) => setD({ ...d, codvend: e.target.value.trim() })} /></div>
         </div>
+        {filiais.filter((f) => marcadas.includes(f.codigo_filial)).map((f) => (
+          <VinculosFilial
+            key={f.codigo_filial}
+            nomeFilial={f.nome_filial}
+            valor={vinculos[f.codigo_filial] ?? {}}
+            armazens={armazens.filter((a) => String(a.filial || '').trim().toUpperCase() === f.nome_filial.trim().toUpperCase())}
+            onChange={(v) => setVinculos((m) => ({ ...m, [f.codigo_filial]: v }))}
+          />
+        ))}
         {podeAtivar && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={d.ligar} onChange={(e) => setD({ ...d, ligar: e.target.checked })} />
@@ -558,7 +573,7 @@ function NovoUsuario({
           </label>
         )}
         <div className="text-xs text-gray-500">
-          A senha inicial é o próprio login, em maiúsculas. Armazéns e vínculos de comprador e operador de caixa continuam na tela Acessos › Usuários.
+          A senha inicial é o próprio login, em maiúsculas. Vendedor, comprador, operador, código Delphi e armazéns são opcionais e valem por filial.
         </div>
         <div className="flex justify-end gap-2">
           <button className="px-3 py-1.5 rounded border text-sm dark:border-zinc-600" onClick={onFechar}>Cancelar</button>
@@ -569,4 +584,108 @@ function NovoUsuario({
       </div>
     </div>
   );
+}
+
+type Vinculo = { codvend?: string; codcomprador?: string; cod_conta?: string; codusr_delphi?: string; armazens?: number[] };
+type Opcao = { value: string; label: string };
+
+/** Lista de uma filial (as tabelas de vendedor, comprador, conta e usuário Delphi são por filial). */
+function useOpcoes(url: string, nomeFilial: string, mapear: (x: any) => Opcao) {
+  const [opcoes, setOpcoes] = useState<Opcao[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    api.get(url, { params: { filial: nomeFilial, page: 1, perPage: 9999, search: '' } })
+      .then((r) => {
+        const l = r.data?.data ?? r.data?.usuarios ?? [];
+        if (vivo) setOpcoes(l.map(mapear));
+      })
+      .catch(() => vivo && setOpcoes([]));
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, nomeFilial]);
+  return opcoes;
+}
+
+/** Campo com busca: digita parte do código ou do nome e escolhe na lista. */
+function CampoBusca({ rotulo, opcoes, valor, onChange, id, disabled, largura }: {
+  rotulo: string; opcoes: Opcao[]; valor?: string; onChange: (v: string) => void; id: string;
+  disabled?: boolean; largura?: string;
+}) {
+  const atual = opcoes.find((o) => o.value === valor);
+  const [texto, setTexto] = useState(atual?.label ?? valor ?? '');
+  useEffect(() => { setTexto(atual?.label ?? valor ?? ''); }, [atual, valor]);
+  return (
+    <div className={largura}>
+      <label className="text-xs text-gray-500 block">{rotulo}{largura ? '' : ' (opcional)'}</label>
+      <input
+        className={`${inp} w-full`}
+        disabled={disabled}
+        list={id}
+        value={texto}
+        placeholder={opcoes.length ? 'Digite para buscar' : 'Carregando...'}
+        onChange={(e) => {
+          const t = e.target.value;
+          setTexto(t);
+          const o = opcoes.find((x) => x.label === t);
+          onChange(o ? o.value : '');
+        }}
+        onBlur={() => { if (!opcoes.some((x) => x.label === texto)) { setTexto(''); onChange(''); } }}
+      />
+      <datalist id={id}>
+        {opcoes.map((o) => <option key={o.value} value={o.label} />)}
+      </datalist>
+    </div>
+  );
+}
+
+function VinculosFilial({ nomeFilial, valor, armazens, onChange }: {
+  nomeFilial: string; valor: Vinculo;
+  armazens: { id_armazem: number; nome: string }[];
+  onChange: (v: Vinculo) => void;
+}) {
+  const vendedores = useOpcoes('/api/vendedores/get', nomeFilial, (v) => ({ value: String(v.codvend), label: `${v.codvend} - ${v.nome}` }));
+  const compradores = useOpcoes('/api/compradores/get', nomeFilial, (c) => ({ value: String(c.codcomprador), label: `${c.codcomprador} - ${c.nome}` }));
+  const contas = useOpcoes('/api/contas-caixa/get', nomeFilial, (c) => ({ value: String(c.cod_conta), label: `${c.cod_conta} - ${c.nro_conta}` }));
+  const delphi = useOpcoes('/api/usuarios/codigos-delphi', nomeFilial, (u) => ({ value: String(u.value), label: String(u.label) }));
+  const marcados = valor.armazens ?? [];
+  const chave = nomeFilial.replace(/\W/g, '');
+  return (
+    <div className="border rounded p-3 space-y-2 dark:border-zinc-600">
+      <div className="text-sm font-semibold">Vínculos em {nomeFilial}</div>
+      <div className="grid grid-cols-2 gap-2">
+        <CampoBusca id={`vend-${chave}`} rotulo="Vendedor" opcoes={vendedores} valor={valor.codvend} onChange={(x) => onChange({ ...valor, codvend: x })} />
+        <CampoBusca id={`comp-${chave}`} rotulo="Comprador" opcoes={compradores} valor={valor.codcomprador} onChange={(x) => onChange({ ...valor, codcomprador: x })} />
+        <CampoBusca id={`conta-${chave}`} rotulo="Operador (conta de caixa)" opcoes={contas} valor={valor.cod_conta} onChange={(x) => onChange({ ...valor, cod_conta: x })} />
+        <CampoBusca id={`delphi-${chave}`} rotulo="Código Delphi" opcoes={delphi} valor={valor.codusr_delphi} onChange={(x) => onChange({ ...valor, codusr_delphi: x })} />
+      </div>
+      <div>
+        <label className="text-xs text-gray-500">Armazéns (opcional)</label>
+        <div className="flex flex-wrap gap-3 mt-1">
+          {armazens.length === 0 && <span className="text-xs text-gray-400">Nenhum armazém ativo nesta filial.</span>}
+          {armazens.map((a) => (
+            <label key={a.id_armazem} className="flex items-center gap-1 text-sm">
+              <input type="checkbox" checked={marcados.includes(a.id_armazem)}
+                onChange={(e) => onChange({ ...valor, armazens: e.target.checked ? [...marcados, a.id_armazem] : marcados.filter((x) => x !== a.id_armazem) })} />
+              {a.id_armazem} - {a.nome}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Código Delphi da pessoa numa filial (tb_user_perfil.codusr_delphi — é o que o faturamento usa). */
+function DelphiFilial({ nomeFilial, valor, onChange, disabled, rotulo }: {
+  nomeFilial: string; valor: string; onChange: (v: string) => void; disabled?: boolean; rotulo: string;
+}) {
+  const opcoes = useOpcoes('/api/usuarios/codigos-delphi', nomeFilial, (u) => ({ value: String(u.value), label: String(u.label) }));
+  return (
+    <CampoBusca id={`delphi-ficha-${nomeFilial.replace(/\W/g, '')}`} rotulo={rotulo} opcoes={opcoes} valor={valor}
+      onChange={onChange} disabled={disabled} largura="w-72" />
+  );
+}
+
+function delphiDaFicha(f: Ficha): Record<number, string> {
+  return Object.fromEntries(f.filiais.map((x) => [x.codigo_filial, x.codusr_delphi || '']));
 }
