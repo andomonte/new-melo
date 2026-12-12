@@ -168,12 +168,12 @@ export async function lancarNotaServico(
 ) {
   const nroform = texto(e.nroform, 15);
   const verificacao = texto(e.verificacao, 50);
-  const chave = String(e.chave_acesso || '').replace(/\D/g, '') || null;
+  const chave = String(e.chave_acesso || '').toUpperCase().replace(/[^0-9A-Z]/g, '') || null; // 1.02: tem letras
   if (!e.codcli) throw new NfsValidacaoError('Informe o cliente (tomador).');
   // emissão pelo sistema: o número e a chave chegam depois, na resposta da Sefin
   if (!extra.pendenteEmissao) {
     if (!nroform) throw new NfsValidacaoError('Informe o número da nota.');
-    if (chave && chave.length !== 50) throw new NfsValidacaoError('A chave de acesso da NFS-e nacional tem 50 dígitos.');
+    if (chave && chave.length !== 50) throw new NfsValidacaoError('A chave de acesso da NFS-e nacional tem 50 posições.');
     if (!verificacao && !chave) throw new NfsValidacaoError('Informe a chave de acesso (nota nacional) ou o código de verificação (nota da prefeitura).');
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(e.dtemissao || ''))) throw new NfsValidacaoError('Informe a data de emissão.');

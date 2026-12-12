@@ -49,7 +49,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               c.cidade AS cli_cidade, c.uf AS cli_uf, c.cep AS cli_cep, c.email AS cli_email
          FROM nfs_nota n LEFT JOIN dbclien c ON c.codcli = n.codcli WHERE n.codfat = $1`, [codfat])).rows[0];
     if (!n) return res.status(404).send('Nota não encontrada.');
-    const chave = String(n.chave_acesso || '').replace(/\D/g, '');
+    const chave = String(n.chave_acesso || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
     if (chave.length === 50 && !req.query.proprio) {
       try {

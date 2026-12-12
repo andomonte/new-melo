@@ -25,7 +25,7 @@ import {
 } from '../notasServico';
 import { assinarXmlNfse } from './assinatura';
 import { chavePorDps, consultarNfse, enviarDps, enviarEvento, SefinConexaoError } from './cliente';
-import { agoraBrasilia, montarDps, montarPedidoCancelamento, type AmbienteSefin } from './xml';
+import { agoraBrasilia, montarDps, montarPedidoCancelamento, normalizarChaveNfse, type AmbienteSefin } from './xml';
 
 const so = (v: any) => String(v ?? '').replace(/\D/g, '');
 
@@ -186,7 +186,7 @@ export async function cancelarNfseNoPortal(
     `SELECT codfat, chave_acesso, cancel, origem, ambiente_nfse FROM nfs_nota WHERE codfat = $1 FOR UPDATE`, [codfat])).rows[0];
   if (!n) throw new NfsValidacaoError('Nota não encontrada.');
   if (n.cancel === 'S') throw new NfsValidacaoError('A nota já está cancelada.');
-  if (so(n.chave_acesso).length !== 50) throw new NfsValidacaoError('A nota não tem chave de acesso nacional.');
+  if (normalizarChaveNfse(n.chave_acesso).length !== 50) throw new NfsValidacaoError('A nota não tem chave de acesso nacional.');
   const texto = String(motivo || '').trim();
   if (texto.length < 15) throw new NfsValidacaoError('Descreva o motivo do cancelamento (mínimo 15 caracteres).');
 

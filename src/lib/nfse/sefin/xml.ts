@@ -1,9 +1,12 @@
 /**
  * Montagem do XML da DPS e do Pedido de Registro de Evento (cancelamento) do Sistema Nacional NFS-e.
- * Leiaute v1.01 — há duas variantes vivas (conferidas com os XSD oficiais em 25/11/2026):
- *   PRODUCAO (esquema 09/02/2026): cServ = cTribNac, cTribMun?, xDescServ, cNBS?; deduções em vDedRed
- *   RESTRITA (esquema 20/10/2026): + finNFSe (obrigatório, "0") depois de tpEmit;
- *                                  cServ = cTribNac, cTribMun?, cNBS?, cIntContrib?, xDescServ
+ * Há duas variantes vivas:
+ *   PRODUCAO (v1.01, esquema 09/02/2026): cServ = cTribNac, cTribMun?, xDescServ, cNBS?; deduções em vDedRed
+ *   RESTRITA (v1.02, esquema 08/12/2026 — NT 009; desde a release 3, de 07/12/2026, a restrita recusa 1.01 com E1235):
+ *     + finNFSe (obrigatório, "0") depois de tpEmit; + indDest (obrigatório, "0" = destinatário é o tomador) depois de toma;
+ *     cServ = cTribNac, cTribMun?, cNBS?, cIntContrib?, xDescServ.
+ *     A chave de acesso passa a ter letras: [0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9] (50 posições).
+ *   O endpoint atual de produção (/SefinNacional) segue em 1.01; a 1.02 em produção é o /v2 (ainda não usado).
  * Os XML saem SEM assinatura (ver assinatura.ts). Só servidor.
  */
 export type AmbienteSefin = 'PRODUCAO' | 'RESTRITA';
@@ -14,6 +17,10 @@ const esc = (v: any) => String(v ?? '')
   .replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
 const dec = (v: number) => (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
 const so = (v: any) => String(v ?? '').replace(/\D/g, '');
+/** Chave de acesso da NFS-e: 50 posições, dígitos e (desde o leiaute 1.02) letras maiúsculas. */
+export const normalizarChaveNfse = (v: any) => String(v ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+/** Versão do leiaute por ambiente (ver cabeçalho). */
+export const versaoLeiaute = (ambiente: AmbienteSefin) => (ambiente === 'RESTRITA' ? '1.02' : '1.01');
 const tag = (nome: string, v: any) => (v === undefined || v === null || v === '' ? '' : `<${nome}>${v}</${nome}>`);
 
 export interface PessoaDps {
@@ -71,7 +78,7 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
   const cNbs = d.servico.cNBS ? tag('cNBS', so(d.servico.cNBS)) : '';
   const desc = tag('xDescServ', esc(d.servico.descricao).slice(0, 2000));
   const xml =
-    `<DPS versao="1.01" xmlns="http://www.sped.fazenda.gov.br/nfse"><infDPS Id="${id}">`
+    `<DPS versao="${versaoLeiaute(d.ambiente)}" xmlns="http://www.sped.fazenda.gov.br/nfse"><infDPS Id="${id}">`
     + tag('tpAmb', restrita ? '2' : '1')
     + tag('dhEmi', d.dhEmi)
     + tag('verAplic', esc(d.verAplic || 'SysMelo_1.0'))
@@ -83,6 +90,7 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
     + tag('cLocEmi', so(d.cMunEmissor))
     + `<prest>${pessoa(d.prestador, false)}<regTrib>${tag('opSimpNac', d.prestador.opSimpNac)}${d.prestador.opSimpNac === '3' ? tag('regApTribSN', d.prestador.regApTribSN || '1') : ''}${tag('regEspTrib', d.prestador.regEspTrib || '0')}</regTrib></prest>`
     + `<toma>${pessoa(d.tomador, true)}</toma>`
+    + (restrita ? tag('indDest', '0') : '')
     + `<serv><locPrest>${tag('cLocPrestacao', so(d.servico.cLocPrestacao))}</locPrest><cServ>${tag('cTribNac', so(d.servico.cTribNac).padStart(6, '0'))}${tag('cTribMun', d.servico.cTribMun ? so(d.servico.cTribMun).padStart(3, '0') : '')}${restrita ? cNbs + desc : desc + cNbs}</cServ></serv>`
     + `<valores><vServPrest>${tag('vServ', dec(v.servico))}</vServPrest>`
     + ((Number(v.descontoIncond) || 0) > 0 ? `<vDescCondIncond>${tag('vDescIncond', dec(v.descontoIncond!))}</vDescCondIncond>` : '')
@@ -105,10 +113,10 @@ export function montarPedidoCancelamento(p: {
   ambiente: AmbienteSefin; chave: string; cnpjAutor: string; dhEvento: string;
   cMotivo: '1' | '2' | '9'; motivo: string; verAplic?: string;
 }) {
-  const chave = so(p.chave);
+  const chave = normalizarChaveNfse(p.chave);
   const id = `PRE${chave}101101`;
   const xml =
-    `<pedRegEvento versao="1.01" xmlns="http://www.sped.fazenda.gov.br/nfse"><infPedReg Id="${id}">`
+    `<pedRegEvento versao="${versaoLeiaute(p.ambiente)}" xmlns="http://www.sped.fazenda.gov.br/nfse"><infPedReg Id="${id}">`
     + tag('tpAmb', p.ambiente === 'RESTRITA' ? '2' : '1')
     + tag('verAplic', esc(p.verAplic || 'SysMelo_1.0'))
     + tag('dhEvento', p.dhEvento)

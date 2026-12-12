@@ -80,8 +80,12 @@ export async function enviarDps(agent: https.Agent, ambiente: AmbienteSefin, dps
 
 /** Chave da NFS-e gerada a partir de uma DPS (para recuperar um envio cuja resposta se perdeu). */
 export async function chavePorDps(agent: https.Agent, ambiente: AmbienteSefin, idDps: string): Promise<string | null> {
-  const r = await chamar(agent, ambiente, 'GET', `/dps/${encodeURIComponent(idDps)}`);
-  return r.http === 200 ? (r.json?.chaveAcesso || null) : null;
+  // no leiaute 1.02 a Sefin quer só os 42 dígitos (sem "DPS"): E2400 com o Id completo
+  for (const id of [idDps, idDps.replace(/^DPS/, '')]) {
+    const r = await chamar(agent, ambiente, 'GET', `/dps/${encodeURIComponent(id)}`);
+    if (r.http === 200) return r.json?.chaveAcesso || null;
+  }
+  return null;
 }
 
 export async function consultarNfse(agent: https.Agent, ambiente: AmbienteSefin, chave: string): Promise<string | null> {
