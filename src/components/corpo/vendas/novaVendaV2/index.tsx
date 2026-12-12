@@ -1658,7 +1658,11 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     if (sit === 'APROVADA') {
       recarregarSaldoCliente(codcliCredito);
       if (ant === 'PENDENTE') {
-        toast({ title: 'Crédito aprovado pelo Financeiro', description: `R$ ${Number(solicitacaoCredito.valor_aprovado || 0).toFixed(2)} até ${String(solicitacaoCredito.validade || '').split('-').reverse().join('/')}. Já pode finalizar a venda.` });
+        const ate = String(solicitacaoCredito.validade || '').split('-').reverse().join('/');
+        const valorAprov = Number(solicitacaoCredito.valor_aprovado || 0);
+        toast(valorAprov > 0
+          ? { title: 'Crédito aprovado pelo Financeiro', description: `R$ ${valorAprov.toFixed(2)} até ${ate}. Já pode finalizar a venda.` }
+          : { title: 'Atraso liberado pelo Financeiro', description: `Sem crédito adicional, até ${ate}. Já pode finalizar a venda.` });
       }
     } else if (sit === 'RECUSADA' && ant === 'PENDENTE') {
       toast({ title: 'Solicitação de crédito recusada', description: solicitacaoCredito.resposta || '', variant: 'destructive' });
@@ -1756,8 +1760,21 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   // - Boleto → ativa prazo (usuário escolhe)
   // - Qualquer outra (dinheiro, pix, débito, crédito) → prazo = "À VISTA", limpa prazos
   // - Fechamento na semana → limpa forma de pagamento
+  // Orçamento reaberto (Central de Vendas, solicitação de crédito) guarda a forma pelo NOME
+  // ("BOLETO"); a tela trabalha com o id de dbtipo_documento. Sem isso isBoleto ficava falso,
+  // o efeito abaixo apagava o prazo salvo e o Prazo aparecia travado em "À VISTA".
+  useEffect(() => {
+    if (!fPagamento || !opcoesFP.length) return;
+    if (opcoesFP.some(f => f.id === fPagamento)) return;
+    const alvo = String(fPagamento).trim().toUpperCase();
+    const fp = opcoesFP.find(f => (f.descricao || '').trim().toUpperCase() === alvo);
+    if (fp) setFPagamento(fp.id);
+  }, [fPagamento, opcoesFP]);
+
   useEffect(() => {
     if (!fPagamento) return;
+    // Só decide depois que as formas carregaram e a forma é um id conhecido (senão apagaria o prazo salvo).
+    if (!opcoesFP.length || !opcoesFP.some(f => f.id === fPagamento)) return;
     if (isBoleto) {
       // Boleto: prazo fica livre para o usuário escolher
       return;
@@ -2087,7 +2104,9 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                 {solicitacaoCredito.situacao === 'PENDENTE'
                   ? `Crédito solicitado ao Financeiro (nº ${solicitacaoCredito.id}, R$ ${Number(solicitacaoCredito.valor_solicitado).toFixed(2)}${solicitacaoCredito.draft_id ? `, orçamento ${solicitacaoCredito.draft_id}` : ''}) — aguardando resposta.`
                   : solicitacaoCredito.situacao === 'APROVADA'
-                    ? `Crédito aprovado pelo Financeiro: R$ ${Number(solicitacaoCredito.valor_aprovado || 0).toFixed(2)} até ${String(solicitacaoCredito.validade || '').split('-').reverse().join('/')}${solicitacaoCredito.resposta ? ` — ${solicitacaoCredito.resposta}` : ''}.`
+                    ? `${Number(solicitacaoCredito.valor_aprovado || 0) > 0
+                        ? `Crédito aprovado pelo Financeiro: R$ ${Number(solicitacaoCredito.valor_aprovado || 0).toFixed(2)}`
+                        : 'Atraso liberado pelo Financeiro (sem crédito adicional)'} até ${String(solicitacaoCredito.validade || '').split('-').reverse().join('/')}${solicitacaoCredito.resposta ? ` — ${solicitacaoCredito.resposta}` : ''}.`
                     : `Solicitação de crédito nº ${solicitacaoCredito.id} recusada pelo Financeiro${solicitacaoCredito.resposta ? `: ${solicitacaoCredito.resposta}` : '.'}`}
               </span>
             </div>
