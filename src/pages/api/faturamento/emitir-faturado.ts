@@ -158,6 +158,8 @@ export default async function handler(
       SELECT * FROM dadosempresa
       WHERE "certificadoKey" IS NOT NULL
         AND "certificadoCrt" IS NOT NULL
+      -- Melo primeiro (como a devolução/transferência): sem ORDER BY pegava a LEÃO DE JUDÁ
+      ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc
       LIMIT 1
     `);
 

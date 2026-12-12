@@ -170,6 +170,7 @@ export default async function handler(
           `SELECT "certificadoKey", "certificadoCrt", "cadeiaCrt", cgc
              FROM dadosempresa
             WHERE "certificadoKey" IS NOT NULL AND "certificadoCrt" IS NOT NULL
+            ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc
             LIMIT 1`,
         );
         if (!emp.rowCount) {

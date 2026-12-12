@@ -276,7 +276,7 @@ export default async function handler(
         AND "certificadoKey" != '' 
         AND "certificadoCrt" IS NOT NULL 
         AND "certificadoCrt" != ''
-      ORDER BY cgc
+      ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc
       LIMIT 1`
     );
     

@@ -199,6 +199,8 @@ export default async function handler(
       console.log(`🎯 Filtrando empresa por IE da venda: ${ieEmpresaVenda}`);
     }
 
+    // Melo primeiro: sem ORDER BY a ordem física decidia (e caía na LEÃO DE JUDÁ).
+    query += ` ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc`;
     const empresasQuery = await (await getPgPoolFilial(req)).query(query, params);
 
     console.log(

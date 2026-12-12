@@ -70,7 +70,8 @@ export default async function handler(
     // 5. Empresa + certificado (emitente real da emissão).
     const empRes = await pool.query(
       `SELECT * FROM dadosempresa
-        WHERE "certificadoKey" IS NOT NULL AND "certificadoCrt" IS NOT NULL LIMIT 1`,
+        WHERE "certificadoKey" IS NOT NULL AND "certificadoCrt" IS NOT NULL
+        ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc LIMIT 1`,
     );
     if (empRes.rowCount === 0) return res.status(400).json({ erro: 'Nenhuma empresa com certificado configurado.' });
     const emitenteRaw = empRes.rows[0];

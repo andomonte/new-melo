@@ -29,7 +29,7 @@ async function getDadosEmpresa(cnpj?: string, ie?: string) {
       query += ` AND inscricaoestadual = $${params.length}`;
     }
     
-    query += ` ORDER BY cgc LIMIT 1`;
+    query += ` ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc LIMIT 1`;
     
     const { rows } = await client.query(query, params);
     client.release();

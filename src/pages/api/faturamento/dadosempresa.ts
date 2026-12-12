@@ -66,7 +66,7 @@ export default async function handler(
       console.log(`🔍 Buscando empresa por IE direto: ${inscricaoestadual}`);
     }
 
-    query += ` ORDER BY cgc LIMIT 1`;
+    query += ` ORDER BY (regexp_replace(COALESCE(cgc,''),'\\D','','g') LIKE '04618302%') DESC, cgc LIMIT 1`;
 
     const { rows } = await client.query(query, params);
 
