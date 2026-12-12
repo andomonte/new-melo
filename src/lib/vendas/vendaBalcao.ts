@@ -18,6 +18,7 @@
  * se UMA unidade já passa do limite, a venda é bloqueada.
  */
 import { proximoNroForm } from '@/lib/faturamento/gerarNumeracaoFatura';
+import { nomeDoCodusr } from '@/lib/usuario/codusrDelphi';
 import { resolverFiscalArmazem, determinarSeriePorIE } from '@/lib/faturamento/fiscalPorArmazem';
 import { inserirCobranca } from '@/lib/faturamento/inserirCobranca';
 import { gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
@@ -183,9 +184,8 @@ export async function carregarVendaBalcao(db: Db, nroOuCod: string, travar = fal
   const vend = (await db.query(
     `SELECT vv.codvend, d.nome FROM dbvvend vv LEFT JOIN dbvend d ON d.codvend = vv.codvend
       WHERE vv.codvenda = $1 AND COALESCE(vv.operador,'N') = 'N' LIMIT 1`, [v.codvenda])).rows[0];
-  const usr = v.codusr
-    ? (await db.query(`SELECT nomeusr FROM dbusuario WHERE codusr = $1`, [v.codusr]).catch(() => ({ rows: [] as any[] }))).rows[0]
-    : null;
+  // Nome de quem fez: usuário do Delphi ou, para código do sistema web (W001…), o nome do login.
+  const usr = v.codusr ? { nomeusr: await nomeDoCodusr(db, v.codusr) } : null;
   const op = (await db.query(
     `SELECT cod_operacao || ' - ' || descr AS d FROM dboperacao_venda WHERE cod_operacao::text = $1::text LIMIT 1`,
     [v.operacao ?? '1'])).rows[0];

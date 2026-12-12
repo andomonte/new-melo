@@ -3,6 +3,7 @@ import { Loader2, Power, Save, Undo2, UserPlus, X } from 'lucide-react';
 import api from '@/components/services/api';
 import { useToast } from '@/hooks/use-toast';
 import ConfirmationModal from '@/components/common/ConfirmationModal';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import type { AcaoCatalogo } from './MatrizAcoes';
 import EditorNiveis from './EditorNiveis';
@@ -294,6 +295,7 @@ function FichaUsuario({
       });
       setConfirmarSalvar(false);
       toast({ title: 'Acesso salvo', description: `${r.data.data.incluidas} exceção(ões) nova(s), ${r.data.data.removidas} removida(s).` });
+      if (r.data.data.aviso) mostrarAlerta({ titulo: 'Usuário sem Código Delphi', mensagem: r.data.data.aviso, tipo: 'warning' });
       await carregar();
       onAlterado();
     } catch (e) {
@@ -519,7 +521,12 @@ function NovoUsuario({
         vinculos: Object.fromEntries(marcadas.map((f) => [f, vinculos[f] ?? {}])), ligar: podeAtivar && d.ligar,
       });
       const login = r.data.data.login;
-      toast({ title: `Usuário ${login} criado`, description: `Senha inicial: ${login} (em maiúsculas). Peça para trocar no primeiro acesso.` });
+      const cod = r.data.data.codusr_delphi;
+      toast({
+        title: `Usuário ${login} criado`,
+        description: `Senha inicial: ${login} (em maiúsculas). Peça para trocar no primeiro acesso.${cod ? ` Código Delphi: ${cod}.` : ''}`,
+      });
+      if (r.data.data.aviso) mostrarAlerta({ titulo: 'Usuário sem Código Delphi', mensagem: r.data.data.aviso, tipo: 'warning' });
       onCriado(login);
     } catch (e) {
       toast({ title: 'Não foi possível criar o usuário', description: erroMsg(e), variant: 'destructive' });
@@ -646,7 +653,6 @@ function VinculosFilial({ nomeFilial, valor, armazens, onChange }: {
   const vendedores = useOpcoes('/api/vendedores/get', nomeFilial, (v) => ({ value: String(v.codvend), label: `${v.codvend} - ${v.nome}` }));
   const compradores = useOpcoes('/api/compradores/get', nomeFilial, (c) => ({ value: String(c.codcomprador), label: `${c.codcomprador} - ${c.nome}` }));
   const contas = useOpcoes('/api/contas-caixa/get', nomeFilial, (c) => ({ value: String(c.cod_conta), label: `${c.cod_conta} - ${c.nro_conta}` }));
-  const delphi = useOpcoes('/api/usuarios/codigos-delphi', nomeFilial, (u) => ({ value: String(u.value), label: String(u.label) }));
   const marcados = valor.armazens ?? [];
   const chave = nomeFilial.replace(/\W/g, '');
   return (
@@ -656,7 +662,7 @@ function VinculosFilial({ nomeFilial, valor, armazens, onChange }: {
         <CampoBusca id={`vend-${chave}`} rotulo="Vendedor" opcoes={vendedores} valor={valor.codvend} onChange={(x) => onChange({ ...valor, codvend: x })} />
         <CampoBusca id={`comp-${chave}`} rotulo="Comprador" opcoes={compradores} valor={valor.codcomprador} onChange={(x) => onChange({ ...valor, codcomprador: x })} />
         <CampoBusca id={`conta-${chave}`} rotulo="Operador (conta de caixa)" opcoes={contas} valor={valor.cod_conta} onChange={(x) => onChange({ ...valor, cod_conta: x })} />
-        <CampoBusca id={`delphi-${chave}`} rotulo="Código Delphi" opcoes={delphi} valor={valor.codusr_delphi} onChange={(x) => onChange({ ...valor, codusr_delphi: x })} />
+        <CampoDelphi id={`delphi-${chave}`} rotulo="Código Delphi" nomeFilial={nomeFilial} valor={valor.codusr_delphi ?? ''} onChange={(x) => onChange({ ...valor, codusr_delphi: x })} />
       </div>
       <div>
         <label className="text-xs text-gray-500">Armazéns (opcional)</label>
@@ -679,10 +685,42 @@ function VinculosFilial({ nomeFilial, valor, armazens, onChange }: {
 function DelphiFilial({ nomeFilial, valor, onChange, disabled, rotulo }: {
   nomeFilial: string; valor: string; onChange: (v: string) => void; disabled?: boolean; rotulo: string;
 }) {
-  const opcoes = useOpcoes('/api/usuarios/codigos-delphi', nomeFilial, (u) => ({ value: String(u.value), label: String(u.label) }));
   return (
-    <CampoBusca id={`delphi-ficha-${nomeFilial.replace(/\W/g, '')}`} rotulo={rotulo} opcoes={opcoes} valor={valor}
+    <CampoDelphi id={`delphi-ficha-${nomeFilial.replace(/\W/g, '')}`} rotulo={rotulo} nomeFilial={nomeFilial} valor={valor}
       onChange={onChange} disabled={disabled} largura="w-72" />
+  );
+}
+
+/** Valor que pede ao servidor um código do sistema web (W001…) para quem não existe no Delphi. */
+const CODIGO_NOVO = 'NOVO';
+
+/**
+ * Código Delphi: busca nos usuários do Delphi da filial ou "Gerar código novo" para quem não existe
+ * no Delphi. O código novo (W001…) é criado ao salvar e fica só no cadastro do sistema web.
+ */
+function CampoDelphi({ id, rotulo, nomeFilial, valor, onChange, disabled, largura }: {
+  id: string; rotulo: string; nomeFilial: string; valor: string; onChange: (v: string) => void;
+  disabled?: boolean; largura?: string;
+}) {
+  const base = useOpcoes('/api/usuarios/codigos-delphi', nomeFilial, (u) => ({ value: String(u.value), label: String(u.label) }));
+  const ehWeb = /^W\d{3}$/i.test(valor);
+  const opcoes = useMemo(() => {
+    const extra: Opcao[] = [];
+    if (ehWeb && !base.some((o) => o.value === valor)) extra.push({ value: valor, label: `${valor} - código do sistema web` });
+    extra.push({ value: CODIGO_NOVO, label: 'Gerar código novo (não existe no Delphi)' });
+    return base.length ? [...extra, ...base] : (valor ? extra : []);
+  }, [base, valor, ehWeb]);
+  return (
+    <div className={largura}>
+      <CampoBusca id={id} rotulo={rotulo} opcoes={opcoes} valor={valor} onChange={onChange} disabled={disabled} largura="w-full" />
+      {valor === CODIGO_NOVO ? (
+        <div className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">O código (W001, W002…) é criado ao salvar.</div>
+      ) : !ehWeb && !disabled && (
+        <button type="button" className="text-[11px] text-blue-600 hover:underline mt-0.5" onClick={() => onChange(CODIGO_NOVO)}>
+          Não existe no Delphi? Gerar código novo
+        </button>
+      )}
+    </div>
   );
 }
 

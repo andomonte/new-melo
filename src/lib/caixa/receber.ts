@@ -11,6 +11,7 @@
  */
 
 import type { PoolClient } from 'pg';
+import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 
 export type FormaPagamento =
   | 'dinheiro'
@@ -297,8 +298,9 @@ export async function executarRecebimento(
   if (titulo.rec === 'S') throw new Error('Título já recebido.');
 
   const codcliOriginal = titulo.codcli;
-  const userRes = await c.query('SELECT codusr FROM dbusuario WHERE nomeusr=$1 LIMIT 1', [p.username]);
-  const codusr: string | null = userRes.rows[0]?.codusr ?? null;
+  // Código Delphi/web do login (tb_user_perfil); por último o mapeamento antigo por nome na filial.
+  const codusr: string | null = (await codusrPorLogin(p.username))
+    ?? (await c.query('SELECT codusr FROM dbusuario WHERE nomeusr=$1 LIMIT 1', [p.username])).rows[0]?.codusr ?? null;
 
   const resultado: ReceberResultado = {
     cod_receb: p.cod_receb,
@@ -488,8 +490,8 @@ export async function executarRecebimentoMulti(
     );
   }
 
-  const userRes = await c.query('SELECT codusr FROM dbusuario WHERE nomeusr=$1 LIMIT 1', [params.username]);
-  const codusr: string | null = userRes.rows[0]?.codusr ?? null;
+  const codusr: string | null = (await codusrPorLogin(params.username))
+    ?? (await c.query('SELECT codusr FROM dbusuario WHERE nomeusr=$1 LIMIT 1', [params.username])).rows[0]?.codusr ?? null;
 
   // 1) FIN_CARTAO + parcelas da operadora: uma vez por cartão (valor total do cartão), à parte da baixa.
   const cardAgg: ReceberResultado = {

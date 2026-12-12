@@ -10,6 +10,7 @@
 // recebimentos — aqui calculamos direto por data (equivalente, sem temp/usuário).
 
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPool } from '@/lib/pg';
 
 const num = (v: any) => (v == null ? 0 : Number(v)) || 0;
@@ -48,10 +49,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Se veio username mas não resolveu, usa sentinela p/ não retornar de outros operadores.
     let codusrFinal = codusr;
     if (!codusrFinal && operador) {
-      const u = await pool.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [operador]);
-      // Se o operador não estiver no dbusuario, NÃO filtra por codusr (evita zerar);
+      // Código Delphi/web do login (tb_user_perfil → dbusuario_delphi → dbusuario pelo nome).
+      // Se não resolver, NÃO filtra por codusr (evita zerar);
       // o escopo fica pela conta do caixa. dbfreceb.codusr também pode vir null.
-      codusrFinal = (u.rows[0]?.codusr || '').trim();
+      codusrFinal = ((await codusrPorLogin(operador)) || '').trim();
     }
 
     // ---------- ENTRADAS (recebimentos) ----------

@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPool } from '@/lib/pg';
 import { executarRecebimentoMulti, type TituloReceber } from '@/lib/caixa/receber';
 import { gerarComprovante } from '@/lib/financeiro/gerarComprovante';
@@ -68,8 +69,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     let codusr: string | null = null;
     if (usuario) {
-      const u = await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [usuario]);
-      codusr = u.rows[0]?.codusr ?? null;
+      codusr = (await codusrPorLogin(usuario))
+        ?? (await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [usuario])).rows[0]?.codusr ?? null;
     }
 
     const resultados = await executarRecebimentoMulti(client, {

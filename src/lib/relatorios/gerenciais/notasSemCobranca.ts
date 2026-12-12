@@ -67,7 +67,16 @@ export const relatorio: Relatorio = {
          LEFT JOIN vv ON vv.codvenda = v.codvenda
          LEFT JOIN dbvend ve ON ve.codvend = CASE WHEN v.tele = 'S' THEN COALESCE(vv.codoperador, vv.codvend) ELSE COALESCE(vv.codvend, v.codvend) END
          LEFT JOIN dbclien c ON c.codcli = nf.codcli
-         LEFT JOIN dbusuario u ON u.codusr = v.codusr
+         -- Usuário: Delphi (dbusuario_delphi/dbusuario) ou, para código do sistema web (W001…), o login.
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(
+             (SELECT d.nomeusr FROM dbusuario_delphi d WHERE btrim(d.codusr) = btrim(v.codusr) LIMIT 1),
+             (SELECT x.nomeusr FROM dbusuario x WHERE x.codusr = v.codusr LIMIT 1),
+             (SELECT COALESCE(NULLIF(btrim(lu.login_user_name), ''), lu.login_user_login)
+                FROM db_manaus.tb_user_perfil up
+                JOIN db_manaus.tb_login_user lu ON UPPER(lu.login_user_login) = UPPER(up.user_login_id)
+               WHERE btrim(up.codusr_delphi) = btrim(v.codusr) LIMIT 1)) AS nomeusr
+         ) u ON v.codusr IS NOT NULL
         ${ondeVenda.length ? `WHERE ${ondeVenda.join(' AND ')}` : ''}
         GROUP BY nf.codfat, nf.nroform, nf.data, nf.codcli, c.nome, nf.tipofat, nf.totalfat, nf.totalnf
         ORDER BY nf.nroform`, params);

@@ -371,6 +371,72 @@ export async function salvarPerfisFilial(usuario: string, login: string, itens: 
  */
 export type ExcecaoCompacta = [acaoId: number, efeito: 'P' | 'N', motivo: number, validoAte: string | null];
 
+// ------------------------------------------------------------------ código Delphi / código web
+/**
+ * Valor que a tela manda para "gerar código novo": quem não existe no Delphi recebe um código do
+ * sistema web, W001…W999. Fica só em tb_user_perfil (e acs_usuario) — nunca em dbusuario_delphi,
+ * que é a cópia do Oracle. A letra garante que nunca colide com um código que o Delphi venha a
+ * criar (os do Delphi são só números) e cabe nos varchar(4) de codusr.
+ */
+export const CODIGO_DELPHI_NOVO = 'NOVO';
+const RX_CODIGO_WEB = '^W[0-9]{3}$';
+
+async function codigoWebDoLogin(c: PoolClient, login: string): Promise<string> {
+  const ja = (await c.query(
+    `SELECT btrim(codusr_delphi) AS cod FROM db_manaus.tb_user_perfil
+      WHERE UPPER(user_login_id) = UPPER($1) AND btrim(codusr_delphi) ~ $2
+     UNION ALL
+     SELECT btrim(codusr_delphi) FROM db_manaus.acs_usuario
+      WHERE UPPER(login) = UPPER($1) AND btrim(codusr_delphi) ~ $2
+     LIMIT 1`, [login, RX_CODIGO_WEB])).rows[0]?.cod;
+  if (ja) return ja;
+  // Um por vez: dois cadastros ao mesmo tempo não pegam o mesmo número.
+  await c.query(`SELECT pg_advisory_xact_lock(hashtext('acs_codigo_web'))`);
+  const n = Number((await c.query(
+    `SELECT COALESCE(MAX(substr(x, 2)::int), 0) AS n FROM (
+       SELECT btrim(codusr_delphi) AS x FROM db_manaus.tb_user_perfil
+       UNION ALL SELECT btrim(codusr_delphi) FROM db_manaus.acs_usuario) t
+      WHERE x ~ $1`, [RX_CODIGO_WEB])).rows[0].n) + 1;
+  if (n > 999) throw new ErroAcesso('Acabaram os códigos do sistema web (W001 a W999). Fale com o suporte.');
+  return `W${String(n).padStart(3, '0')}`;
+}
+
+/** Resolve o valor vindo da tela (código escolhido, "NOVO" ou vazio) e confere que não é de outra pessoa. */
+async function resolverCodigoDelphi(c: PoolClient, login: string, valor: unknown): Promise<string | null> {
+  const t = String(valor ?? '').trim().toUpperCase();
+  if (!t) return null;
+  const cod = t === CODIGO_DELPHI_NOVO ? await codigoWebDoLogin(c, login) : t.slice(0, 4);
+  const outro = (await c.query(
+    `SELECT user_login_id FROM db_manaus.tb_user_perfil
+      WHERE btrim(codusr_delphi) = $1 AND UPPER(user_login_id) <> UPPER($2) LIMIT 1`, [cod, login])).rows[0];
+  if (outro) throw new ErroAcesso(`O Código Delphi ${cod} já é do usuário ${outro.user_login_id}.`);
+  return cod;
+}
+
+/** Telas que gravam o Código Delphi (faturar, vender, devolver, embarque, transferência, caixa). */
+const TELAS_COM_CODIGO_DELPHI = [
+  '/faturamento/novoFaturamento', '/admin/financeiro/faturar', '/vendas/venda-balcao', '/compras/devolucao',
+  '/compras/embarque', '/compras/entrada-xml/embarque', '/estoque/transferencia-referencia',
+  '/admin/financeiro/caixa', '/admin/financeiro/contasAReceber',
+];
+
+/** Aviso para a tela: o usuário opera alguma dessas telas e não tem Código Delphi em nenhuma filial. */
+async function avisoSemCodigoDelphi(c: PoolClient, login: string): Promise<string | null> {
+  const r = (await c.query(
+    `SELECT EXISTS (SELECT 1 FROM db_manaus.tb_user_perfil
+                     WHERE UPPER(user_login_id) = UPPER($1) AND NULLIF(btrim(codusr_delphi), '') IS NOT NULL) AS tem,
+            (SELECT string_agg(DISTINCT a.tela_path, ', ')
+               FROM db_manaus.acs_usuario_perfil up
+               CROSS JOIN LATERAL db_manaus.acs_acesso_efetivo(up.login, up.codigo_filial) e
+               JOIN db_manaus.acs_acao a ON a.id = e.acao_id
+              WHERE up.login = $1 AND a.tela_path = ANY($2::text[])
+                AND a.chave NOT IN ('ver', 'exportar', 'imprimir')) AS telas`,
+    [login, TELAS_COM_CODIGO_DELPHI])).rows[0];
+  if (r.tem || !r.telas) return null;
+  return `${login} está sem Código Delphi e opera ${r.telas}. Ao emitir nota, vender ou receber vai aparecer o erro `
+    + '"Usuário sem Código Delphi". Escolha o código dele no Delphi ou use "Gerar código novo" se ele não existe no Delphi.';
+}
+
 export async function salvarAcessoUsuario(usuario: string, login: string, d: {
   perfil_id: number; filiais: number[]; motivos: string[]; excecoes: ExcecaoCompacta[]; codusr_delphi?: string | null;
   /** Código Delphi por filial → tb_user_perfil.codusr_delphi (o que faturamento e caixa usam). */
@@ -397,7 +463,7 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
     await c.query(
       `INSERT INTO db_manaus.acs_usuario (login, codusr_delphi) VALUES ($1,$2)
        ON CONFLICT (login) DO UPDATE SET codusr_delphi = COALESCE(EXCLUDED.codusr_delphi, db_manaus.acs_usuario.codusr_delphi),
-         atualizado_em = now()`, [login, d.codusr_delphi?.trim() || null]);
+         atualizado_em = now()`, [login, (d.codusr_delphi?.trim().toUpperCase() === CODIGO_DELPHI_NOVO ? null : d.codusr_delphi?.trim()) || null]);
     await c.query(`SELECT 1 FROM db_manaus.acs_usuario WHERE login = $1 FOR UPDATE`, [login]);
 
     // Código Delphi por filial (tb_user_perfil, a linha da filial no cadastro de hoje).
@@ -406,7 +472,7 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
       for (const [k, v] of Object.entries(d.delphi_filial)) {
         const cf = Number(k);
         if (!filiaisPermitidas.has(cf)) continue;
-        const novo = String(v ?? '').trim().slice(0, 10) || null;
+        const novo = await resolverCodigoDelphi(c, login, v);
         const atual = (await c.query(
           `SELECT codusr_delphi FROM db_manaus.tb_user_perfil WHERE user_login_id = $1 AND codigo_filial = $2 FOR UPDATE`,
           [login, cf])).rows;
@@ -492,7 +558,7 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
         antes.map(({ id: _id, ...e }) => e), depois);
     }
     await c.query(`UPDATE db_manaus.acs_usuario SET atualizado_em = now() WHERE login = $1`, [login]);
-    return { ok: true, incluidas: novas.size - mantidas.size, removidas: remover.length };
+    return { ok: true, incluidas: novas.size - mantidas.size, removidas: remover.length, aviso: await avisoSemCodigoDelphi(c, login) };
   });
 }
 
@@ -609,7 +675,7 @@ export async function criarUsuario(usuario: string, d: {
         codvend: txt(v.codvend ?? d.codvend, 10),
         codcomprador: txt(v.codcomprador, 10),
         cod_conta: txt(v.cod_conta, 10),
-        codusr_delphi: txt(v.codusr_delphi ?? d.codusr_delphi, 10),
+        codusr_delphi: await resolverCodigoDelphi(c, login, v.codusr_delphi ?? d.codusr_delphi),
         armazens: [...new Set((v.armazens ?? []).map(Number).filter((x) => Number.isInteger(x) && x > 0))],
       };
     }
@@ -650,7 +716,7 @@ export async function criarUsuario(usuario: string, d: {
     }
     await auditar(c, usuario, 'USUARIO', login, 'INCLUIR', null,
       { novo_login: true, nome, perfil: p.nome, filiais, vinculos: vinc, acesso_novo: ligar });
-    return { login, senha_inicial: 'igual ao login' };
+    return { login, senha_inicial: 'igual ao login', codusr_delphi: delphi, aviso: await avisoSemCodigoDelphi(c, login) };
   });
 }
 

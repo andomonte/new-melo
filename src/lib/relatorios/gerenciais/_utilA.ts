@@ -69,8 +69,20 @@ export const OPCOES_TIPO_VENDA = [
   { valor: 'C', rotulo: 'Cautela' },
 ];
 
-/** Usuários sem duplicidade (dbusuario tem codusr repetido). Junte por lpad(codusr, 4, '0'). */
-export const CTE_USUARIOS = `usr AS (SELECT codusr, min(nomeusr) AS nomeusr FROM dbusuario GROUP BY codusr)`;
+/**
+ * Usuários sem duplicidade (dbusuario tem codusr repetido). Junte por lpad(codusr, 4, '0').
+ * Inclui a cópia completa do Delphi (dbusuario_delphi) e os códigos do sistema web (W001…),
+ * que existem só em tb_user_perfil.
+ */
+export const CTE_USUARIOS = `usr AS (
+  SELECT codusr, min(nomeusr) AS nomeusr FROM (
+    SELECT codusr, nomeusr FROM dbusuario
+    UNION ALL SELECT codusr, nomeusr FROM dbusuario_delphi
+    UNION ALL SELECT btrim(up.codusr_delphi), COALESCE(NULLIF(btrim(lu.login_user_name), ''), lu.login_user_login)
+      FROM db_manaus.tb_user_perfil up
+      JOIN db_manaus.tb_login_user lu ON UPPER(lu.login_user_login) = UPPER(up.user_login_id)
+     WHERE up.codusr_delphi ~ '^W[0-9]{3}$'
+  ) t GROUP BY codusr)`;
 
 /** Converte para número os campos indicados (pg devolve numeric/bigint como texto). */
 export function numerar<T extends Record<string, any>>(rows: T[], campos: string[]): T[] {

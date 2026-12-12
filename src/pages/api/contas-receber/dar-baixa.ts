@@ -1,4 +1,5 @@
 import { NextApiRequest, NextApiResponse } from 'next';
+import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPoolFilial } from '@/lib/pg';
 import { gerarComprovante } from '@/lib/financeiro/gerarComprovante';
 import { semAcao } from '@/lib/acessos/exigirAcao';
@@ -216,10 +217,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Tentar mapear username -> codusr
     if (username && existingCols.has('codusr')) {
       try {
-        const userQuery = `SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`;
-        const userRes = await client.query(userQuery, [username]);
-        if (userRes.rows && userRes.rows.length > 0) {
-          valuesPrincipal.codusr = userRes.rows[0].codusr;
+        const cod = (await codusrPorLogin(username))
+          ?? (await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [username])).rows[0]?.codusr;
+        if (cod) {
+          valuesPrincipal.codusr = cod;
         }
       } catch (e) {
         console.warn('Não foi possível buscar codusr para', username);
@@ -314,10 +315,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // 3. AUDITORIA FORMAL (inc_acao_usr) - Paridade Oracle
     if (username) {
       try {
-        const userQuery = `SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`;
-        const userRes = await client.query(userQuery, [username]);
-        if (userRes.rows && userRes.rows.length > 0) {
-          const codusr = userRes.rows[0].codusr;
+        const codusrAud = (await codusrPorLogin(username))
+          ?? (await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [username])).rows[0]?.codusr;
+        if (codusrAud) {
+          const codusr = codusrAud;
           const valorTotalBaixa = valorReceberNum + jurosNum;
           
           // Verificar se tabela de auditoria existe
@@ -349,8 +350,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       let codusrComp: string | null = null;
       if (username) {
-        const u = await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [username]);
-        codusrComp = u.rows[0]?.codusr ?? null;
+        codusrComp = (await codusrPorLogin(username))
+          ?? (await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [username])).rows[0]?.codusr ?? null;
       }
       const docRow = await client.query(`SELECT nro_doc FROM dbreceb WHERE cod_receb = $1`, [cod_receb]);
       await gerarComprovante(client, {

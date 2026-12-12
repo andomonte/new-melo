@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPoolFilial } from '@/lib/pg';
 import {
   executarRecebimento,
@@ -66,8 +67,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       let codusrComp: string | null = null;
       if (body.username) {
-        const u = await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [body.username]);
-        codusrComp = u.rows[0]?.codusr ?? null;
+        codusrComp = (await codusrPorLogin(body.username))
+          ?? (await client.query(`SELECT codusr FROM dbusuario WHERE nomeusr = $1 LIMIT 1`, [body.username])).rows[0]?.codusr ?? null;
       }
       const codRecebs: string[] = ehMulti
         ? (body.titulos as any[]).map((t) => String(t.cod_receb))
