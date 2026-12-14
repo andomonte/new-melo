@@ -36,7 +36,7 @@ function estiloPill(on: boolean, naBase: boolean | null, plan: boolean) {
 }
 
 export default function EditorNiveis({
-  grupos, valor, base, modo, onChange, filtroInicialSoComAcesso = true,
+  grupos, valor, base, modo, onChange, filtroInicialSoComAcesso = true, buscaInicial = '', semAbrirFechar = false,
 }: {
   grupos: ModuloAcessos[];
   valor: Set<number>;
@@ -45,9 +45,12 @@ export default function EditorNiveis({
   /** Sem onChange = só leitura. */
   onChange?: (novo: Set<number>, tela: TelaAcessos | null) => void;
   filtroInicialSoComAcesso?: boolean;
+  buscaInicial?: string;
+  /** Esconde "abrir todos / fechar todos" (ex.: um menu só, no modal). */
+  semAbrirFechar?: boolean;
 }) {
   const editavel = !!onChange;
-  const [busca, setBusca] = useState('');
+  const [busca, setBusca] = useState(buscaInicial);
   const [soComAcesso, setSoComAcesso] = useState(filtroInicialSoComAcesso);
   const [abertas, setAbertas] = useState<Set<string>>(new Set()); // telas com ações à mostra
   const [extras, setExtras] = useState<Set<string>>(new Set()); // telas trazidas pelo "+ Liberar outra tela"
@@ -132,8 +135,10 @@ export default function EditorNiveis({
             )}
           </div>
         )}
-        <button className="text-xs text-blue-600 hover:underline" onClick={() => setFechados(new Set())}>abrir todos</button>
-        <button className="text-xs text-blue-600 hover:underline" onClick={() => setFechados(new Set(grupos.map((g) => g.modulo)))}>fechar todos</button>
+        {!semAbrirFechar && <>
+          <button className="text-xs text-blue-600 hover:underline" onClick={() => setFechados(new Set())}>abrir todos</button>
+          <button className="text-xs text-blue-600 hover:underline" onClick={() => setFechados(new Set(grupos.map((g) => g.modulo)))}>fechar todos</button>
+        </>}
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto border rounded-lg dark:border-zinc-700">

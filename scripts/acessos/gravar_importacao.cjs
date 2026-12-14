@@ -65,6 +65,12 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
       await q(`INSERT INTO db_manaus.acs_usuario (login, codusr_delphi) VALUES ($1,$2)
                ON CONFLICT (login) DO UPDATE SET codusr_delphi = EXCLUDED.codusr_delphi, atualizado_em = now()`,
         [u.login, u.codusr_delphi]);
+      // o código que faturamento/caixa/tela usam é o da filial (tb_user_perfil); o plano é de Manaus (Oracle de Manaus)
+      if (u.codusr_delphi) {
+        await q(`UPDATE db_manaus.tb_user_perfil SET codusr_delphi = $2
+                  WHERE user_login_id = $1 AND codigo_filial = 1 AND NULLIF(btrim(codusr_delphi), '') IS NULL`,
+          [u.login, u.codusr_delphi]);
+      }
       const pid = idPerfil[u.perfil];
       if (!pid) throw new Error(`perfil do usuário ${u.login} não está no plano: ${u.perfil}`);
       const filiais = [...new Set(u.filiais)];

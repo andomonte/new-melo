@@ -229,7 +229,10 @@ export async function listarUsuarios() {
   const { rows } = await getPgPool().query(
     `SELECT l.login_user_login AS login, l.login_user_name AS nome,
             u.login IS NOT NULL AS no_modelo_novo, COALESCE(u.usa_acesso_novo, false) AS usa_acesso_novo,
-            u.codusr_delphi,
+            -- o mesmo código da ficha e do faturamento/caixa (por filial), não a cópia em acs_usuario
+            (SELECT NULLIF(btrim(t.codusr_delphi), '') FROM db_manaus.tb_user_perfil t
+              WHERE t.user_login_id = l.login_user_login AND NULLIF(btrim(t.codusr_delphi), '') IS NOT NULL
+              ORDER BY t.codigo_filial LIMIT 1) AS codusr_delphi,
             (SELECT string_agg(DISTINCT p.nome, ', ') FROM db_manaus.acs_usuario_perfil up
                JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id WHERE up.login = l.login_user_login) AS perfis_novos,
             (SELECT string_agg(DISTINCT t.perfil_name, ', ') FROM db_manaus.tb_user_perfil t

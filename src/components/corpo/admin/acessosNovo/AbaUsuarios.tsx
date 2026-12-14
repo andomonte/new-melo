@@ -6,7 +6,7 @@ import ConfirmationModal from '@/components/common/ConfirmationModal';
 import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import type { AcaoCatalogo } from './MatrizAcoes';
-import EditorNiveis from './EditorNiveis';
+import PainelAcessos from './PainelAcessos';
 import ModalSalvarAcesso from './ModalSalvarAcesso';
 import { TelaAcessos, agruparTelas, linhasMudanca, plural } from './niveis';
 import type { PerfilResumo } from './AbaPerfis';
@@ -411,9 +411,10 @@ function FichaUsuario({
           : (
             <>
               <div className="text-xs text-gray-500 mb-1">
-                Cada tela vem no nível do perfil. Mudar o nível aqui vale só para esta pessoa e vira exceção; o perfil não muda.
+                Clique num menu para ver e ajustar as telas. Cada tela vem no nível do perfil; mudar aqui vale só para esta pessoa e vira exceção.
               </div>
-              <EditorNiveis key={`${login}-${perfilId}`} grupos={grupos} valor={valor} base={base} modo="usuario"
+              <PainelAcessos key={`${login}-${perfilId}`} grupos={grupos} valor={valor} base={base} modo="usuario"
+                titulo={`Acessos de ${f.login}${perfis.find((p) => p.id === perfilId) ? ` — perfil ${perfis.find((p) => p.id === perfilId)!.nome}` : ''}`}
                 onChange={podeEditar ? mudarTela : undefined} />
             </>
           )}
@@ -706,7 +707,10 @@ function CampoDelphi({ id, rotulo, nomeFilial, valor, onChange, disabled, largur
   const ehWeb = /^W\d{3}$/i.test(valor);
   const opcoes = useMemo(() => {
     const extra: Opcao[] = [];
-    if (ehWeb && !base.some((o) => o.value === valor)) extra.push({ value: valor, label: `${valor} - código do sistema web` });
+    // o código gravado sempre aparece, mesmo que a cópia do Delphi no PG ainda não o tenha (usuário criado depois da carga)
+    if (valor && valor !== CODIGO_NOVO && !base.some((o) => o.value === valor)) {
+      extra.push({ value: valor, label: ehWeb ? `${valor} - código do sistema web` : `${valor} - (não está na cópia do Delphi)` });
+    }
     extra.push({ value: CODIGO_NOVO, label: 'Gerar código novo (não existe no Delphi)' });
     return base.length ? [...extra, ...base] : (valor ? extra : []);
   }, [base, valor, ehWeb]);
