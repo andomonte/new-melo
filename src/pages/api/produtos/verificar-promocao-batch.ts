@@ -26,8 +26,7 @@ export default async function handle(
   const client = await pool.connect();
 
   try {
-    const placeholders = codprods.map((_, i) => `$${i + 2}`).join(',');
-    const now = new Date().toISOString();
+    const placeholders = codprods.map((_, i) => `$${i + 1}`).join(',');
 
     const result = await client.query(
       `SELECT
@@ -48,9 +47,11 @@ export default async function handle(
        FROM dbpromocao_item dpi
        JOIN dbpromocao dp ON dpi.id_promocao = dp.id_promocao
        WHERE dp.ativa = TRUE
-         AND $1 BETWEEN dp.data_inicio AND dp.data_fim
+         -- datas gravadas no horário local (timestamp sem fuso): comparar com a hora local do banco,
+         -- não com toISOString() (UTC), que deslocava o período em 4 horas
+         AND LOCALTIMESTAMP BETWEEN dp.data_inicio AND dp.data_fim
          AND dpi.codprod IN (${placeholders})`,
-      [now, ...codprods],
+      codprods,
     );
 
     // Agrupar por codprod (pega a primeira promoção ativa de cada)

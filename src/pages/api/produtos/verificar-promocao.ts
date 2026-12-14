@@ -25,6 +25,8 @@ export default async function handle(
        JOIN dbpromocao p ON p.id_promocao = pi.id_promocao
        WHERE pi.codprod = $1
          AND p.ativa = TRUE
+         -- só a promoção vigente: datas gravadas no horário local (timestamp sem fuso)
+         AND LOCALTIMESTAMP BETWEEN p.data_inicio AND p.data_fim
        LIMIT 1`,
       [codprod]
     );
