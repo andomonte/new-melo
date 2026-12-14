@@ -63,6 +63,11 @@ ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 
+# Fotos de produto (FOTOS_PRODUTO_DIR): pasta gravável pelo nextjs. No docker-compose ela
+# vira o volume "fotos-produto", para não perder as fotos quando o container é recriado.
+RUN mkdir -p /app/storage/fotos-produto && chown -R nextjs:nodejs /app/storage
+ENV FOTOS_PRODUTO_DIR=/app/storage/fotos-produto
+
 # Copy necessary files
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./

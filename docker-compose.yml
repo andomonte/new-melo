@@ -16,6 +16,7 @@ services:
       - TZ=America/Manaus
     volumes:
       - /tmp:/tmp  # Para arquivos temporários (UPLOAD_DIR)
+      - fotos-produto:/app/storage/fotos-produto  # fotos dos produtos (não apagar o volume)
     networks:
       - melo-network
     healthcheck:
@@ -24,6 +25,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+
+volumes:
+  fotos-produto:
 
 networks:
   melo-network:

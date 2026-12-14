@@ -54,3 +54,6 @@ maintenance.js_ora_reffab.cjs
 
 # scratch com credenciais (nunca commitar)
 /_*.cjs
+
+# fotos de produto gravadas pelo sistema (FOTOS_PRODUTO_DIR padrão)
+/storage/

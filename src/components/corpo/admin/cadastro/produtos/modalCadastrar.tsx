@@ -3,6 +3,8 @@ import DadosCadastrais from './_forms/DadosCadastrais';
 import DadosFiscais from './_forms/DadosFiscais';
 import DadosCustos from './_forms/DadosCustos';
 import ReferenciaFabrica from './_forms/ReferenciaFabrica';
+import ImagensProduto, { enviarFotosPendentes } from './_forms/ImagensProduto';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import {
   getProdutoByCodBar,
   insertProduto,
@@ -23,6 +25,7 @@ const tabs = [
   { name: 'Dados Fiscais', key: 'dadosFiscais' },
   { name: 'Dados de Custos', key: 'dadosCustos' },
   { name: 'Referência de Fábrica', key: 'referenciaFabrica' },
+  { name: 'Imagens', key: 'imagens' },
 ];
 
 export type CadFornecedorSearchOptions = 'classeFornecedor' | 'pais';
@@ -115,6 +118,8 @@ export default function CustomModal({
     codmarca: string;
   } | null>(null);
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
+  // fotos escolhidas na aba Imagens: só são enviadas depois que o produto é gravado
+  const [fotosPendentes, setFotosPendentes] = useState<File[]>([]);
   const { toast } = useToast();
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar({
     title: 'Confirmar cadastro',
@@ -130,6 +135,7 @@ export default function CustomModal({
       setActiveTab('dadosCadastrais');
       setErrors({});
       setProdutoDuplicado(null);
+      setFotosPendentes([]);
     }
   }, [isOpen]);
 
@@ -335,6 +341,18 @@ export default function CustomModal({
 
       toast({ description: 'Produto cadastrado com sucesso!' });
 
+      // fotos da aba Imagens (o produto agora tem código)
+      if (fotosPendentes.length && criado?.codprod) {
+        const erroFotos = await enviarFotosPendentes(String(criado.codprod), fotosPendentes);
+        if (erroFotos) {
+          mostrarAlerta({
+            titulo: 'Produto cadastrado, mas faltaram fotos',
+            mensagem: `O produto ${criado.codprod} foi gravado, mas nem todas as fotos foram enviadas: ${erroFotos} Abra o produto em Editar > Imagens para enviar de novo.`,
+            tipo: 'warning',
+          });
+        }
+      }
+
       // Código do produto criado — filtra a listagem por ele (é único; a
       // referência poderia casar com o código de vários produtos).
       const buscaSalva = (criado?.codprod || produtoFinal.ref || '').trim();
@@ -410,6 +428,7 @@ export default function CustomModal({
     setProduto({ ...PRODUTO_PADRAO });
     setActiveTab('dadosCadastrais');
     setErrors({});
+    setFotosPendentes([]);
   };
 
   const renderTabContent = () => {
@@ -447,6 +466,8 @@ export default function CustomModal({
             error={errors}
           />
         );
+      case 'imagens':
+        return <ImagensProduto pendentes={fotosPendentes} onPendentesChange={setFotosPendentes} />;
       default:
         return null;
     }
