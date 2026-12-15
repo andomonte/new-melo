@@ -3,13 +3,14 @@ import https from 'https';
 import { getPgPool } from '@/lib/pg';
 import { certificadoAdn } from '@/lib/nfse/adn/certificado';
 import { cnpjAtualNfse, cnpjPadraoAdn } from '@/lib/nfse/adn/distribuicao';
+import { dadosDoXmlNfse, renderDanfseHtml } from '@/lib/nfse/danfseHtml';
 
 /**
  * Impressão da nota de serviço.
  *   Nota nacional (chave de 50 dígitos): tenta a DANFSe OFICIAL no ADN (GET /danfse/{chave}, PDF).
- *   Se não houver chave, ou o serviço oficial falhar (ex.: 503), devolve uma página própria para
- *   imprimir com os mesmos blocos (prestador, tomador, discriminação, valores, retenções, chave).
- *   ?proprio=1 força a página própria.
+ *   Se não houver chave, ou o serviço oficial falhar (ex.: 503), devolve uma página própria no
+ *   layout da DANFSe v1.0, montada do XML autorizado (src/lib/nfse/danfseHtml.ts). Nota sem XML
+ *   cai numa página simples com os dados gravados. ?proprio=1 força a página própria.
  */
 const pool = getPgPool();
 
@@ -66,13 +67,36 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       } catch { /* cai na página própria */ }
     }
 
-    const serv = (await pool.query(
-      `SELECT s.descr, sv.sen_codigo, sv.sen_atividade, sv.sen_ctribnac, sv.sen_ctribmun FROM nfs_nota_servico s
-         LEFT JOIN dbservico_nfs sv ON sv.sen_id = s.sen_id WHERE s.codfat = $1 ORDER BY s.id`, [codfat])).rows;
     const emp = (await pool.query(
       `SELECT cgc, nomecontribuinte, inscricaomunicipal, logradouro, numero, bairro, municipio, uf, cep, telefone, email
          FROM dadosempresa WHERE regexp_replace(cgc, '\\D', '', 'g') = $1
         ORDER BY ("certificadoKey" IS NOT NULL) DESC LIMIT 1`, [await cnpjAtualNfse(pool)])).rows[0] || {};
+
+    // Página própria no layout da DANFSe v1.0 oficial, montada do XML autorizado da nota.
+    const aviso = chave.length === 50
+      ? 'Representação gerada pelo sistema a partir do XML autorizado; a DANFSe oficial estava indisponível no portal nacional no momento da impressão.'
+      : undefined;
+    try {
+      const dados = await dadosDoXmlNfse(String(n.xml || ''), {
+        tomadorMunicipio: [n.cli_cidade, n.cli_uf].filter(Boolean).join(' - '),
+        emitenteFone: emp.telefone,
+        emitenteUf: emp.uf,
+        cancelada: n.cancel === 'S',
+        // nfs_nota.obs é anotação interna (ex.: "Importada do ADN"); a DANFSe só mostra o
+        // que foi transmitido na nota (infoCompl/xInfComp).
+      });
+      if (dados) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(await renderDanfseHtml(dados, { aviso }));
+      }
+    } catch (e) {
+      console.warn('DANFSe: XML da nota não pôde ser lido, usando os dados gravados:', e);
+    }
+
+    // Nota sem XML autorizado (lançada à mão ou importada): página simples com os dados gravados.
+    const serv = (await pool.query(
+      `SELECT s.descr, sv.sen_codigo, sv.sen_atividade, sv.sen_ctribnac, sv.sen_ctribmun FROM nfs_nota_servico s
+         LEFT JOIN dbservico_nfs sv ON sv.sen_id = s.sen_id WHERE s.codfat = $1 ORDER BY s.id`, [codfat])).rows;
     const retido = n.issqn_retido === 'S';
     const fed = Number(n.pis_valor) + Number(n.cofins_valor) + Number(n.csll_valor) + Number(n.ir_valor) + Number(n.inss_valor) + Number(n.outros_valor);
     const totalRet = (retido ? Number(n.issqn_valor) : 0) + fed;
