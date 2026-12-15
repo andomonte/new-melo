@@ -391,6 +391,8 @@ export default function FaturamentoNota({
   // Recálculo de imposto (preview) na aba Produtos: só recalcula se mudou algo fiscal.
   const impostoDirtyRef = useRef(false);
   const [recalculandoImposto, setRecalculandoImposto] = useState(false);
+  // true quando itensVenda veio do recalcular-preview (ajustes fiscais aplicados).
+  const [itensRecalculados, setItensRecalculados] = useState(false);
   const [modalcliente, setModalcliente] = useState(false);
   const [especie, setEspecie] = useState('');
   const [marca, setMarca] = useState('');
@@ -930,7 +932,18 @@ export default function FaturamentoNota({
   // produtos), ignorando desconto e frete.
   const descAplicadoNF = informarDescontoCorpo ? Number(desconto) || 0 : 0;
   const acreAplicadoNF = informarAcrescimoCorpo ? Number(acrescimo) || 0 : 0;
-  const baseTotalNF = Number(dadosResumoFinanceiro?.totalGeral ?? totalProdutos) || 0;
+  // Ajustes fiscais do faturamento (zerar IPI, desconto SUFRAMA...) mudam o total: o
+  // resumo da VENDA traz o IPI da venda e nenhum ICMS desonerado. Com os itens
+  // recalculados, troca o IPI da venda pelo recalculado e abate o ICMS desonerado
+  // (vNF = vProd + IPI − vICMSDeson, igual ao XML e ao Delphi).
+  const ajusteFiscalNF = (() => {
+    if (!itensRecalculados || agrupandoFaturas) return 0;
+    const soma = (k: string) =>
+      (itensVenda || []).reduce((s: number, it: any) => s + (Number(it?.[k]) || 0), 0);
+    const ipiVenda = Number(dadosResumoFinanceiro?.totalIPI ?? 0) || 0;
+    return Math.round((soma('totalipi') - ipiVenda - soma('totalicmsdesconto')) * 100) / 100;
+  })();
+  const baseTotalNF = (Number(dadosResumoFinanceiro?.totalGeral ?? totalProdutos) || 0) + ajusteFiscalNF;
   const totalNF = agrupandoFaturas
     ? totalFaturasAgrupadas
     : Math.round((baseTotalNF - descAplicadoNF + acreAplicadoNF + (Number(frete) || 0)) * 100) / 100;
@@ -1430,6 +1443,22 @@ export default function FaturamentoNota({
   };
 
   const handleProcessoCompleto = async (faturasAgrupadasParam?: any[]) => {
+    // Ajuste fiscal marcado (zerar IPI/ICMS/ST, SUFRAMA, CFOP...) e itens ainda não
+    // recalculados: recalcula agora e pede nova confirmação, para que total da fatura,
+    // cobrança e XML saiam com os mesmos impostos que serão gravados na dbprodfat.
+    if (!agrupandoFaturas && (impostoDirtyRef.current || recalculandoImposto)) {
+      if (recalculandoImposto) {
+        avisoErro('Aguarde: os impostos estão sendo recalculados com os ajustes fiscais.');
+        return;
+      }
+      const ok = await recalcularImpostos();
+      avisoErro(
+        ok
+          ? 'Impostos recalculados com os ajustes fiscais marcados. Confira os valores e clique em Emitir novamente.'
+          : 'Não foi possível recalcular os impostos com os ajustes fiscais. Tente novamente.',
+      );
+      return;
+    }
     // GUARD (fiel ao Delphi): no GP agrupado, cobrança exige ao menos uma parcela — senão
     // criaria um GP com cobranca='S' e ZERO títulos. Avisa ANTES de abrir o progresso.
     if (agrupandoFaturas && statusVenda?.cobranca === 'S' && parcelas.length === 0) {
@@ -3233,6 +3262,7 @@ Este é o retorno literal da SEFAZ. Confira a associação série ↔ Inscriçã
                 (item) => item.dbitvenda || [],
               );
               setItensVenda(todosItens);
+              setItensRecalculados(false);
 
               console.log('✅ Campos preenchidos com:', {
                 pedido: primeiroItem.dbvenda.nrovenda,
@@ -3337,6 +3367,7 @@ Este é o retorno literal da SEFAZ. Confira a associação série ↔ Inscriçã
             // Consolidar todos os itens das vendas
             const todosItens = vendasArray.flatMap((v) => v.dbitvenda || []);
             setItensVenda(todosItens);
+            setItensRecalculados(false);
             
             // 🆕 Usar dados do resumoFinanceiro da API se disponível, senão usar fallback
             const resumoFinanceiroConsolidado = vendasArray.reduce((acc, v) => {
@@ -3916,13 +3947,13 @@ Este é o retorno literal da SEFAZ. Confira a associação série ↔ Inscriçã
   // Recálculo de imposto (PREVIEW) — chamado ao abrir a aba Produtos. Só recalcula se houve
   // mudança fiscal (impostoDirtyRef). NÃO salva: só troca os itens em memória p/ mostrar
   // como o imposto vai ficar (o Emitir/Salvar refaz a mesma conta a partir do dbitvenda).
-  const recalcularImpostos = async () => {
-    if (!impostoDirtyRef.current) return;
+  const recalcularImpostos = async (): Promise<boolean> => {
+    if (!impostoDirtyRef.current) return true;
     const codvendas = Array.from(
       new Set((itensVenda || []).map((it: any) => it.codvenda).filter(Boolean)),
     );
     const codcliRecalc = cliente?.codcli;
-    if (!codvendas.length || !codcliRecalc) return;
+    if (!codvendas.length || !codcliRecalc) return false;
     setRecalculandoImposto(true);
     try {
       const { data } = await axios.post('/api/faturamento/recalcular-preview', {
@@ -3941,10 +3972,13 @@ Este é o retorno literal da SEFAZ. Confira a associação série ↔ Inscriçã
       });
       if (Array.isArray(data?.itens) && data.itens.length) {
         setItensVenda(data.itens);
+        setItensRecalculados(true);
       }
       impostoDirtyRef.current = false;
+      return true;
     } catch (e) {
       console.error('Erro ao recalcular impostos (preview):', e);
+      return false;
     } finally {
       setRecalculandoImposto(false);
     }

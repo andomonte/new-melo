@@ -8,6 +8,7 @@ import { resolverFiscalArmazem, determinarSeriePorIE } from '@/lib/faturamento/f
 import { inserirCobranca } from '@/lib/faturamento/inserirCobranca';
 import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codusrDelphi';
 import { ehFag, gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
+import { ajusteSuframa } from '@/lib/faturamento/suframa';
 
 /**
  * Resolve a operação fiscal do faturamento a partir de Movimentação (SAIDA/ENTRADA)
@@ -49,7 +50,8 @@ async function gravarItensFatRecalculado(
       `SELECT codprod, qtd, prunit, descr, ref, codint, nrequis, nritem,
               totalicmsdesconto, fretebase, acrescimo, freteicms, desconto,
               fcp, base_fcp, valor_fcp, fcp_subst, basefcp_subst, valorfcp_subst,
-              ftp_st, fcp_substret, basefcp_substret, valorfcp_substret
+              ftp_st, fcp_substret, basefcp_substret, valorfcp_substret,
+              (SELECT p.strib FROM dbprod p WHERE p.codprod = dbitvenda.codprod) AS prod_strib
          FROM dbitvenda WHERE codvenda = $1`,
       [codvenda],
     )
@@ -109,6 +111,8 @@ async function gravarItensFatRecalculado(
         `Recálculo fiscal: produto ${it.codprod} / cliente ${codcli} não encontrado.`,
       );
     }
+    // Desconto SUFRAMA (Oracle FATURAMENTOS): CFOP 6110 + ICMS desonerado do item.
+    const sfr = ajusteSuframa(r, num(it.qtd), num(it.prunit), f.suframa, it.prod_strib, num(it.totalicmsdesconto));
 
     // Mesma convenção de dbitvenda: coluna `icms` = VALOR; `aliquota_icms` = alíquota.
     const cols: Record<string, any> = {
@@ -150,11 +154,11 @@ async function gravarItensFatRecalculado(
       valorcofins: num(r.valorcofins),
       cstcofins: r.cstcofins ?? '',
       // CFOP/NCM/total
-      cfop: r.cfop,
+      cfop: sfr.cfop,
       tipocfop: '',
       ncm: r.ncm,
       totalproduto: num(r.totalproduto),
-      totalicmsdesconto: num(it.totalicmsdesconto),
+      totalicmsdesconto: sfr.totalicmsdesconto,
       // IBS/CBS (migration 007 — hoje ficavam NULL no snapshot)
       aliquota_ibs: num(r.ibs_e) + num(r.ibs_m),
       aliquota_cbs: num(r.cbs_aliquota),

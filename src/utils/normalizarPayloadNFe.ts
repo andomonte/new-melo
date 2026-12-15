@@ -8,6 +8,9 @@ export async function normalizarPayloadNFe(payload: any) {
   // desconto/outros e ICMS desonerado exatos (espelho da NF do fornecedor). Nada é
   // recalculado nem rateado. A venda não liga este modo — comportamento inalterado.
   const modoEspelho = payload?.modoEspelho === true;
+  // Reemissão pela fatura: itens de dbprodfat, cujo ICMS já foi gravado líquido do
+  // desconto da NF (salvar.ts, fatorDesc). Evita aplicar o desconto duas vezes.
+  const icmsLiquidoDoDesconto = payload?.icmsLiquidoDoDesconto === true;
 
   // ===============================
   // VALIDAÇÕES
@@ -145,6 +148,10 @@ export async function normalizarPayloadNFe(payload: any) {
       };
     }
 
+    // ICMS desonerado (desconto SUFRAMA, motDesICMS 7): gravado por item no faturamento
+    // (dbprodfat/preview.totalicmsdesconto). Vai no grupo ICMS40 e é deduzido do vNF,
+    // como o Delphi (vProd cheio − vICMSDeson = total da nota).
+    const vDesonVenda = Math.round(Number(item.totalicmsdesconto ?? 0) * 100) / 100;
     return {
       codprod: item.codprod ?? `P${index + 1}`,
       nome: prod.descr?.trim() || `Produto ${index + 1}`,
@@ -152,12 +159,14 @@ export async function normalizarPayloadNFe(payload: any) {
       preco,
       ncm: /^[0-9]{8}$/.test(prod.clasfiscal) ? prod.clasfiscal : '87089990',
       vProd,
+      vICMSDeson: vDesonVenda,
       // IMPOSTOS REAIS DO BANCO
       icms: {
         pICMS,
         vICMS,
         baseICMS: Math.round(Number(item.baseicms ?? vProd) * 100) / 100,
         cstICMS: (item.csticms ?? '00').toString().padStart(2, '0').slice(-2),
+        ...(vDesonVenda > 0 ? { vICMSDeson: vDesonVenda, motDesICMS: String(item.motdesicms ?? '7') } : {}),
       },
       ipi: {
         pIPI,
@@ -241,7 +250,8 @@ export async function normalizarPayloadNFe(payload: any) {
     sAcum += p.vSeg;
     // Redução da base/valor de ICMS pelo desconto (proporcional, preservando qualquer
     // redução de base já existente no item). Para item isento/ZFM (base 0) é no-op.
-    if (!modoEspelho && p.vDesc > 0 && p.vProd > 0) {
+    // Itens lidos da fatura (dbprodfat, reemissão) já vêm com base/valor líquidos.
+    if (!modoEspelho && !icmsLiquidoDoDesconto && p.vDesc > 0 && p.vProd > 0) {
       const fator = (p.vProd - p.vDesc) / p.vProd;
       p.icms.baseICMS = r2n(p.icms.baseICMS * fator);
       p.icms.vICMS = r2n(p.icms.vICMS * fator);
@@ -259,8 +269,9 @@ export async function normalizarPayloadNFe(payload: any) {
   const somaItens = (f: (p: any) => number) => produtos.reduce((a: number, p: any) => r2n(a + (f(p) || 0)), 0);
   const descontoNum = modoEspelho ? somaItens((p) => p.vDesc) : descTotalAlvo;   // = Σ p.vDesc
   const acrescimoNum = modoEspelho ? somaItens((p) => p.vOutro) : acreTotalAlvo;  // = Σ p.vOutro
-  // ICMS desonerado deduzido do total (indDeduzDeson=1) — só existe no modo espelho.
-  const totalICMSDeson = modoEspelho ? somaItens((p) => p.vICMSDeson) : 0;
+  // ICMS desonerado deduzido do total (indDeduzDeson=1): devolução em modo espelho e
+  // venda com desconto SUFRAMA (vICMSDeson por item, vindo do faturamento).
+  const totalICMSDeson = somaItens((p) => p.vICMSDeson);
 
   // CALCULAR TOTAIS DE IMPOSTOS (aritmética de centavos) — já com a base de ICMS líquida
   const totalICMS = produtos.reduce((acc: number, p: any) => {

@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { ajusteSuframa } from '@/lib/faturamento/suframa';
 
 // PREVIEW do recálculo de imposto do faturamento — NÃO salva nada.
 // Usa a MESMA função PG calcular_imposto_item que o salvar.ts usa em
@@ -55,7 +56,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `SELECT codprod, qtd, prunit, descr, ref, codint, nrequis, nritem, cfop, ncm,
                   icms, aliquota_icms, baseicms, totalicms, csticms, mva, basesubst_trib, totalsubst_trib,
                   ipi, aliquota_ipi, baseipi, totalipi, cstipi, pis, valorpis, cofins, valorcofins,
-                  totalproduto, totalicmsdesconto, aliquota_ibs, aliquota_cbs, ibs_e, ibs_m, valor_ibs, valor_cbs
+                  totalproduto, totalicmsdesconto, aliquota_ibs, aliquota_cbs, ibs_e, ibs_m, valor_ibs, valor_cbs,
+                  (SELECT p.strib FROM dbprod p WHERE p.codprod = dbitvenda.codprod) AS prod_strib
              FROM dbitvenda WHERE codvenda = $1 ORDER BY nritem`,
           [codvenda],
         )
@@ -84,6 +86,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           );
           const r = rows[0];
           if (!r) throw new Error('sem retorno da função de imposto');
+          // Desconto SUFRAMA (Oracle FATURAMENTOS): CFOP 6110 + ICMS desonerado do item.
+          const sfr = ajusteSuframa(r, num(it.qtd), num(it.prunit), suframa, it.prod_strib, num(it.totalicmsdesconto));
           // Convenção dbitvenda: `icms`/`ipi` = VALOR; `aliquota_*` = alíquota.
           out.push({
             codvenda,
@@ -96,7 +100,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             qtd: num(it.qtd),
             qtde: num(it.qtd),
             prunit: num(it.prunit),
-            cfop: r.cfop,
+            cfop: sfr.cfop,
             ncm: r.ncm,
             icms: num(r.totalicms),
             aliquota_icms: num(r.icms),
@@ -116,7 +120,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             cofins: num(r.cofins),
             valorcofins: num(r.valorcofins),
             totalproduto: num(r.totalproduto),
-            totalicmsdesconto: num(it.totalicmsdesconto),
+            totalicmsdesconto: sfr.totalicmsdesconto,
             aliquota_ibs: num(r.ibs_e) + num(r.ibs_m),
             aliquota_cbs: num(r.cbs_aliquota),
             ibs_e: num(r.ibs_e),

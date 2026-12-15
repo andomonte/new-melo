@@ -64,6 +64,7 @@ export default async function handler(
     
     const client = await (await getPgPoolFilial(req)).connect();
     let dbfatura: any, dbvenda: any, dbclien: any, produtos: any[];
+    let itensDaFatura = false;
     
     try {
       // Busca fatura
@@ -117,17 +118,42 @@ export default async function handler(
       );
       dbclien = clienteRes.rows[0];
 
-      // Busca produtos da venda
-      console.log('📋 Buscando produtos da venda...');
-      const produtosRes = await client.query(
-        `SELECT iv.*, p.descr as descr_produto, p.clasfiscal, p.unimed
-         FROM dbitvenda iv
-         LEFT JOIN dbprod p ON iv.codprod = p.codprod
-         WHERE iv.codvenda = $1`,
-        [codvendaParaBusca],
+      // Itens da NOTA = itens gravados na fatura (dbprodfat), recalculados no salvar com os
+      // ajustes fiscais do faturamento (zerar IPI/ICMS/ST, desconto SUFRAMA → CFOP 6110 e
+      // ICMS desonerado). Os itens da venda (dbitvenda) têm os impostos da VENDA: reemitir
+      // por eles fazia a nota divergir da fatura e da cobrança. Também cobre a fatura
+      // agrupada (GP), que tem itens de várias vendas. dbitvenda fica só de fallback para
+      // fatura sem itens gravados.
+      console.log('📋 Buscando itens da fatura (dbprodfat)...');
+      const itensFatRes = await client.query(
+        `SELECT pf.*, pf.qtde AS qtd, p.descr AS descr_produto, p.clasfiscal, p.unimed
+         FROM dbprodfat pf
+         LEFT JOIN dbprod p ON pf.codprod = p.codprod
+         WHERE pf.codfat = $1
+         ORDER BY pf.codvenda, pf.nritem`,
+        [codfat],
       );
-      produtos = produtosRes.rows;
-      
+      if (itensFatRes.rows.length > 0) {
+        produtos = itensFatRes.rows;
+        itensDaFatura = true;
+      } else {
+        console.log('📋 Fatura sem itens gravados: usando os produtos da venda...');
+        const produtosRes = await client.query(
+          `SELECT iv.*, p.descr as descr_produto, p.clasfiscal, p.unimed
+           FROM dbitvenda iv
+           LEFT JOIN dbprod p ON iv.codprod = p.codprod
+           WHERE iv.codvenda = $1`,
+          [codvendaParaBusca],
+        );
+        produtos = produtosRes.rows;
+      }
+      // normalizarPayloadNFe lê descrição e NCM de item.dbprod (sem isso o XML saía com
+      // "Produto N" e NCM padrão).
+      produtos = produtos.map((it: any) => ({
+        ...it,
+        dbprod: { descr: it.descr_produto || it.descr || '', clasfiscal: it.clasfiscal },
+      }));
+
       if (!produtos || produtos.length === 0) {
         throw new Error('Nenhum produto encontrado para a fatura');
       }
@@ -229,6 +255,8 @@ export default async function handler(
       dbitvenda: produtos,
       produtos,
       emitente,
+      // dbprodfat já grava base/valor de ICMS líquidos do desconto da NF: não reduzir de novo.
+      icmsLiquidoDoDesconto: itensDaFatura,
     };
 
     // Natureza da Operação (cabeçalho) = dbfatura.descrcfop, gravada no faturamento
