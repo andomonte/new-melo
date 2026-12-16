@@ -25,6 +25,7 @@ export async function enviarEmail(p: {
   cc?: string[];
   subject: string;
   text: string;
+  html?: string;
   attachments?: { filename: string; content: Buffer | string; contentType?: string }[];
 }) {
   const transporter = await createTransporter();
@@ -35,6 +36,7 @@ export async function enviarEmail(p: {
     cc: p.cc?.length ? p.cc.join(', ') : undefined,
     subject: p.subject,
     text: p.text,
+    html: p.html,
     attachments: p.attachments,
   });
 }

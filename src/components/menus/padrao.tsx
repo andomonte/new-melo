@@ -120,6 +120,8 @@ const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoa
 const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
 const TransferenciaReferencia = lazy(() => import('@/components/corpo/estoque/TransferenciaReferencia'));
 const VendaBalcao = lazy(() => import('@/components/corpo/vendas/vendaBalcao'));
+const PortalPedidos = lazy(() => import('@/components/corpo/portalClientes/Pedidos'));
+const PortalAcessos = lazy(() => import('@/components/corpo/portalClientes/Acessos'));
 const EntradasMain = lazy(() => import('@/components/corpo/comprador/Entradas'));
 const EntradaXmlMain = lazy(() => import('@/components/corpo/comprador/EntradaXml'));
 const RecebimentoEntradaPage = lazy(() => import('@/components/corpo/recebimento-entrada'));
@@ -487,6 +489,28 @@ export const menus = [
           // },
           // Separação, Conferência, Pedidos Conferidos, Tela TV e Recebimento
           // foram para o menu Estoque.
+        ],
+      },
+
+      // ======= PORTAL CLIENTES (lado da Melo do Portal do Cliente; migration 139) =======
+      {
+        name: 'Portal Clientes',
+        icon: HandshakeIcon,
+        href: '',
+        corpo: '',
+        subItems: [
+          {
+            name: 'Pedidos do Portal',
+            href: '/portal-clientes/pedidos',
+            icon: ShoppingBag,
+            corpo: PortalPedidos,
+          },
+          {
+            name: 'Acessos e Convites',
+            href: '/portal-clientes/acessos',
+            icon: UserCheckIcon,
+            corpo: PortalAcessos,
+          },
         ],
       },
 

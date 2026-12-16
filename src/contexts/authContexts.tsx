@@ -297,7 +297,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const rotasPublicas = ['/separacao', '/separacao-estacao', '/separacao-estacao/[codigo]', '/conferencia', '/conferencia-estacao', '/conferencia-estacao/[codigo]', '/tv', '/tv/[codigo]', '/operacional/tv', '/entrada/recebimento', '/entrada/recebimento/[codigo]', '/alocacao', '/alocacao/[codigo]', '/externo', '/externo/[codigo]'];
     // /prototipo/*: telas de validação com dados simulados (não acessam API).
     const isRotaPublica =
-      rotasPublicas.includes(router.pathname) || router.pathname.startsWith('/prototipo/');
+      rotasPublicas.includes(router.pathname) ||
+      router.pathname.startsWith('/prototipo/') ||
+      // Portal do Cliente: login próprio (/api/portal). Não confundir com /portal-clientes (interno).
+      router.pathname === '/portal' ||
+      router.pathname.startsWith('/portal/');
 
     if (
       !isLoading &&

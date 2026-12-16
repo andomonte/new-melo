@@ -12,6 +12,8 @@ import { AlertaCentralGlobal } from '@/components/common/AlertaCentralGlobal';
 
 export type NextPageWithLayout<P = unknown, IP = P> = NextPage<P, IP> & {
   getLayout?: (page: ReactElement) => ReactNode;
+  /** Tela que não segue o tema do computador (Portal do Cliente é sempre claro). */
+  temaFixo?: 'light' | 'dark';
 };
 
 type AppPropsWithLayout = AppProps & {
@@ -22,7 +24,7 @@ export default function MyApp({ Component, pageProps }: AppPropsWithLayout) {
   const getLayout = Component.getLayout ?? ((page) => page);
 
   return getLayout(
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem forcedTheme={Component.temaFixo}>
       <AuthProvider>
         <ToastProvider>
           <Head>
