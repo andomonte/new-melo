@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { executeQuery } from '@/lib/databaseHelpers';
+import { motivoVendaParada } from '@/lib/vendas/filaPrePedido';
 
 interface SalvarVendaRequest {
   CODIGO: string;
@@ -56,13 +57,17 @@ export default async function handler(
       MOTIVO,
     }: SalvarVendaRequest = req.body;
 
+    // Venda bloqueada ou cancelada não vai para a impressão
+    const venda = await client.query(`SELECT status, cancel FROM dbvenda WHERE codvenda = $1`, [CODIGO]);
+    const parada = venda.rows[0] ? motivoVendaParada(venda.rows[0]) : null;
+    if (parada) return res.status(409).json({ error: `${parada}. O pré-pedido não pode ser impresso.` });
+
     // Verificar se já existe na fila de impressão (IMPRESSO = 'N')
     const filaExistente = await client.query(
       `SELECT COUNT(*) as qtd FROM dbservimp WHERE "CODIGO" = $1 AND "IMPRESSO" = 'N'`,
       [CODIGO],
     );
     if (Number(filaExistente.rows[0].qtd) > 0) {
-      client.release();
       return res.status(409).json({
         error: 'Esta venda já está na fila de impressão aguardando o robô imprimir.',
       });

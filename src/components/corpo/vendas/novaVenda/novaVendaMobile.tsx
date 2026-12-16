@@ -2397,6 +2397,7 @@ export default function HomeVenda() {
       .post('/api/vendas/postgresql/produto', {
         descricao: pesquisa,
         PRVENDA,
+        codcli: clienteSelect.codigo || '',
         arm_id: selectedArmazem?.value,
       })
       .then((response) => {

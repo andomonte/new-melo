@@ -64,6 +64,8 @@ const buildWhereClauseVenda = (filters: {
   if (filters.status) {
     clauses.push(`"status" = $${i++}`);
     params.push(filters.status);
+    // Venda cancelada pode continuar com status B (histórico do Delphi): não aguarda liberação
+    if (filters.status === 'B') clauses.push(`"cancel" IS DISTINCT FROM 'S'`);
   }
 
   return {

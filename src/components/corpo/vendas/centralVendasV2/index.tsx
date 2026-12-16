@@ -16,6 +16,7 @@ import DataTable from '@/components/common/DataTableNavegavel';
 import { DefaultButton } from '@/components/common/Buttons';
 import SelectInput from '@/components/common/SelectPadrao'; // NOSSO COMPONENTE PADRÃO
 import { useToast } from '@/hooks/use-toast';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import { createPortal } from 'react-dom';
 import { ajustarMenuNaTela } from '@/utils/ajustarMenuNaTela';
 import { AuthContext } from '@/contexts/authContexts';
@@ -87,18 +88,26 @@ const statusOptions = [
   { value: 'cancelada', label: 'Canceladas' }, // <— NOVO
 ];
 
+/** ?venda=000000 abre a Central já buscando uma venda (usado por Portal Clientes › Pedidos). */
+const vendaDaUrl = (): string => {
+  if (typeof window === 'undefined') return '';
+  const v = new URLSearchParams(window.location.search).get('venda') || '';
+  return /^\d{3,12}$/.test(v) ? v : '';
+};
+
 // --- Componente Principal ---
 const VendasPage = () => {
   // coluna atualmente escolhida para a busca
   const [searchField, setSearchField] = useState<string>('todos');
 
-  const [codVenda, setCodVenda] = useState<string>('');
+  const [codVenda, setCodVenda] = useState<string>(vendaDaUrl);
   const [debouncedCodvendFilter] = useDebounce(codVenda, 500);
   const prevSearchRef = useRef<string | null>(null);
   const [page, setPage] = useState<number>(1);
   const [perPage, setPerPage] = useState<number>(10);
   const router = useRouter();
   const [statusFilter, setStatusFilter] = useState<VendaStatus>(() => {
+    if (vendaDaUrl()) return 'todas';
     if (typeof window !== 'undefined') {
       const filtroInicial = sessionStorage.getItem('centralV2_filtroInicial');
       if (filtroInicial) {
@@ -180,7 +189,7 @@ const VendasPage = () => {
   // texto que o usuário está digitando no input
 
   // termo “confirmado” que vai para o backend (só muda no Enter)
-  const [searchTerm, setSearchTerm] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState<string | null>(() => vendaDaUrl() || null);
 
   // Seleção por teclado
   const [linhaSelecionada, setLinhaSelecionada] = useState(-1);
@@ -2175,6 +2184,7 @@ const VendasPage = () => {
                     const data = await resp.json();
                     if (!resp.ok) throw new Error(data.error || 'Erro ao cancelar');
                     toast({ title: 'Venda cancelada', description: data.message });
+                    if (data.aviso) mostrarAlerta({ titulo: 'Peças precisam voltar à prateleira', mensagem: data.aviso, tipo: 'warning' });
                     setConfirmCancelar(false);
                     setCodvendaCancelar('');
                     refreshVendas();

@@ -36,6 +36,11 @@ import {
   type ItemPreco,
   type PermissaoPreco,
 } from '@/lib/vendas/regraPreco';
+import { faixaPromocao, foraDoLimite, limiteDaPromocao } from '@/lib/vendas/limitePromocao';
+
+/** O que os outros itens da venda já levam da mesma promoção (o limite é da promoção inteira). */
+const promoNosOutros = (itens: any[], item: any) =>
+  itens.reduce((a, i) => (i.codprod !== item.codprod && i.promoAtiva && i.promocao?.id_promocao === item.promocao?.id_promocao ? a + (Number(i.qtd) || 0) : a), 0);
 
 /** Dados do item para a regra de preço (lib/vendas/regraPreco). */
 const itemParaRegra = (r: any): ItemPreco => {
@@ -1330,7 +1335,9 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               const novoPreco = Number(precos[item.codprod]) || 0;
               if (novoPreco > 0) {
                 const desc = Number(item.desconto_percentual) || 0;
-                return { ...item, prvenda_original: novoPreco, prunit: novoPreco, total_item: item.qtd * novoPreco * (1 - desc / 100) };
+                // item com a promoção ligada: o desconto é refeito sobre a tabela nova
+                const prunit = itemParaRegra({ ...item, prvenda_original: novoPreco }).precoPromocao ?? novoPreco;
+                return { ...item, prvenda_original: novoPreco, prunit, total_item: item.qtd * prunit * (1 - desc / 100) };
               }
               return item;
             });
@@ -1347,6 +1354,37 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       return prev;
     });
   }, [calcularImpostoItem]);
+
+  // Trocou o cliente: confere a promoção dos itens que já estão na grade. A que não vale para
+  // este cliente sai do item, e o preço volta para o da tabela.
+  const codcliPromo = String(clienteSelecionado?.codcli || '').trim();
+  useEffect(() => {
+    const codprods = itensGrid.map((i: any) => i.codprod);
+    if (!codcliPromo || !codprods.length) return;
+    let vivo = true;
+    api.post('/api/produtos/verificar-promocao-batch', { codprods, codcli: codcliPromo })
+      .then((res) => {
+        if (!vivo) return;
+        const mapa = res.data || {};
+        setItensGrid((prev: any[]) => prev.map((item) => {
+          if (!codprods.includes(item.codprod)) return item;
+          const promocao = mapa[item.codprod] || null;
+          if (!item.promoAtiva) return { ...item, promocao };
+          if (promocao && promocao.id_promocao_item === item.promocao?.id_promocao_item
+            && !foraDoLimite(limiteDaPromocao(promocao), Number(item.qtd) || 0, promoNosOutros(prev, item))) return { ...item, promocao };
+          const prunit = Number(item.prvenda_original) || Number(item.prunit);
+          const novo = { ...item, promocao, promoAtiva: false, prunit, total_item: item.qtd * prunit * (1 - (Number(item.desconto_percentual) || 0) / 100) };
+          calcularImpostoItem(novo).then((imp) => {
+            if (vivo) setItensGrid((pr: any[]) => pr.map((r) => r.codprod === item.codprod ? { ...r, impostos: imp.impostos, total_com_impostos: imp.total_com_impostos, campos_fiscais: imp.campos_fiscais } : r));
+          });
+          return novo;
+        }));
+      })
+      .catch(() => {});
+    return () => { vivo = false; };
+    // só quando muda o cliente
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codcliPromo]);
 
   // Venda copiada: depois que o cliente foi completado, atualiza os preços pela tabela dele.
   useEffect(() => {
@@ -1379,12 +1417,33 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         precoEditado = min;
       }
     }
+    // Promoção ligada: acima do limite a quantidade volta para o máximo; abaixo do mínimo a promoção desliga
+    let qtdEditada = Number(event.newValue) || 0;
+    let desligarPromo = false;
+    if (field === 'qtd' && event.data?.promoAtiva && event.data?.promocao) {
+      const fora = foraDoLimite(limiteDaPromocao(event.data.promocao), qtdEditada, promoNosOutros(itensGrid, event.data));
+      if (fora) {
+        const cabe = fora.tipo === 'maximo' && (fora.maximo ?? 0) >= limiteDaPromocao(event.data.promocao).minimo;
+        if (cabe) qtdEditada = fora.maximo!;
+        else desligarPromo = true;
+        toast({
+          title: cabe ? `Quantidade ajustada para ${qtdEditada}` : 'Promoção desativada neste item',
+          description: cabe ? `${fora.texto} Para vender mais, desative a promoção do item (P).` : `${fora.texto} O preço voltou ao da tabela.`,
+          variant: 'destructive',
+        });
+      }
+    }
+    const precoSemPromo = Number(event.data?.prvenda_original) || Number(event.data?.prunit) || 0;
     setItensGrid((prev) => {
       const novos = [...prev];
       const row = { ...novos[rowIndex] };
 
       if (field === 'qtd') {
-        row.qtd = Number(event.newValue) || 0;
+        row.qtd = qtdEditada;
+        if (desligarPromo) {
+          row.promoAtiva = false;
+          row.prunit = precoSemPromo;
+        }
       } else if (field === 'prunit') {
         row.prunit = precoEditado;
       } else if (field === 'desconto_percentual') {
@@ -1433,14 +1492,14 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     if ((field === 'qtd' || field === 'prunit') && clienteSelecionado?.codcli) {
       const rowData = event.data;
       if (rowData) {
-        const qtd = field === 'qtd' ? (Number(event.newValue) || 0) : rowData.qtd;
-        const prunit = field === 'prunit' ? precoEditado : rowData.prunit;
+        const qtd = field === 'qtd' ? qtdEditada : rowData.qtd;
+        const prunit = field === 'prunit' ? precoEditado : desligarPromo ? precoSemPromo : rowData.prunit;
         calcularImpostoItem({ ...rowData, qtd, prunit }).then(itemComImposto => {
           setItensGrid(prev => prev.map(r => r.codprod === rowData.codprod ? { ...r, impostos: itemComImposto.impostos, total_com_impostos: itemComImposto.total_com_impostos, campos_fiscais: itemComImposto.campos_fiscais } : r));
         });
       }
     }
-  }, [temMPV, permPreco, regraTabela, toast, clienteSelecionado, calcularImpostoItem]);
+  }, [temMPV, permPreco, regraTabela, toast, clienteSelecionado, calcularImpostoItem, itensGrid]);
 
   const ProdutoCellRenderer = useCallback((props: any) => {
     const d = props.data;
@@ -1480,12 +1539,15 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       cellStyle: { backgroundColor: '#dbeafe', fontWeight: 600 },
     },
     { headerName: 'Promo', field: 'promoAtiva', width: 65, minWidth: 50, sortable: false,
+      // o valor muda junto com a promoção do item: senão a grade não redesenha o P ao trocar de cliente
+      valueGetter: (p: any) => (p.data?.promocao ? `${p.data.promocao.id_promocao_item}|${!!p.data.promoAtiva}|${faixaPromocao(limiteDaPromocao(p.data.promocao))}` : ''),
       cellStyle: { display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
       cellRenderer: (p: any) => {
         if (!p.data?.promocao) return null;
         const ativa = p.data?.promoAtiva;
+        const faixa = faixaPromocao(limiteDaPromocao(p.data.promocao));
         return (
-          <span title={ativa ? `${p.data.promocao.nome_promocao || 'Promoção'} — clique para desativar` : 'Promoção desativada — clique para ativar'}
+          <span title={`${p.data.promocao.nome_promocao || 'Promoção'}${faixa ? ` (${faixa})` : ''} — clique para ${ativa ? 'desativar' : 'ativar'}`}
             className={`inline-flex items-center justify-center w-5 h-5 text-[9px] font-bold rounded-full ${ativa ? 'text-white bg-green-500' : 'text-gray-400 bg-gray-200 dark:bg-zinc-700'}`}>
             P
           </span>
@@ -2059,6 +2121,11 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     let novoDesconto = Number(e.data.desconto_percentual) || 0;
 
     if (novoEstado && promo) {
+      const fora = foraDoLimite(limiteDaPromocao(promo), Number(e.data.qtd) || 0, promoNosOutros(itensGrid, e.data));
+      if (fora) {
+        toast({ title: 'Promoção não aplicada', description: `${fora.texto} Ajuste a quantidade e clique no P de novo.`, variant: 'destructive' });
+        return;
+      }
       // Ativando promoção: aplica desconto da promoção + zera desconto à vista
       const tipo = (promo.tipo_desconto_item || promo.tipo_desconto || '').toUpperCase();
       const valor = Number(promo.valor_desconto_item ?? promo.valor_desconto) || 0;
@@ -3215,6 +3282,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         itensExistentes={itensGrid.map((i) => i.codprod)}
         armId={selectedArmazem?.value}
         tipoPreco={clienteSelecionado?.prvenda || '0'}
+        codcli={String(clienteSelecionado?.codcli || '').trim()}
         regraTabela={regraTabela}
       />
 

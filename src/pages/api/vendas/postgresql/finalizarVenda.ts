@@ -10,9 +10,11 @@ import { baixarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 import type { PermissaoPreco } from '@/lib/vendas/regraPreco';
 import {
   conferirPrecosVenda,
+  idPromo,
   mensagemRecusados,
   registrarExcecoesPreco,
 } from '@/lib/vendas/regraPrecoServidor';
+import { conferirPromocoesDaVenda } from '@/lib/vendas/promocaoCliente';
 
 /* ------------------------------------------------
  * Logger
@@ -875,6 +877,20 @@ export default async function handler(
     // Transação
     await pgClient.query('BEGIN');
 
+    // Promoção: cliente vinculado, quantidade mínima e limites (vale para todas as telas de venda).
+    const erroPromo = await conferirPromocoesDaVenda(
+      pgClient,
+      h.codcli,
+      (body.itens as any[]).flatMap((it) => {
+        const idItem = idPromo(it);
+        return idItem === null ? [] : [{ codprod: it.codprod, ref: it.ref, qtd: Number(it.qtd) || 0, qtdPromo: it.promoQty ?? it.quantidade_promocional, idItem }];
+      }),
+    );
+    if (erroPromo) {
+      await pgClient.query('ROLLBACK');
+      return res.status(400).json({ ok: false, error: erroPromo, traceId });
+    }
+
     // IDs + status + total (com acréscimo de cartão se aplicável)
     const ACRESCIMO_CARTAO: Record<number, number> = {
       1: 1.0270, 2: 1.0517, 3: 1.0694, 4: 1.0875, 5: 1.1057,
@@ -930,7 +946,8 @@ export default async function handler(
     await insertPgItensAndStock(pgClient, ids, itensComImpostos);
     await registrarExcecoesPreco(pgClient, ids.codvenda, conferencia, getUserFromRequest(req)?.login_user_login || String(h.codusr || ''));
     await insertPgPrazos(pgClient, ids.codvenda, body.prazos);
-    await insertPgServImp(pgClient, ids, h, total, armForPrint);
+    // Venda bloqueada só entra na fila quando for liberada (src/lib/vendas/filaPrePedido.ts)
+    if (status !== 'B') await insertPgServImp(pgClient, ids, h, total, armForPrint);
 
     // Promoções (PG)
     const promoDeltas = extractPromoDeltas(itensComImpostos);

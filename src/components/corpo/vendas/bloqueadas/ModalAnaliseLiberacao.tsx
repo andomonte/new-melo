@@ -28,6 +28,7 @@ import {
   ContextMenuItem, ContextMenuSeparator, ContextMenuLabel,
 } from '@/components/ui/context-menu';
 import { useToast } from '@/hooks/use-toast';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import ProductZoomModal from '@/components/common/ProductZoomModal';
 import ModalEquivalentes from './ModalEquivalentes';
 import ModalHistoricoProduto from './ModalHistoricoProduto';
@@ -365,6 +366,7 @@ const ModalAnaliseLiberacao: React.FC<ModalAnaliseLiberacaoProps> = ({
       const result = await resp.json();
       if (!resp.ok) throw new Error(result.error || 'Erro ao rejeitar');
       toast({ title: 'Venda não autorizada', description: 'Venda cancelada e estoque liberado.' });
+      if (result.aviso) mostrarAlerta({ titulo: 'Peças precisam voltar à prateleira', mensagem: result.aviso, tipo: 'warning' });
       onLiberar();
     } catch (err: any) {
       toast({ title: 'Erro', description: err.message, variant: 'destructive' });

@@ -22,6 +22,7 @@ import {
   regraPadrao,
   type RegraTabela,
 } from '@/lib/vendas/regraPreco';
+import { faixaPromocao, limiteDaPromocao } from '@/lib/vendas/limitePromocao';
 
 interface ItemAdicionado {
   codprod: string;
@@ -57,6 +58,8 @@ interface ModalAdicionarItemRapidoProps {
   itensExistentes: string[];
   armId?: string | number;
   tipoPreco?: string | number;
+  /** Cliente da venda ('' = ainda sem cliente): filtra as promoções vinculadas. Fora da venda, não informar. */
+  codcli?: string;
   /** Regra da tabela do cliente (Editar preço + margens). Sem ela, a padrão do tipo. */
   regraTabela?: RegraTabela;
 }
@@ -91,6 +94,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
   itensExistentes,
   armId,
   tipoPreco,
+  codcli,
   regraTabela,
 }) => {
   const { toast } = useToast();
@@ -348,7 +352,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
         // Enriquecer com promoções ativas
         const codprods = produtos.map((p: any) => p.codprod).filter(Boolean);
         if (codprods.length > 0) {
-          api.post('/api/produtos/verificar-promocao-batch', { codprods })
+          api.post('/api/produtos/verificar-promocao-batch', { codprods, codcli })
             .then((res) => {
               const promoMap = res.data || {};
               setListaProd((prev) => prev.map((p) => promoMap[p.codprod] ? { ...p, promocao: promoMap[p.codprod] } : p));
@@ -376,7 +380,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
       setLoadingMore(false);
       buscandoRef.current = false;
     }
-  }, [sortBy, sortDir, searchField, tipoPreco, armId]); // tipoPreco/armId: senão a busca fica com a tabela de quando a tela abriu (sem cliente = 0)
+  }, [sortBy, sortDir, searchField, tipoPreco, armId, codcli]); // tipoPreco/armId: senão a busca fica com a tabela de quando a tela abriu (sem cliente = 0)
 
   // Executar busca
   const executarBusca = useCallback((value: string) => {
@@ -942,7 +946,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                     {/* Promo */}
                     <td className="px-1 py-2 text-center w-[30px]">
                       {produto.promocao ? (
-                        <span title={produto.promocao.nome_promocao || 'Promoção ativa'} className="inline-flex items-center justify-center w-5 h-5 text-[9px] font-bold text-white bg-green-500 rounded-full">P</span>
+                        <span title={[produto.promocao.nome_promocao || 'Promoção ativa', faixaPromocao(limiteDaPromocao(produto.promocao))].filter(Boolean).join(' — ')} className="inline-flex items-center justify-center w-5 h-5 text-[9px] font-bold text-white bg-green-500 rounded-full">P</span>
                       ) : null}
                     </td>
                     {/* Produto */}

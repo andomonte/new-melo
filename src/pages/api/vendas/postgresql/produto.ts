@@ -1,3 +1,5 @@
+import { maximoPromocao } from '@/lib/vendas/limitePromocao';
+import { cteLimitePromocao, lerLimite, promocaoEsgotada, sqlPromocaoDoCliente } from '@/lib/vendas/promocaoCliente';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
@@ -12,6 +14,8 @@ interface requestBodyDTO {
   arm_id?: string | number;
   /** Nova Venda V2: 'ref' | 'aplicacao' liga a busca por palavras e "| marca". */
   campo?: string;
+  /** Cliente da venda: promoção vinculada a clientes só aparece para eles. */
+  codcli?: string;
 }
 
 const baseQuery = `
@@ -105,7 +109,9 @@ const baseQuery = `
     `;
 
 const queryPromocao = `
+        WITH ${cteLimitePromocao('$1')}
         SELECT
+            l.minimo, l.max_item, l.restante,
             dpi.id_promocao_item,
             dpi.codprod,
             dpi.codgpp,
@@ -125,8 +131,11 @@ const queryPromocao = `
             COALESCE(dp.permite_balcao, false) AS permite_balcao
         FROM dbpromocao_item dpi
         JOIN dbpromocao dp ON dpi.id_promocao = dp.id_promocao
+        JOIN limite l ON l.id_promocao_item = dpi.id_promocao_item
         WHERE dp.ativa = TRUE
-          AND $1 BETWEEN dp.data_inicio AND dp.data_fim;
+          -- datas gravadas no horário local (timestamp sem fuso)
+          AND LOCALTIMESTAMP BETWEEN dp.data_inicio AND dp.data_fim
+          AND ${sqlPromocaoDoCliente('dp', '$1')};
       `;
 export default async function Sec(
   req: NextApiRequest,
@@ -141,7 +150,7 @@ export default async function Sec(
     return res.status(400).json({ error: 'Filial não informada no cookie' });
   }
 
-  const { descricao, PRVENDA, armId, arm_id, campo } = (req.body ??
+  const { descricao, PRVENDA, armId, arm_id, campo, codcli } = (req.body ??
     {}) as requestBodyDTO;
 
   // Busca por prefixo (mantido como sua versão nova)
@@ -195,12 +204,16 @@ export default async function Sec(
   }
 
   async function promocoesAtivas(payload: any[], clientArg?: PoolClient, tipoPreco?: string) {
-    const currentDateTime = new Date().toISOString();
-
     const promocaoResult = await clientArg!.query(queryPromocao, [
-      currentDateTime,
+      String(codcli ?? '').trim(),
     ]);
-    let promocoesAtivas = promocaoResult.rows.map((x) => serializeBigInt(x));
+    // A Nova Venda antiga lê qtde_minima_item/qtde_maxima_item: vão com o limite que vale agora.
+    let promocoesAtivas = promocaoResult.rows
+      .filter((x) => !promocaoEsgotada(lerLimite(x)))
+      .map((x) => {
+        const l = lerLimite(x);
+        return serializeBigInt({ ...x, qtde_minima_item: l.minimo, qtde_maxima_item: maximoPromocao(l) });
+      });
 
     // Filtrar: se cliente é balcão (tipo 0), só mostra promoções com permite_balcao = true
     if (tipoPreco === '0') {

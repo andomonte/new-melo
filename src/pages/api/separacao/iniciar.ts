@@ -8,6 +8,7 @@ import {
   validarInicioSeparacao,
   formatarErroValidacao,
 } from '@/lib/validationHelpers';
+import { motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 // Strict typing for better type safety
 interface IniciarSeparacaoRequest {
@@ -127,6 +128,7 @@ const UPDATE_VENDA_QUERY = `
   WHERE 
     codvenda = $1 
     AND statuspedido = '1'
+    AND ${SQL_VENDA_LIBERADA}
   RETURNING 
     codvenda,
     statuspedido,
@@ -292,6 +294,16 @@ export default async function handler(
       return res.status(404).json({
         error: 'Venda não encontrada no sistema',
         code: 'VENDA_NAO_ENCONTRADA',
+      });
+    }
+
+    // Venda bloqueada ou cancelada não é separada
+    const situacao = await client.query('SELECT status, cancel FROM dbvenda WHERE codvenda = $1', [codVenda]);
+    const parada = motivoVendaParada(situacao.rows[0] ?? {});
+    if (parada) {
+      return res.status(409).json({
+        error: `${parada}. Não separe esta venda.`,
+        code: 'VENDA_PARADA',
       });
     }
 

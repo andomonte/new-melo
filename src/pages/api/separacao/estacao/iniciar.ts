@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Separação — iniciar separação por MATRÍCULA + CÓDIGO + Nº DO PEDIDO (nrovenda).
@@ -12,6 +13,7 @@ import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
  *  - se primeiroAcesso (codigoacesso===matricula) → exige criar código antes
  *  - pedido localizado por nrovenda (ignorando zeros à esquerda)
  *  - venda precisa estar em statuspedido='1' (aguardando separação)
+ *  - venda bloqueada ou cancelada não é separada
  *  - 1 separação ativa por separador (bloqueia se já tem statuspedido='2')
  *  - grava statuspedido='2', separador=matricula, inicioseparacao=NOW()
  */
@@ -52,7 +54,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // 3) localizar venda por nrovenda (ignora zeros à esquerda)
     const v = await client.query(
-      `SELECT codvenda, nrovenda, statuspedido, separador
+      `SELECT codvenda, nrovenda, statuspedido, separador, status, cancel
          FROM dbvenda
         WHERE regexp_replace(COALESCE(nrovenda,''), '^0+', '') = regexp_replace($1, '^0+', '')
         ORDER BY data DESC NULLS LAST LIMIT 1`,
@@ -62,6 +64,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(404).json({ error: `Pedido ${nroPedido} não encontrado.`, code: 'PEDIDO_NAO_ENCONTRADO' });
     }
     const venda = v.rows[0];
+
+    const parada = motivoVendaParada(venda);
+    if (parada) {
+      return res.status(409).json({
+        error: `${parada}. Não separe o pedido ${venda.nrovenda}.`,
+        code: 'VENDA_PARADA',
+      });
+    }
 
     if (venda.statuspedido !== '1') {
       if (venda.statuspedido === '2') {
@@ -82,7 +92,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           SET statuspedido='2', separador=$2, inicioseparacao=NOW(),
               fimseparacao=NULL, conferente=NULL, inicioconferencia=NULL,
               finalizadopedido=NULL, dtupdate=NOW()
-        WHERE codvenda=$1 AND statuspedido='1'
+        WHERE codvenda=$1 AND statuspedido='1' AND ${SQL_VENDA_LIBERADA}
         RETURNING codvenda, nrovenda, inicioseparacao`,
       [venda.codvenda, func.matricula],
     );

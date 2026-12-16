@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { sqlPromocaoDoCliente } from '@/lib/vendas/promocaoCliente';
 import {
   avaliarPreco,
   precoComPromocao,
@@ -61,7 +62,7 @@ export async function carregarRegraTabela(client: PoolClient, tipo: number): Pro
   };
 }
 
-const idPromo = (it: ItemConferir) => {
+export const idPromo = (it: ItemConferir) => {
   const v = it.id_promocao_item ?? it.promocao?.id_promocao_item ?? it.promoInfo?.id_promocao_item;
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -98,8 +99,9 @@ export async function conferirPrecosVenda(
               COALESCE(dpi.valor_desconto_item, dp.valor_desconto) AS valor
          FROM dbpromocao_item dpi JOIN dbpromocao dp ON dp.id_promocao = dpi.id_promocao
         WHERE dpi.id_promocao_item = ANY($1::bigint[]) AND dp.ativa = TRUE
-          AND now() BETWEEN dp.data_inicio AND dp.data_fim`,
-      [ids],
+          AND now() BETWEEN dp.data_inicio AND dp.data_fim
+          AND ${sqlPromocaoDoCliente('dp', '$2')}`,
+      [ids, String(codcli).trim()],
     );
     for (const x of r.rows) promos.set(Number(x.id_promocao_item), { codprod: String(x.codprod).trim(), tipo: x.tipo, valor: Number(x.valor) });
   }

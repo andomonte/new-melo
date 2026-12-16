@@ -1092,13 +1092,14 @@ export default async function handler(
     // ORACLE
     await insertOracleVenda(ora, ids, hOracle, status, total, oraTx);
     await insertOracleItensAndStock(ora, ids, itensComImpostos, oraTx);
-    await insertOracleServImp(ora, ids, h, total, armForPrint, oraTx);
+    // Venda bloqueada só entra na fila quando for liberada (src/lib/vendas/filaPrePedido.ts)
+    if (status !== 'B') await insertOracleServImp(ora, ids, h, total, armForPrint, oraTx);
 
     // PG
     await insertPgVenda(pgClient, ids, hPg, status, total, empresaData);
     await insertPgItensAndStock(pgClient, ids, itensComImpostos);
     await insertPgPrazos(pgClient, ids.codvenda, body.prazos);
-    await insertPgServImp(pgClient, ids, h, total, armForPrint);
+    if (status !== 'B') await insertPgServImp(pgClient, ids, h, total, armForPrint);
 
     // Promoções (PG)
     const promoDeltas = extractPromoDeltas(itensComImpostos);

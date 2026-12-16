@@ -70,20 +70,17 @@ const LayoutPagina: React.FC<LayoutPaginaProps> = ({
 
   // Verificar se o usuário tem função DBV (Desbloquear Venda)
   const temDBV = user?.funcoes?.some((f: any) => (typeof f === 'string' ? f : f?.sigla) === 'DBV');
-  const isAdmin = user?.perfil === 'ADMINISTRAÇÃO';
 
   // Buscar contagem de vendas bloqueadas
   const fetchBloqueadas = useCallback(async () => {
     if (!temDBV) return;
     try {
-      const url = isAdmin
-        ? '/api/vendas/get?page=1&perPage=1&status=bloqueada'
-        : `/api/vendas/get?page=1&perPage=1&status=bloqueada&codvend_usuario=${user?.codusr || ''}`;
-      const resp = await fetch(url);
+      // Quem tem DBV libera venda de qualquer vendedor: conta todas, igual à Central de Vendas
+      const resp = await fetch('/api/vendas/get?page=1&perPage=1&status=bloqueada');
       const data = await resp.json();
       setVendasBloqueadas(data?.meta?.total || 0);
     } catch { /* ignora */ }
-  }, [temDBV, isAdmin, user?.codusr]);
+  }, [temDBV]);
 
   // Solicitações de crédito da venda aguardando o Financeiro (CLI_FIN ou CLI_FIN_RES)
   const podeLiberarCredito = user?.funcoes?.some((f: any) => ['CLI_FIN', 'CLI_FIN_RES'].includes(typeof f === 'string' ? f : f?.sigla));

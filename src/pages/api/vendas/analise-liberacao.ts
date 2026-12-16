@@ -5,6 +5,8 @@ import { historicoDescontos } from '@/lib/vendas/historicoDescontos';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
 import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
+import { devolverPromocaoDaVenda } from '@/lib/vendas/promocaoCliente';
+import { avisoSeparacaoIniciada, enfileirarPrePedido, tirarDaFila } from '@/lib/vendas/filaPrePedido';
 
 /**
  * API para análise completa de uma venda bloqueada para liberação
@@ -131,7 +133,7 @@ export default async function handler(
 
       // Buscar dados da venda para atualização do débito
       const vendaInfo = await client.query(
-        'SELECT codcli, total, status FROM dbvenda WHERE codvenda = $1 FOR UPDATE',
+        'SELECT codcli, total, status, cancel, statuspedido FROM dbvenda WHERE codvenda = $1 FOR UPDATE',
         [codvenda],
       );
       if (!vendaInfo.rows.length) {
@@ -139,7 +141,7 @@ export default async function handler(
         return res.status(404).json({ error: 'Venda não encontrada.' });
       }
       // Só venda bloqueada pode ser liberada ou recusada (evita cancelar/estornar venda já liberada ou faturada).
-      if (vendaInfo.rows[0].status !== 'B') {
+      if (vendaInfo.rows[0].status !== 'B' || vendaInfo.rows[0].cancel === 'S') {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'Esta venda não está bloqueada (já foi analisada por outra pessoa?).' });
       }
@@ -158,22 +160,13 @@ export default async function handler(
            VALUES ($1, 'LIBERADA', $2, NOW())`,
           [codvenda, usuario || 'SISTEMA'],
         );
-        // Fila de impressão separação
-        try {
-          const vd = vendaInfo.rows[0];
-          if (vd) {
-            const cliData = await client.query('SELECT nome FROM dbclien WHERE codcli = $1', [vendaCodcli]);
-            const armResult = await client.query('SELECT arm_id FROM dbitvenda WHERE codvenda = $1 AND arm_id IS NOT NULL LIMIT 1', [codvenda]);
-            await client.query(
-              `INSERT INTO dbservimp ("CODIGO","NRODOC","TIPODOC","CODCF","NOMECF","NOMEUSR","VALOR","DATA","HORA","NROIMP","IMPRESSO","ARMAZEM")
-               VALUES ($1, $1, 'F', $2, $3, $4, $5, NOW(), to_char(now(),'HH24:MI:SS'), '01', 'N', $6)`,
-              [codvenda, vendaCodcli, (cliData.rows[0]?.nome || '').substring(0, 40), (usuario || 'SISTEMA').substring(0, 10), vendaTotal, armResult.rows[0]?.arm_id ?? null],
-            );
-          }
-        } catch (e: any) { /* não bloqueia */ }
+        // Só agora o pré-pedido vai para a impressão
+        await enfileirarPrePedido(client, codvenda, usuario);
       } else if (resultado === 'NAO_AUTORIZADA') {
         // Cancelar venda e devolver o estoque (baixado quando a venda foi salva)
         await devolverEstoqueDaVenda(client, codvenda);
+        await devolverPromocaoDaVenda(client, codvenda);
+        await tirarDaFila(client, codvenda);
         await client.query(
           "UPDATE dbvenda SET status = 'C' WHERE codvenda = $1",
           [codvenda],
@@ -197,7 +190,8 @@ export default async function handler(
       }
 
       await client.query('COMMIT');
-      return res.status(200).json({ ok: true, resultado });
+      const aviso = resultado === 'NAO_AUTORIZADA' ? avisoSeparacaoIniciada(vendaInfo.rows[0].statuspedido) : null;
+      return res.status(200).json({ ok: true, resultado, aviso });
     } catch (error: any) {
       await client.query('ROLLBACK');
       console.error('Erro ao processar liberação:', error);

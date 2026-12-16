@@ -3,6 +3,8 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
 import { devolverEstoqueVenda } from '@/lib/vendas/estoqueVenda';
+import { devolverPromocaoDoItem } from '@/lib/vendas/promocaoCliente';
+import { enfileirarPrePedido } from '@/lib/vendas/filaPrePedido';
 
 /**
  * API para editar vendas finalizadas (não faturadas).
@@ -15,6 +17,7 @@ import { devolverEstoqueVenda } from '@/lib/vendas/estoqueVenda';
  * - Quantidade só pode diminuir (nunca aumentar)
  * - Quantidade zero não é permitida
  * - Itens podem ser removidos
+ * - Item em promoção não fica abaixo da quantidade mínima dela; o que sai volta para o saldo da promoção
  * - Recalcula total da venda + impostos
  * - Registra auditoria em dbanalise_liberacao + dbanalise_liberacao_itens
  */
@@ -95,7 +98,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         // Buscar qtd original e arm_id
         const original = await client.query(
-          'SELECT qtd, prunit, arm_id FROM dbitvenda WHERE codvenda = $1 AND codprod = $2',
+          `SELECT i.qtd, i.prunit, i.arm_id, i.ref, i.id_promocao_item,
+                  GREATEST(COALESCE(pi.qtde_minima_item, 1), COALESCE(p.qtde_minima_ativacao, 1)) AS minimo_promo
+             FROM dbitvenda i
+             LEFT JOIN dbpromocao_item pi ON pi.id_promocao_item = i.id_promocao_item
+             LEFT JOIN dbpromocao p ON p.id_promocao = pi.id_promocao
+            WHERE i.codvenda = $1 AND i.codprod = $2`,
           [codvenda, item.codprod],
         );
         if (original.rows.length === 0) continue;
@@ -106,6 +114,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         // Só permite diminuir
         if (novaQtd >= qtdOriginal) continue;
+
+        const idPromoItem = original.rows[0].id_promocao_item;
+        const minimoPromo = Number(original.rows[0].minimo_promo) || 1;
+        if (idPromoItem && novaQtd < minimoPromo) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            error: `${original.rows[0].ref || item.codprod}: a promoção vale a partir de ${minimoPromo} un. Mantenha ${minimoPromo} ou retire o item.`,
+          });
+        }
 
         // Atualizar quantidade
         await client.query(
@@ -168,6 +185,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const diff = qtdOriginal - novaQtd;
         if (diff > 0) {
           await devolverEstoqueVenda(client, { codprod: item.codprod, qtd: diff, arm_id: armId });
+          await devolverPromocaoDoItem(client, idPromoItem, diff);
         }
       }
     }
@@ -177,7 +195,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       for (const codprod of itensRemovidos) {
         // Buscar dados antes de deletar
         const itemRef = await client.query(
-          'SELECT qtd, prunit, arm_id FROM dbitvenda WHERE codvenda = $1 AND codprod = $2',
+          'SELECT qtd, prunit, arm_id, id_promocao_item FROM dbitvenda WHERE codvenda = $1 AND codprod = $2',
           [codvenda, codprod],
         );
         if (itemRef.rows.length === 0) continue;
@@ -195,6 +213,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         // Devolve ao estoque (a venda baixou ao ser salva)
         if (qtdDel > 0) {
           await devolverEstoqueVenda(client, { codprod, qtd: qtdDel, arm_id: armIdDel });
+          await devolverPromocaoDoItem(client, itemRef.rows[0].id_promocao_item, qtdDel);
         }
 
         // Registrar auditoria
@@ -234,23 +253,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       [idAnalise],
     );
 
-    // Fila de impressão separação (reimprimir com dados atualizados)
-    try {
-      const vendaData = await client.query(
-        `SELECT v.codvenda, v.codcli, v.total, v.codusr, c.nome
-         FROM dbvenda v LEFT JOIN dbclien c ON v.codcli = c.codcli
-         WHERE v.codvenda = $1`, [codvenda]);
-      const vd = vendaData.rows[0];
-      if (vd) {
-        const armResult = await client.query(
-          `SELECT arm_id FROM dbitvenda WHERE codvenda = $1 AND arm_id IS NOT NULL LIMIT 1`, [codvenda]);
-        await client.query(
-          `INSERT INTO dbservimp ("CODIGO","NRODOC","TIPODOC","CODCF","NOMECF","NOMEUSR","VALOR","DATA","HORA","NROIMP","IMPRESSO","ARMAZEM")
-           VALUES ($1, $1, 'F', $2, $3, $4, $5, NOW(), to_char(now(),'HH24:MI:SS'), '01', 'N', $6)`,
-          [codvenda, vd.codcli, (vd.nome || '').substring(0, 40), (usuario || 'SISTEMA').substring(0, 10), novoTotal, armResult.rows[0]?.arm_id ?? null],
-        );
-      }
-    } catch (e: any) { /* não bloqueia */ }
+    // Reimprime com os dados atualizados (venda ainda bloqueada só entra na fila ao ser liberada)
+    await enfileirarPrePedido(client, codvenda, usuario);
 
     await client.query('COMMIT');
 
