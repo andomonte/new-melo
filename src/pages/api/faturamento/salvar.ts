@@ -167,6 +167,8 @@ async function gravarItensFatRecalculado(
       ibs_m: num(r.ibs_m),
       valor_ibs: num(r.valor_ibs),
       valor_cbs: num(r.valor_cbs),
+      cstibscbs: r.ibscbs_cst ?? null,
+      cclasstrib: r.ibscbs_cclasstrib ?? null,
       // pass-through não-fiscal (a procedure não computa; herdado da venda)
       fretebase: num(it.fretebase),
       // DESCONTO/ACRÉSCIMO diluídos do cabeçalho da fatura (valor por item, Delphi-fiel).

@@ -687,21 +687,29 @@ export async function gerarXmlCupomFiscal(dados: any): Promise<string> {
     accCBS += vCBSItem;
 
     const ibscbs = imposto.ele('IBSCBS');
-    ibscbs.ele('CST').txt(String((prod as any).cstibscbs ?? '000').padStart(3, '0')).up();
+    const cstIbsCbs = String((prod as any).cstibscbs ?? '000').padStart(3, '0');
+    // CST 200: tributo zerado leva gRed 100% (igual à NF-e / Oracle).
+    const gRedZero = (el: any, p: number) => {
+      if (cstIbsCbs === '200' && p === 0) el.ele('gRed').ele('pRedAliq').txt('100.0000').up().ele('pAliqEfet').txt('0.0000').up().up();
+    };
+    ibscbs.ele('CST').txt(cstIbsCbs).up();
     ibscbs.ele('cClassTrib').txt(String((prod as any).cclasstrib ?? '000001').padStart(6, '0')).up();
     const gIBSCBS = ibscbs.ele('gIBSCBS');
     gIBSCBS.ele('vBC').txt(baseIBSCBSItem.toFixed(2)).up();
     const gIBSUFe = gIBSCBS.ele('gIBSUF');
     gIBSUFe.ele('pIBSUF').txt(pIBSUFItem.toFixed(4)).up();
+    gRedZero(gIBSUFe, pIBSUFItem);
     gIBSUFe.ele('vIBSUF').txt(vIBSUFItem.toFixed(2)).up();
     gIBSUFe.up();
     const gIBSMune = gIBSCBS.ele('gIBSMun');
     gIBSMune.ele('pIBSMun').txt(pIBSMunItem.toFixed(4)).up();
+    gRedZero(gIBSMune, pIBSMunItem);
     gIBSMune.ele('vIBSMun').txt(vIBSMunItem.toFixed(2)).up();
     gIBSMune.up();
     gIBSCBS.ele('vIBS').txt(vIBSItem.toFixed(2)).up();
     const gCBSe = gIBSCBS.ele('gCBS');
     gCBSe.ele('pCBS').txt(pCBSItem.toFixed(4)).up();
+    gRedZero(gCBSe, pCBSItem);
     gCBSe.ele('vCBS').txt(vCBSItem.toFixed(2)).up();
     gCBSe.up();
     gIBSCBS.up();

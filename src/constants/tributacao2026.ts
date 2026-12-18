@@ -19,8 +19,10 @@ export interface AliquotaTransicao {
 
 export const ALIQUOTAS_TRANSICAO: AliquotaTransicao[] = [
   { ano: 2026, cbs: 0.9,  ibs: 0.1,  icmsResidual: 100, issResidual: 100, faseTeste: true,  observacao: 'Fase teste - apenas informativo' },
-  { ano: 2027, cbs: 0.9,  ibs: 0.1,  icmsResidual: 100, issResidual: 100, faseTeste: false, observacao: 'CBS começa a valer' },
-  { ano: 2028, cbs: 0.9,  ibs: 0.1,  icmsResidual: 100, issResidual: 100, faseTeste: false, observacao: 'Preparação para IBS' },
+  // 2027–2028: CBS = referência (10,5% em 2027, Senado) − 0,1 p.p.; IBS 0,05% UF + 0,05% mun.
+  // O cálculo da nota usa a tabela fis_ibscbs_ano do banco (migration 140), não esta lista.
+  { ano: 2027, cbs: 10.4, ibs: 0.1,  icmsResidual: 100, issResidual: 100, faseTeste: false, observacao: 'CBS cheia; PIS/COFINS extintos' },
+  { ano: 2028, cbs: 10.4, ibs: 0.1,  icmsResidual: 100, issResidual: 100, faseTeste: false, observacao: 'Repete 2027 até o Senado fixar 2028' },
   { ano: 2029, cbs: 3.8,  ibs: 7.8,  icmsResidual: 90,  issResidual: 90,  faseTeste: false, observacao: 'IBS inicia transição' },
   { ano: 2030, cbs: 5.5,  ibs: 11.2, icmsResidual: 70,  issResidual: 70,  faseTeste: false, observacao: 'Transição progressiva' },
   { ano: 2031, cbs: 7.1,  ibs: 14.6, icmsResidual: 50,  issResidual: 50,  faseTeste: false, observacao: 'Transição progressiva' },

@@ -259,7 +259,13 @@ export async function normalizarPayloadNFe(payload: any) {
     // Base de IBS/CBS = valor da operação por item = vProd − desconto + frete + seguro +
     // acréscimo (LC 214/2025 art. 12). Recalcula IBS/CBS sobre a base composta. Antes a
     // base era só vProd → IBS/CBS a menor (crítico a partir de 2027, CBS cheia).
-    const baseOperIbsCbs = r2n(p.vProd - p.vDesc + p.vFrete + p.vSeg + p.vOutro);
+    // Sem ICMS/PIS/COFINS (art. 12 §2º, até 2032) — igual ao Delphi (GIBSCBS_VBC = total −
+    // ICMS − PIS − COFINS) e ao motor PG (calcular_imposto_item). Com desconto SUFRAMA o
+    // total do Delphi já vem sem o ICMS desonerado.
+    const baseOperIbsCbs = Math.max(0, r2n(
+      p.vProd - p.vDesc + p.vFrete + p.vSeg + p.vOutro - Number(p.vICMSDeson || 0)
+      - Number(p.icms?.vICMS || 0) - Number(p.pis?.vPIS || 0) - Number(p.cofins?.vCOFINS || 0),
+    ));
     p.ibscbs.vBC = baseOperIbsCbs;
     p.ibscbs.vIBSUF = Math.round(baseOperIbsCbs * (p.ibscbs.pIBSUF || 0)) / 100;
     p.ibscbs.vIBSMun = Math.round(baseOperIbsCbs * (p.ibscbs.pIBSMun || 0)) / 100;

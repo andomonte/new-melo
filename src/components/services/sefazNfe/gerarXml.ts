@@ -155,15 +155,20 @@ export function montarGrupoIBSCBS(ibs: any, vProdStr: string): Record<string, an
   const vIBS = Number(ibs?.vIBS ?? 0).toFixed(2);
   const pCBS = Number(ibs?.pCBS ?? 0).toFixed(4);
   const vCBS = Number(ibs?.vCBS ?? 0).toFixed(2);
+  const CST = String(ibs?.cst ?? '000').padStart(3, '0');
+  // CST 200 (alíquota zero/reduzida: ALC 200024, ZFM 200022…): o tributo zerado leva o grupo
+  // de redução 100% (pRedAliq 100, pAliqEfet 0), como o Oracle CALCULO_IMPOSTO grava.
+  const gRed = (p: string) =>
+    CST === '200' && Number(p) === 0 ? { gRed: { pRedAliq: '100.0000', pAliqEfet: '0.0000' } } : {};
   return {
-    CST: String(ibs?.cst ?? '000').padStart(3, '0'),
+    CST,
     cClassTrib: String(ibs?.cClassTrib ?? '000001').padStart(6, '0'),
     gIBSCBS: {
       vBC,
-      gIBSUF: { pIBSUF, vIBSUF },
-      gIBSMun: { pIBSMun, vIBSMun },
+      gIBSUF: { pIBSUF, ...gRed(pIBSUF), vIBSUF },
+      gIBSMun: { pIBSMun, ...gRed(pIBSMun), vIBSMun },
       vIBS,
-      gCBS: { pCBS, vCBS },
+      gCBS: { pCBS, ...gRed(pCBS), vCBS },
     },
   };
 }

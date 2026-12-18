@@ -130,6 +130,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             ibs_m: num(r.ibs_m),
             valor_ibs: num(r.valor_ibs),
             valor_cbs: num(r.valor_cbs),
+            cstibscbs: r.ibscbs_cst ?? null,
+            cclasstrib: r.ibscbs_cclasstrib ?? null,
           });
           recalculados++;
         } catch (errItem: any) {
