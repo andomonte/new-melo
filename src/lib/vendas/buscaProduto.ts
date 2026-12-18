@@ -122,10 +122,11 @@ function sql(m: Montagem, p: ParamsBuscaProduto) {
              SUM(arp_qtest) AS qtest,
              -- tudo o que não está disponível para vender: entrada não confirmada + reserva
              -- das vendas − livres da expedição (modelo R, migration 141)
-             SUM(COALESCE(arp_qtest, 0) - COALESCE(arp_disponivel, 0)) AS qtdreservada
+             -- (bloqueado para inventário: nada disponível)
+             SUM(COALESCE(arp_qtest, 0) - CASE WHEN arp_bloqueado = 'S' THEN 0 ELSE COALESCE(arp_disponivel, 0) END) AS qtdreservada,
+             BOOL_OR(COALESCE(arp_bloqueado, 'N') = 'S') AS bloqueado_inventario
         FROM cad_armazem_produto
        WHERE arp_arm_id = ${arm}
-         AND COALESCE(arp_bloqueado, 'N') <> 'S'
          AND arp_codprod IN (SELECT codprod FROM cand)
        GROUP BY arp_codprod
     ),
@@ -152,6 +153,7 @@ function sql(m: Montagem, p: ParamsBuscaProduto) {
       COALESCE(cap.qtest, 0) AS qtest,
       COALESCE(cap.qtdreservada, 0) AS qtdreservada,
       COALESCE(cap.qtest, 0) - COALESCE(cap.qtdreservada, 0) AS qtddisponivel,
+      COALESCE(cap.bloqueado_inventario, false) AS bloqueado_inventario,
       c.dolar,
       -- custo em R$ (regra de preço da venda: margem mínima = custo × (1 + margem da tabela))
       ROUND(COALESCE(c.prcompra, 0) * CASE WHEN c.dolar = 'S' AND COALESCE(c.txdolarcompra, 0) > 0

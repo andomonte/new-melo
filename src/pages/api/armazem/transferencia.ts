@@ -112,7 +112,8 @@ export default async function handler(
         SELECT
           COALESCE(arp_qtest, 0) as estoque_total,
           -- reservado = entrada não confirmada + vendas ainda não separadas (modelo R)
-          COALESCE(arp_qtest_reservada, 0) + COALESCE(arp_qtest_reserva_venda, 0) as estoque_reservado
+          COALESCE(arp_qtest_reservada, 0) + COALESCE(arp_qtest_reserva_venda, 0) as estoque_reservado,
+          arp_bloqueado
         FROM cad_armazem_produto
         WHERE arp_arm_id = $1 AND arp_codprod = $2
         FOR UPDATE
@@ -122,6 +123,11 @@ export default async function handler(
         errosEstoque.push(
           `Produto ${item.codprod}: não possui registro no armazém "${armazemOrigem?.arm_descricao || armIdOrigem}"`
         );
+        continue;
+      }
+
+      if (estoqueResult.rows[0].arp_bloqueado === 'S') {
+        errosEstoque.push(`Produto ${item.codprod}: bloqueado para inventário no armazém de origem`);
         continue;
       }
 
@@ -205,10 +211,13 @@ export default async function handler(
 
       // 5.3 Verifica se existe registro no destino
       const destinoResult = await client.query(`
-        SELECT 1 FROM cad_armazem_produto
+        SELECT arp_bloqueado FROM cad_armazem_produto
         WHERE arp_arm_id = $1 AND arp_codprod = $2
         FOR UPDATE
       `, [armIdDestino, item.codprod]);
+      if (destinoResult.rows[0]?.arp_bloqueado === 'S') {
+        throw new Error(`Produto ${item.codprod} bloqueado para inventário no armazém de destino`);
+      }
 
       if (destinoResult.rowCount === 0) {
         // Cria registro no destino (sem reserva, pois é estoque novo)

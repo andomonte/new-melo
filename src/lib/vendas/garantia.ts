@@ -12,6 +12,7 @@
 // e GARANTIA.Canc_Gar DEVOLVE o estoque das duas antes de marcar cancel='S'.
 // Alt_Status_Garantia não mexe em estoque.
 
+import { mensagemBloqueio } from '@/lib/estoque/bloqueioInventario';
 import type { PoolClient } from 'pg';
 
 /** Situações do combo do Delphi (CbStatusAlt). */
@@ -108,7 +109,8 @@ export async function baixarEstoque(
 ): Promise<void> {
   for (const item of itens) {
     const { rows } = await client.query(
-      `SELECT COALESCE(cap.arp_qtest, 0) - COALESCE(cap.arp_qtest_reservada, 0) - COALESCE(cap.arp_qtest_reserva_venda, 0) AS disponivel
+      `SELECT COALESCE(cap.arp_qtest, 0) - COALESCE(cap.arp_qtest_reservada, 0) - COALESCE(cap.arp_qtest_reserva_venda, 0) AS disponivel,
+              cap.arp_bloqueado
        FROM cad_armazem_produto cap
        WHERE cap.arp_codprod = $1 AND cap.arp_arm_id = $2
        FOR UPDATE`,
@@ -117,6 +119,7 @@ export async function baixarEstoque(
 
     const ref = await referenciaDoProduto(client, item.codprod);
     const disponivel = rows.length ? Number(rows[0].disponivel ?? 0) : 0;
+    if (rows[0]?.arp_bloqueado === 'S') throw new ErroGarantia(mensagemBloqueio(ref));
 
     if (item.qtde > disponivel) {
       throw new ErroGarantia(

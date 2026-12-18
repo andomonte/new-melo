@@ -337,6 +337,7 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
             aplic_extendida: p.DESCR || p.aplic_extendida || p.descr || '',
             codmarca: p.MARCA || p.marca || p.codmarca || '',
             estoque_disponivel: Number(p.QTDDISPONIVEL || p.qtddisponivel || p.estoque_disponivel || 0),
+            bloqueado_inventario: !!(p.BLOQUEADO_INVENTARIO ?? p.bloqueado_inventario),
             prvenda: Number(p.PRECOVENDA || p.prvenda || p.precovenda || 0),
             prcompra: Number(p.PRCOMPRA || p.prcompra || 0),
             custo: Number(p.CUSTO ?? p.custo ?? 0) || 0,
@@ -450,6 +451,11 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
     const estoque = Number(produto.estoque_disponivel) || 0;
     let qtd = parseInt(qtdInput) || 0;
     let qtdpnd = parseInt(qtdPendInput) || 0;
+
+    if (produto.bloqueado_inventario && qtd > 0) {
+      setAvisoInline('PRODUTO EM INVENTÁRIO: VENDA BLOQUEADA ATÉ TERMINAR A CONTAGEM.');
+      return;
+    }
 
     // Se qtd > estoque, ajustar: vende o que tem, resto vai pra pendência
     if (qtd > estoque && estoque > 0) {
@@ -1191,6 +1197,9 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                     {/* Estoque */}
                     <td className={`px-3 py-2 text-xs text-center w-[70px] ${semEstoque ? 'text-red-500 font-semibold' : 'text-gray-700 dark:text-gray-300'}`}>
                       {Number(produto.estoque_disponivel) || 0}
+                      {produto.bloqueado_inventario && (
+                        <span className="block text-[9px] font-bold leading-tight text-amber-700 dark:text-amber-400">EM INVENTÁRIO</span>
+                      )}
                     </td>
                     {/* Preço */}
                     <td className="px-3 py-2 text-xs text-right text-blue-600 dark:text-blue-400 font-medium w-[80px]">
@@ -1246,14 +1255,15 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                       const ref = eq.REF || eq.ref || codprod;
                       const descr = eq.DESCR || eq.descr || '';
                       const marca = eq.MARCA || eq.marca_nome || '';
-                      const estq = Number(eq.QTDDISPONIVEL || eq.qtddisponivel || eq.QTEST || eq.qtest || 0);
+                      const estq = Number(eq.QTDDISPONIVEL ?? eq.qtddisponivel ?? eq.QTEST ?? eq.qtest ?? 0);
+                      const emInventario = !!eq.BLOQUEADO_INVENTARIO && estq <= 0;
                       const preco = Number(eq.PRECOVENDA || eq.prvenda || 0);
                       return (
                         <tr key={`${codprod}-${eqIdx}`}
                           tabIndex={0}
                           className="border-b border-gray-100 dark:border-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950 cursor-pointer focus:bg-blue-100 dark:focus:bg-blue-900 outline-none"
                           onClick={() => {
-                            if (estq <= 0) { toast({ title: 'Produto sem estoque' }); return; }
+                            if (estq <= 0) { toast({ title: emInventario ? 'Produto em inventário: venda bloqueada' : 'Produto sem estoque' }); return; }
                             const item: any = {
                               codprod, ref, descr, qtd: 1, prunit: preco, prvenda_original: preco,
                               desconto_valor: 0, desconto_percentual: 0, total_item: preco,
@@ -1271,7 +1281,12 @@ const ModalAdicionarItemRapido: React.FC<ModalAdicionarItemRapidoProps> = ({
                           <td className="px-3 py-1.5 text-xs font-bold text-gray-900 dark:text-white">{ref}</td>
                           <td className="px-3 py-1.5 text-xs text-gray-900 dark:text-white">{descr.substring(0, 60)}</td>
                           <td className="px-3 py-1.5 text-xs text-gray-900 dark:text-white">{marca.substring(0, 20)}</td>
-                          <td className={`px-3 py-1.5 text-xs text-center font-bold ${estq > 0 ? 'text-blue-600' : 'text-red-600'}`}>{estq}</td>
+                          <td className={`px-3 py-1.5 text-xs text-center font-bold ${estq > 0 ? 'text-blue-600' : 'text-red-600'}`}>
+                            {estq}
+                            {emInventario && (
+                              <span className="block text-[9px] font-bold leading-tight text-amber-700 dark:text-amber-400">EM INVENTÁRIO</span>
+                            )}
+                          </td>
                           <td className="px-3 py-1.5 text-xs text-right font-bold text-gray-900 dark:text-white">R$ {preco.toFixed(2)}</td>
                         </tr>
                       );

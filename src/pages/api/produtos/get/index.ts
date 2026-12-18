@@ -1,3 +1,4 @@
+import { sqlBloqueadoInventario } from '@/lib/estoque/bloqueioInventario';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { PoolClient } from 'pg';
@@ -140,11 +141,12 @@ export default async function handle(
           WHERE cap.arp_codprod = p.codprod AND COALESCE(cap.arp_qtest, 0) > 0
         ), 0) as qtd_armazens,
         COALESCE((
-          SELECT SUM(cap.arp_qtest)
+          SELECT SUM(cap.arp_disponivel)
           FROM cad_armazem_produto cap
           WHERE cap.arp_codprod = p.codprod
             AND COALESCE(cap.arp_bloqueado, 'N') <> 'S'
-        ), 0) as estoque_disponivel
+        ), 0) as estoque_disponivel,
+        ${sqlBloqueadoInventario('p')} as bloqueado_inventario
       FROM dbprod p
       ${whereClause}
       ORDER BY ${(() => {

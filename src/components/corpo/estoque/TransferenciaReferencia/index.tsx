@@ -26,7 +26,7 @@ interface Produto {
   descr: string;
   marca: string;
   prcompra: number;
-  sit: string;
+  bloqueado: boolean;
   disponivel: number;
 }
 
@@ -215,9 +215,9 @@ const BuscaProduto: React.FC<{
         </div>
         <Campo rotulo="Disponível no armazém" valor={produto ? num(produto.disponivel) : ''} destaque />
       </div>
-      {produto && (produto.sit === 'R' || !(produto.prcompra > 0)) && (
+      {produto && (produto.bloqueado || !(produto.prcompra > 0)) && (
         <div className="mt-2 text-xs font-semibold text-red-600">
-          {produto.sit === 'R' ? 'Produto bloqueado para inventário.' : 'Preço de custo deve ser maior que zero.'}
+          {produto.bloqueado ? 'Produto bloqueado para inventário.' : 'Preço de custo deve ser maior que zero.'}
         </div>
       )}
     </div>

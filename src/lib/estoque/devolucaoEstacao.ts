@@ -5,11 +5,8 @@
 // Separação e da Conferência: matrícula + código, iniciar e finalizar por pedido.
 // O estoque muda só ao finalizar (devolverLivrePrateleira, lib/vendas/estoqueVenda.ts).
 
-import type { NextApiRequest, NextApiResponse } from 'next';
 import type { PoolClient } from 'pg';
-import { parseCookies } from 'nookies';
-import { poolDaFilial } from '@/lib/estacaoDb';
-import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { ErroEstacao, type Funcionario } from '@/lib/estoque/estacaoRota';
 import { devolverLivrePrateleira } from '@/lib/vendas/estoqueVenda';
 
 /** Peça livre há mais de tantos dias aparece em alerta (aprovado em 14/12/2026). */
@@ -17,47 +14,10 @@ export const DIAS_ALERTA = 3;
 
 type Db = Pick<PoolClient, 'query'>;
 
-/** Erro de regra: a mensagem vai para a tela. */
-export class ErroEstacao extends Error {
-  constructor(public status: number, public code: string, message: string) {
-    super(message);
-  }
-}
-
-export interface Funcionario { matricula: string; nome: string }
-
 const primeiroNome = (s: string) => String(s).split(' ')[0];
 /** Horário em milissegundos (a tela não depende do fuso do servidor). */
 const ms = (c: string) => `(extract(epoch FROM ${c}) * 1000)::float8`;
 const PEDIDO = `COALESCE(NULLIF(btrim(v.nrovenda), ''), `;
-
-/** Rota da estação: filial, conexão, matrícula + código e transação. */
-export function rotaEstacao(acao: (db: PoolClient, func: Funcionario, body: any) => Promise<unknown>) {
-  return async function handler(req: NextApiRequest, res: NextApiResponse) {
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido' });
-    const filial = String(req.body?.filial || parseCookies({ req }).filial_melo || 'MANAUS');
-    let client: PoolClient | null = null;
-    try {
-      client = await poolDaFilial(filial).connect();
-      const auth = await autenticarSeparador(client, req.body?.matricula, req.body?.codigo);
-      if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
-      if (auth.primeiroAcesso) {
-        return res.status(200).json({ code: 'PRIMEIRO_ACESSO', matricula: auth.matricula, nome: auth.nome });
-      }
-      await client.query('BEGIN');
-      const data = await acao(client, { matricula: auth.matricula, nome: auth.nome }, req.body || {});
-      await client.query('COMMIT');
-      return res.status(200).json({ nome: auth.nome, data });
-    } catch (e: any) {
-      if (client) await client.query('ROLLBACK').catch(() => {});
-      if (e instanceof ErroEstacao) return res.status(e.status).json({ error: e.message, code: e.code });
-      console.error('Erro na estação de devolução:', e);
-      return res.status(500).json({ error: 'Erro interno do servidor', code: 'INTERNAL_ERROR' });
-    } finally {
-      if (client) client.release();
-    }
-  };
-}
 
 /** Devolução em andamento do funcionário, com as peças ainda livres do pedido. */
 export async function devolucaoAberta(db: Db, matricula: string) {

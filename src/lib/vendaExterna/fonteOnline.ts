@@ -14,6 +14,8 @@ export interface ProdutoBusca {
   descr: string;
   marca: string;
   disp: number;
+  /** em inventário: venda bloqueada até terminar a contagem */
+  emInventario?: boolean;
   preco: number;
   codgpe: string;
   /** custo em R$ e importado (regra de preço); undefined = a fonte não trouxe */
@@ -101,6 +103,7 @@ export const fonteOnline: FonteVenda = {
       descr: p.DESCR || p.descr || '',
       marca: p.MARCA || p.marca || '',
       disp: n(p.QTDDISPONIVEL ?? p.qtddisponivel),
+      emInventario: !!(p.BLOQUEADO_INVENTARIO ?? p.bloqueado_inventario),
       preco: n(p.PRECOVENDA ?? p.precovenda),
       codgpe: p.CODGPE || p.codgpe || '',
       custo: p.CUSTO ?? p.custo,

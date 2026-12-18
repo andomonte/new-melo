@@ -141,7 +141,7 @@ const ModalEquivalentes: React.FC<ModalEquivalentesProps> = ({
     const item = lista[idx];
     if (!podeAdicionar(item)) {
       const est = Number(item?.QTDDISPONIVEL ?? item?.QTEST ?? 0);
-      if (est <= 0) toast({ title: 'Produto sem estoque disponível' });
+      if (est <= 0) toast({ title: item?.BLOQUEADO_INVENTARIO ? 'Produto em inventário: venda bloqueada' : 'Produto sem estoque disponível' });
       else toast({ title: 'Item já está na venda' });
       return;
     }
@@ -335,7 +335,7 @@ const ModalEquivalentes: React.FC<ModalEquivalentesProps> = ({
                           <div style={{ fontSize: 11, color: '#6b7280', display: 'flex', alignItems: 'center', gap: 4, marginTop: 1 }}>
                             {jaExistente ? <span className="text-[10px] font-bold text-gray-500 bg-gray-100 dark:bg-zinc-700 px-1.5 py-0.5 rounded">Na venda</span> : null}
                             {jaAdicionado ? <span className="text-[10px] font-bold text-green-600 bg-green-50 dark:bg-green-900/30 px-1.5 py-0.5 rounded ml-2">Qtd: {adicionados.get(cod)}</span> : null}
-                            {semEstoque && !jaExistente ? <span className="text-[10px] font-bold text-red-500 bg-red-50 dark:bg-red-900/30 px-1.5 py-0.5 rounded ml-2">S/ EST.</span> : null}
+                            {semEstoque && !jaExistente ? <span className="text-[10px] font-bold text-red-500 bg-red-50 dark:bg-red-900/30 px-1.5 py-0.5 rounded ml-2">{item.BLOQUEADO_INVENTARIO ? 'EM INVENTÁRIO' : 'S/ EST.'}</span> : null}
                             {idx === pedindoQtd ? (
                               <div className="flex items-center gap-1 ml-3" onClick={(ev) => ev.stopPropagation()}>
                                 <span className="text-[10px] text-gray-500">Qtd:</span>

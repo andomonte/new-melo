@@ -13,6 +13,7 @@
  *    ERRO (falha técnica, o aparelho tenta de novo).
  * Arquitetura: docs/VENDAS-EXTERNAS-OFFLINE.md
  */
+import { ehBloqueioInventario, sqlBloqueadoInventario } from '@/lib/estoque/bloqueioInventario';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import type { Pool } from 'pg';
 import { poolDaFilial } from '@/lib/estacaoDb';
@@ -47,11 +48,12 @@ async function analisarFaltas(pool: Pool, payload: any) {
     `SELECT p.codprod, btrim(COALESCE(p.codgpe,'')) AS codgpe,
             COALESCE((SELECT SUM(COALESCE(arp_disponivel, 0))
                         FROM cad_armazem_produto
-                       WHERE arp_arm_id = $2 AND arp_codprod = p.codprod AND COALESCE(arp_bloqueado,'N') <> 'S'), 0) AS disp
+                       WHERE arp_arm_id = $2 AND arp_codprod = p.codprod AND COALESCE(arp_bloqueado,'N') <> 'S'), 0) AS disp,
+            ${sqlBloqueadoInventario('p', '$2')} AS bloqueado
        FROM dbprod p WHERE p.codprod = ANY($1::text[])`,
     [cods, arm],
   );
-  const info = new Map(r.rows.map((x: any) => [String(x.codprod).trim(), { codgpe: x.codgpe as string, disp: Number(x.disp) || 0 }]));
+  const info = new Map(r.rows.map((x: any) => [String(x.codprod).trim(), { codgpe: x.codgpe as string, disp: Number(x.disp) || 0, bloqueado: !!x.bloqueado }]));
   const faltando = itens.filter((i) => (info.get(String(i.codprod))?.disp ?? 0) < Number(i.qtd || 0));
   const faltas: Record<string, number> = {};
   for (const i of faltando) faltas[String(i.codprod)] = Math.max(0, info.get(String(i.codprod))?.disp ?? 0);
@@ -64,7 +66,9 @@ async function analisarFaltas(pool: Pool, payload: any) {
   const linhas = faltando.map((i) => {
     const inf = info.get(String(i.codprod));
     const n = eqs.filter((e) => e.codgpe === inf?.codgpe && e.codprod !== String(i.codprod)).length;
-    const base = `${i.ref || i.codprod}: pediu ${i.qtd}, disponível ${Math.max(0, inf?.disp ?? 0)}`;
+    const base = inf?.bloqueado
+      ? `${i.ref || i.codprod}: em inventário, venda bloqueada até terminar a contagem`
+      : `${i.ref || i.codprod}: pediu ${i.qtd}, disponível ${Math.max(0, inf?.disp ?? 0)}`;
     return n > 0 ? `${base} — tem ${n} equivalente(s) com estoque` : base;
   });
   return { faltas, linhas };
@@ -186,7 +190,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       // falta de estoque: diz quais itens faltam e se há equivalente com estoque
       let faltas: Record<string, number> | undefined;
       let msg = erro;
-      if (/ESTOQUE/i.test(erro)) {
+      if (/ESTOQUE/i.test(erro) || ehBloqueioInventario(erro)) {
         try {
           const f = await analisarFaltas(pool, payload);
           if (f.linhas.length) {

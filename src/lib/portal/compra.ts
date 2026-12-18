@@ -347,7 +347,7 @@ export async function enviarPedido(req: NextApiRequest, s: SessaoPortal) {
     });
     if (!r.data?.ok) {
       const erro = String(r.data?.error || 'Falha ao gravar a venda.');
-      if (/ESTOQUE/i.test(erro)) await recusar(erro, 'Um dos itens acabou de ficar sem estoque. Confira o pedido e envie de novo.');
+      if (/ESTOQUE|BLOQUEADO PARA INVENT/i.test(erro)) await recusar(erro, 'Um dos itens acabou de ficar sem estoque. Confira o pedido e envie de novo.');
       if (/promoção/i.test(erro)) await recusar(erro, 'O limite da promoção acabou de mudar. Confira as quantidades e envie de novo.');
       if (r.status === 400) await recusar(erro, 'Um dos preços mudou. Confira o pedido e envie de novo.');
       throw new Error(erro);

@@ -18,6 +18,7 @@
  * (o Delphi soma); "Desfazer" cancela as duas NF-e e estorna tudo.
  * Controle de cada transferência: est_transf_referencia (migration 132).
  */
+import { conferirBloqueioInventario } from '@/lib/estoque/bloqueioInventario';
 import { proximoNroForm } from '@/lib/faturamento/gerarNumeracaoFatura';
 import { creditarSemReserva } from '@/lib/compras/estoqueEntrada';
 
@@ -48,7 +49,8 @@ export interface ProdutoTransf {
   descr: string;
   marca: string;
   prcompra: number;
-  sit: string;
+  /** em inventário, bloqueado para movimentar no armazém */
+  bloqueado: boolean;
   armId: number;
   armDescricao: string;
   disponivel: number;
@@ -60,7 +62,7 @@ const r2 = (v: number) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
 export async function dadosProdutoTransf(db: Db, codprod: string, armId: number): Promise<ProdutoTransf | null> {
   const r = (await db.query(
     `SELECT p.codprod, p.ref, p.descr, COALESCE(m.descr,'') AS marca, COALESCE(p.prcompra,0) AS prcompra,
-            COALESCE(p.sit,'') AS sit, a.arm_id, a.arm_descricao,
+            COALESCE(ap.arp_bloqueado, 'N') = 'S' AS bloqueado, a.arm_id, a.arm_descricao,
             COALESCE(ap.arp_qtest, 0) - COALESCE(ap.arp_qtest_reservada, 0) - COALESCE(ap.arp_qtest_reserva_venda, 0) AS disponivel
        FROM dbprod p
        LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
@@ -76,7 +78,7 @@ export async function dadosProdutoTransf(db: Db, codprod: string, armId: number)
     descr: String(r.descr ?? '').trim(),
     marca: String(r.marca ?? '').trim(),
     prcompra: Number(r.prcompra) || 0,
-    sit: String(r.sit ?? '').trim(),
+    bloqueado: !!r.bloqueado,
     armId,
     armDescricao: String(r.arm_descricao ?? '').trim(),
     disponivel: Number(r.disponivel) || 0,
@@ -198,11 +200,11 @@ export async function iniciarTransferencia(db: Db, p: ParamsTransf): Promise<num
   if (!orig) throw new Error(`Produto de origem ${p.codprodOrigem} não encontrado.`);
   if (!dest) throw new Error(`Produto de destino ${p.codprodDestino} não encontrado.`);
   for (const x of [orig, dest]) {
-    if (String(x.sit ?? '').trim() === 'R') throw new Error(`Produto ${x.ref} bloqueado para inventário.`);
     if (!(Number(x.prcompra) > 0)) throw new Error(`PREÇO DE CUSTO DO PRODUTO ${x.ref} DEVE SER MAIOR QUE ZERO.`);
   }
   const arm = (await db.query(`SELECT arm_id FROM cad_armazem WHERE arm_id = $1`, [p.armId])).rows[0];
   if (!arm) throw new Error(`Armazém ${p.armId} não encontrado.`);
+  await conferirBloqueioInventario(db, [orig.codprod, dest.codprod], p.armId);
 
   const ap = (await db.query(
     `SELECT COALESCE(arp_qtest,0) AS qtest,

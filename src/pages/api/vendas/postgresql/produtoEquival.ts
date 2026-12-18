@@ -4,6 +4,7 @@ import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
 import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
+import { sqlBloqueadoInventario, sqlDisponivelBloqueado } from '@/lib/estoque/bloqueioInventario';
 
 export default async function Sec(
   req: NextApiRequest,
@@ -37,7 +38,8 @@ export default async function Sec(
           p.codprod,
           p.descr,
           p.qtest,
-          ${sqlDisponivel('p')} AS qtddisponivel,
+          (${sqlDisponivel('p')} - ${sqlDisponivelBloqueado('p')}) AS qtddisponivel,
+          ${sqlBloqueadoInventario('p')} AS bloqueado_inventario,
           m.descr AS "MARCA",
           fp."PRECOVENDA"
       FROM dbprod p

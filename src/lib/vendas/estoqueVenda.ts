@@ -24,6 +24,7 @@
 // Quem chama é dono da transação.
 
 import type { PoolClient } from 'pg';
+import { mensagemBloqueio } from '@/lib/estoque/bloqueioInventario';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -133,7 +134,8 @@ export interface ReservaItem { prateleira: number; livre: number }
 
 /**
  * Reserva o item ao salvar o pré-pedido: sempre da prateleira; só o que faltar sai das peças
- * livres da expedição do mesmo armazém. Falha se não houver o suficiente.
+ * livres da expedição do mesmo armazém. Falha se não houver o suficiente ou se o produto estiver
+ * bloqueado para inventário no armazém.
  */
 export async function reservarItemVenda(db: Db, codvenda: string, it: ItemEstoqueVenda): Promise<ReservaItem> {
   const qtd = n(it.qtd);
@@ -142,13 +144,15 @@ export async function reservarItemVenda(db: Db, codvenda: string, it: ItemEstoqu
     new Error(`ESTOQUE INSUFICIENTE - REF: ${it.ref ?? it.codprod} | ARMAZEM: ${it.arm_id}`);
 
   const cap = await db.query(
-    `SELECT COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) - arp_qtest_reserva_venda AS livre_prateleira
+    `SELECT COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) - arp_qtest_reserva_venda AS livre_prateleira,
+            arp_bloqueado
        FROM cad_armazem_produto
       WHERE arp_codprod = $1 AND arp_arm_id = $2
       FOR UPDATE`,
     [it.codprod, it.arm_id],
   );
   if (!cap.rows.length) throw insuficiente();
+  if (cap.rows[0].arp_bloqueado === 'S') throw new Error(mensagemBloqueio(String(it.ref ?? it.codprod)));
 
   const prateleira = Math.max(0, Math.min(qtd, n(cap.rows[0].livre_prateleira)));
   let falta = qtd - prateleira;

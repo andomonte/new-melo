@@ -17,7 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const produtos = (await pool.query(
       `SELECT p.codprod, TRIM(p.ref) AS ref, TRIM(p.descr) AS descr, TRIM(COALESCE(m.descr,'')) AS marca,
-              COALESCE(p.prcompra,0)::float AS prcompra, TRIM(COALESCE(p.sit,'')) AS sit,
+              COALESCE(p.prcompra,0)::float AS prcompra, COALESCE(ap.arp_bloqueado, 'N') = 'S' AS bloqueado,
               (COALESCE(ap.arp_qtest, 0) - COALESCE(ap.arp_qtest_reservada, 0) - COALESCE(ap.arp_qtest_reserva_venda, 0))::float AS disponivel
          FROM dbprod p
          LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca

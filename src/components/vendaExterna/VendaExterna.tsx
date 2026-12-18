@@ -1317,7 +1317,7 @@ function EtapaItens({
                     <div className="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">{p.descr}</div>
                     <div className="text-xs mt-1">
                       <span className={p.disp > 0 ? 'text-green-700' : 'text-red-600'}>
-                        {p.disp > 0 ? `disp. ${p.disp}` : 'sem estoque'}
+                        {p.disp > 0 ? `disp. ${p.disp}` : p.emInventario ? 'em inventário' : 'sem estoque'}
                       </span>
                       <span className="ml-3 font-semibold">{p.preco > 0 ? brl(p.preco) : ''}</span>
                     </div>

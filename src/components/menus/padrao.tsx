@@ -33,6 +33,7 @@ import {
   Truck,
   PackageSearch,
   Repeat,
+  ClipboardList,
   Store,
 } from 'lucide-react';
 import {
@@ -119,6 +120,7 @@ const NovaCompra = lazy(() => import('@/components/corpo/comprador/novaCompra'))
 const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoard'));
 const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
 const TransferenciaReferencia = lazy(() => import('@/components/corpo/estoque/TransferenciaReferencia'));
+const InventarioPainel = lazy(() => import('@/components/corpo/estoque/Inventario'));
 const DevolucaoEstacao = lazy(() => import('@/pages/devolucao-estacao'));
 const VendaBalcao = lazy(() => import('@/components/corpo/vendas/vendaBalcao'));
 const PortalPedidos = lazy(() => import('@/components/corpo/portalClientes/Pedidos'));
@@ -594,6 +596,13 @@ export const menus = [
             href: '/estoque/transferencia-referencia',
             icon: Repeat,
             corpo: TransferenciaReferencia,
+          },
+          {
+            // Delphi: INVENTARIO.exe. Contar (só os marcados), abrir, acompanhar e bloquear para venda.
+            name: 'Inventário',
+            href: '/estoque/inventario',
+            icon: ClipboardList,
+            corpo: InventarioPainel,
           },
           {
             // Mercadoria que chega das compras: recebe a nota e guarda no endereço.

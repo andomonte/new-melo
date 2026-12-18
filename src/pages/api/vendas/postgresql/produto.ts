@@ -26,10 +26,11 @@ const baseQuery = `
           btrim(arp_codprod) AS codprod_txt,
           SUM(arp_qtest)            AS qtest,
           -- não disponível para vender: entrada não confirmada + reserva das vendas − livres
-          SUM(COALESCE(arp_qtest,0) - COALESCE(arp_disponivel,0)) AS qtdreservada
+          -- bloqueado para inventário: aparece com disponível 0 e o aviso
+          SUM(COALESCE(arp_qtest,0) - CASE WHEN arp_bloqueado = 'S' THEN 0 ELSE COALESCE(arp_disponivel,0) END) AS qtdreservada,
+          BOOL_OR(COALESCE(arp_bloqueado,'N') = 'S') AS bloqueado_inventario
         FROM cad_armazem_produto
-        WHERE COALESCE(arp_bloqueado,'N') <> 'S'
-          AND arp_arm_id = $3
+        WHERE arp_arm_id = $3
         GROUP BY btrim(arp_codprod)
       ),
 
@@ -70,6 +71,7 @@ const baseQuery = `
         COALESCE(cs.qtest, 0) AS qtest,
         COALESCE(cs.qtdreservada, 0) AS qtdreservada,
         COALESCE(cs.qtest, 0) - COALESCE(cs.qtdreservada, 0) AS qtddisponivel,
+        COALESCE(cs.bloqueado_inventario, false) AS bloqueado_inventario,
         p.dolar,
         m.descr AS "MARCA",
         fp."PRECOVENDA",
