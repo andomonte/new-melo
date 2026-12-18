@@ -32,7 +32,7 @@ export const escLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 const ESPERADO = `(COALESCE(a.arp_qtest, 0) - COALESCE(a.arp_qtest_reservada, 0))`;
 /** Localizações de preenchimento ("MELO COM", "#", "...") não dizem onde a peça está. */
-const localValido = (c: string) => `upper(btrim(COALESCE(${c}, ''))) NOT IN ('', '#', '.', '..', '...', 'MELO COM')`;
+export const localValido = (c: string) => `upper(btrim(COALESCE(${c}, ''))) NOT IN ('', '#', '.', '..', '...', 'MELO COM')`;
 /** Localização principal (a primeira válida), para ordenar a fila. */
 export const sqlLocalPrincipal = (cod: string, arm: string) =>
   `(SELECT upper(btrim(l.apl_descricao)) FROM cad_armazem_produto_locacao l
@@ -158,8 +158,11 @@ export async function buscarProduto(db: Db, termo: unknown, armId: unknown) {
 }
 
 /** Endereço "DP1-P1/23 A 4": setor DP1-P1, rua 23. Sem localização = ''. */
-const SETOR = `btrim(split_part(COALESCE(i.locacao, ''), '/', 1))`;
-const RUA = `COALESCE(regexp_replace(substring(btrim(split_part(COALESCE(i.locacao, ''), '/', 2)) FROM '^[A-Z]*[0-9]+'), '^0+(?=[0-9])', ''), '')`;
+export const sqlSetor = (loc: string) => `btrim(split_part(COALESCE(${loc}, ''), '/', 1))`;
+export const sqlRua = (loc: string) =>
+  `COALESCE(regexp_replace(substring(btrim(split_part(COALESCE(${loc}, ''), '/', 2)) FROM '^[A-Z]*[0-9]+'), '^0+(?=[0-9])', ''), '')`;
+const SETOR = sqlSetor('i.locacao');
+const RUA = sqlRua('i.locacao');
 
 const COLS_LINHA = `i.id, i.codprod, i.arm_id::int AS arm_id, i.locacao, btrim(p.ref) AS ref, btrim(p.descr) AS descr,
   btrim(m.descr) AS marca, btrim(COALESCE(p.codbar, '')) AS codbar,

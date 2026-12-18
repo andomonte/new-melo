@@ -6,7 +6,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Contar from './Contar';
 import Montar from './Montar';
-import { ClipboardList, Lock, LockOpen, Plus, RefreshCw } from 'lucide-react';
+import Relatorios, { type RelatorioAberto } from './Relatorios';
+import { BarChart3, ClipboardList, Lock, LockOpen, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
@@ -120,7 +121,7 @@ const UsuariosContagem: React.FC<{
   );
 };
 
-type Aba = 'contar' | 'inventarios' | 'bloqueados' | 'contagens' | 'usuarios';
+type Aba = 'contar' | 'inventarios' | 'bloqueados' | 'contagens' | 'relatorios' | 'usuarios';
 
 const InventarioPainel: React.FC = () => {
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
@@ -129,6 +130,7 @@ const InventarioPainel: React.FC = () => {
   const [montando, setMontando] = useState(false);
   /** inventário recém-aberto: a aba Contar já entra nele */
   const [recente, setRecente] = useState<string | null>(null);
+  const [relatorio, setRelatorio] = useState<RelatorioAberto>({ slug: 'inventariados' });
   const [carregando, setCarregando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [aviso, setAviso] = useState('');
@@ -142,10 +144,10 @@ const InventarioPainel: React.FC = () => {
   useEffect(() => {
     carregar();
   }, [carregar]);
-  // na aba Contar o painel fica parado: quem conta não precisa dele
+  // nas abas Contar e Relatórios o painel fica parado: não precisam dele
   const atual: Aba = aba ?? (dados?.pode.contar ? 'contar' : 'inventarios');
   useEffect(() => {
-    if (atual === 'contar') return;
+    if (atual === 'contar' || atual === 'relatorios') return;
     const t = setInterval(() => carregar(true), 15_000);
     return () => clearInterval(t);
   }, [carregar, atual]);
@@ -180,6 +182,7 @@ const InventarioPainel: React.FC = () => {
     { id: 'inventarios' as const, nome: 'Inventários', n: dados?.inventarios.filter((i) => i.situacao === 'A').length },
     { id: 'bloqueados' as const, nome: 'Bloqueados para venda', n: dados?.totalBloqueados },
     { id: 'contagens' as const, nome: 'Contagens', n: dados?.contando.length },
+    { id: 'relatorios' as const, nome: 'Relatórios' },
     ...(dados?.pode.usuarios ? [{ id: 'usuarios' as const, nome: 'Quem pode contar', n: dados.usuarios.filter((u) => u.pode_contar).length }] : []),
   ];
 
@@ -187,7 +190,7 @@ const InventarioPainel: React.FC = () => {
     <div className="flex h-full flex-col gap-3 overflow-auto p-4 text-black dark:text-gray-50">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto flex items-center gap-2 text-xl font-bold"><ClipboardList className="h-5 w-5" /> Inventário</h1>
-        {atual !== 'contar' && !montando && (
+        {atual !== 'contar' && atual !== 'relatorios' && !montando && (
           <Button variant="outline" size="sm" onClick={() => carregar()} disabled={carregando}>
             <RefreshCw className={`mr-1 h-4 w-4 ${carregando ? 'animate-spin' : ''}`} /> Atualizar
           </Button>
@@ -240,6 +243,12 @@ const InventarioPainel: React.FC = () => {
                 <td className="p-2">{v.bloqueados > 0 ? <span className="font-semibold text-amber-700 dark:text-amber-300">{num(v.bloqueados)} bloqueado(s)</span> : 'Liberada'}</td>
                 <td className="p-2"><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${SITUACAO[v.situacao].cor}`}>{SITUACAO[v.situacao].texto}</span></td>
                 <td className="whitespace-nowrap p-2 text-right">
+                  {v.contados > 0 && (
+                    <Button size="sm" variant="outline" className="mr-1 h-7"
+                      onClick={() => { setRelatorio({ slug: 'resultado', iniciais: { inventario: v.id } }); setAba('relatorios'); }}>
+                      <BarChart3 className="mr-1 h-3 w-3" />Resultado
+                    </Button>
+                  )}
                   {v.situacao === 'A' && dados?.pode.bloquear && (
                     <>
                       {v.bloqueados < v.total - v.contados && (
@@ -314,6 +323,8 @@ const InventarioPainel: React.FC = () => {
             })}
           </Tabela>
         )}
+
+        {atual === 'relatorios' && <Relatorios aberto={relatorio} aoEscolher={setRelatorio} />}
 
         {atual === 'usuarios' && dados && (
           <UsuariosContagem usuarios={dados.usuarios} ocupado={ocupado}

@@ -58,11 +58,11 @@ function valoresIniciais(filtros: FiltroDef[]) {
 }
 
 /** Lookup de cadastro com seleção múltipla (chips). */
-function LookupMultiplo({ f, valor, onChange }: { f: FiltroDef; valor: { value: string; label: string }[]; onChange: (v: { value: string; label: string }[]) => void }) {
+function LookupMultiplo({ f, api, valor, onChange }: { f: FiltroDef; api: string; valor: { value: string; label: string }[]; onChange: (v: { value: string; label: string }[]) => void }) {
   const [chave, setChave] = useState(0);
   return (
     <div>
-      <Autocomplete apiUrl={`/api/relatorios/lookup/${f.lookup}`} value={null} resetKey={chave}
+      <Autocomplete apiUrl={`${api}/${f.lookup}`} value={null} resetKey={chave}
         placeholder={`Buscar ${f.rotulo.toLowerCase()}...`} mapResponse={(d) => d.itens || []}
         onChange={(v, op) => {
           if (v && !valor.some((x) => x.value === v)) onChange([...valor, { value: v, label: op?.label || v }]);
@@ -82,7 +82,10 @@ function LookupMultiplo({ f, valor, onChange }: { f: FiltroDef; valor: { value: 
   );
 }
 
-export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciais' }: { slug: string; api?: string }) {
+/** iniciais: valores de filtro já escolhidos por quem abriu; com eles o relatório roda ao abrir. */
+export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciais', apiLookup = '/api/relatorios/lookup', iniciais }: {
+  slug: string; api?: string; apiLookup?: string; iniciais?: Record<string, any>;
+}) {
   const [def, setDef] = useState<DefinicaoRelatorio | null>(null);
   const [valores, setValores] = useState<Record<string, any>>({});
   const [rotulosMulti, setRotulosMulti] = useState<Record<string, { value: string; label: string }[]>>({});
@@ -91,22 +94,13 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
   const [ordem, setOrdem] = useState<{ campo: string; asc: boolean } | null>(null);
   const [busca, setBusca] = useState('');
 
-  useEffect(() => {
-    setDef(null); setResultado(null); setOrdem(null); setBusca('');
-    fetch(`${api}/${slug}`)
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j?.erro || 'Relatório não encontrado'); return j; })
-      .then((j: DefinicaoRelatorio) => { setDef(j); setValores(valoresIniciais(j.filtros)); setRotulosMulti({}); })
-      .catch((e) => toast.error(e.message));
-  }, [api, slug]);
-
   const set = (campo: string, v: any) => setValores((p) => ({ ...p, [campo]: v }));
 
-  const executar = useCallback(async () => {
-    if (!def) return;
+  const executarCom = useCallback(async (filtros: Record<string, any>) => {
     setExecutando(true);
     try {
       const r = await fetch(`${api}/${slug}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filtros: valores }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filtros }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j?.erro || 'Erro ao gerar o relatório');
@@ -119,7 +113,20 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
     } finally {
       setExecutando(false);
     }
-  }, [api, slug, def, valores]);
+  }, [api, slug]);
+  const executar = () => executarCom(valores);
+
+  useEffect(() => {
+    setDef(null); setResultado(null); setOrdem(null); setBusca('');
+    fetch(`${api}/${slug}`)
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j?.erro || 'Relatório não encontrado'); return j; })
+      .then((j: DefinicaoRelatorio) => {
+        const v = { ...valoresIniciais(j.filtros), ...iniciais };
+        setDef(j); setValores(v); setRotulosMulti({});
+        if (iniciais) executarCom(v);
+      })
+      .catch((e) => toast.error(e.message));
+  }, [api, slug, iniciais, executarCom]);
 
   const colunas: ColunaDef[] = resultado?.colunas || def?.colunas || [];
   const quebra: string | null = resultado ? (resultado.quebra === undefined ? def?.quebra ?? null : resultado.quebra) : def?.quebra ?? null;
@@ -230,9 +237,10 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
       body: corpo,
       foot: temTotal ? [colunasVisiveis.map((c, i) => (i === 0 ? 'TOTAL' : totalGeral[c.campo] != null ? formatar(totalGeral[c.campo], c.tipo) : ''))] : undefined,
       styles: { fontSize: 7, cellPadding: 2 },
+      ...(def!.paraAnotar ? { theme: 'grid' as const, bodyStyles: { minCellHeight: 20, valign: 'middle' as const, lineColor: 120 } } : {}),
       headStyles: { fillColor: [37, 99, 235] },
       footStyles: { fillColor: [229, 231, 235], textColor: 20, fontStyle: 'bold' },
-      columnStyles: Object.fromEntries(colunasVisiveis.map((c, i) => [i, { halign: numerico(c.tipo) ? 'right' : 'left' }])),
+      columnStyles: Object.fromEntries(colunasVisiveis.map((c, i) => [i, { halign: numerico(c.tipo) ? 'right' : 'left', ...(c.largura ? { cellWidth: c.largura } : {}) }])),
       didDrawPage: () => {
         const n = doc.getNumberOfPages();
         doc.setFontSize(7);
@@ -248,7 +256,7 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
   const td = 'px-2 py-1 text-sm whitespace-nowrap';
 
   return (
-    <div className="flex h-full flex-col p-4">
+    <div className="flex h-full flex-col overflow-auto p-4">
       <div className="mb-2">
         <h1 className="text-lg font-semibold">{def.titulo}</h1>
         {def.descricao && <p className="text-xs text-gray-500 dark:text-gray-400">{def.descricao}</p>}
@@ -268,9 +276,9 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                   {f.tipo !== 'checkbox' && <Label>{f.rotulo}{f.obrigatorio ? ' *' : ''}</Label>}
                   {f.tipo === 'periodo' && (
                     <div className="flex items-center gap-2">
-                      <Input type="date" value={valores.de || ''} onChange={(e) => set('de', e.target.value)} />
+                      <Input type="date" className="min-w-0 px-2" value={valores.de || ''} onChange={(e) => set('de', e.target.value)} />
                       <span className="text-xs text-gray-500">até</span>
-                      <Input type="date" value={valores.ate || ''} onChange={(e) => set('ate', e.target.value)} />
+                      <Input type="date" className="min-w-0 px-2" value={valores.ate || ''} onChange={(e) => set('ate', e.target.value)} />
                     </div>
                   )}
                   {f.tipo === 'data' && <Input type="date" value={valores[f.campo] || ''} onChange={(e) => set(f.campo, e.target.value)} />}
@@ -282,7 +290,7 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                   {f.tipo === 'select' && (
                     <select value={valores[f.campo] ?? ''} onChange={(e) => set(f.campo, e.target.value)}
                       className="h-10 w-full rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800">
-                      {!f.obrigatorio && !f.padrao && <option value="">Todos</option>}
+                      {!f.obrigatorio && !f.padrao && <option value="">{f.vazio || 'Todos'}</option>}
                       {(f.opcoes || []).map((o) => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}
                     </select>
                   )}
@@ -292,12 +300,12 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                     </label>
                   )}
                   {f.tipo === 'lookup' && !f.multiplo && (
-                    <Autocomplete apiUrl={`/api/relatorios/lookup/${f.lookup}`} value={valores[f.campo] || null}
+                    <Autocomplete apiUrl={`${apiLookup}/${f.lookup}`} value={valores[f.campo] || null}
                       placeholder={`Buscar ${f.rotulo.toLowerCase()}...`} mapResponse={(d) => d.itens || []}
                       onChange={(v) => set(f.campo, v || '')} />
                   )}
                   {f.tipo === 'lookup' && f.multiplo && (
-                    <LookupMultiplo f={f} valor={rotulosMulti[f.campo] || []}
+                    <LookupMultiplo f={f} api={apiLookup} valor={rotulosMulti[f.campo] || []}
                       onChange={(lista) => { setRotulosMulti((p) => ({ ...p, [f.campo]: lista })); set(f.campo, lista.map((x) => x.value)); }} />
                   )}
                 </div>
@@ -318,7 +326,7 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                 <button onClick={exportarPdf} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100 dark:border-zinc-600 dark:hover:bg-zinc-700">
                   <FileText className="h-4 w-4 text-red-600" /> PDF / Imprimir
                 </button>
-                <Input className="ml-auto h-9 w-64" placeholder="Filtrar na tabela..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+                <Input className="h-9 w-full sm:ml-auto sm:w-64" placeholder="Filtrar na tabela..." value={busca} onChange={(e) => setBusca(e.target.value)} />
                 <span className="text-xs text-gray-500">{linhas.length.toLocaleString('pt-BR')} linha(s){resultado.ms ? ` · ${(resultado.ms / 1000).toFixed(1)} s` : ''}</span>
               </>
             )}
@@ -331,7 +339,7 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
           )}
 
           {resultado && (
-            <div className="min-h-0 flex-1 overflow-auto rounded-md border border-gray-200 dark:border-zinc-700">
+            <div className="min-h-[24rem] flex-1 overflow-auto rounded-md border border-gray-200 dark:border-zinc-700">
               <table className="w-full">
                 <thead className="sticky top-0 z-10 bg-gray-100 dark:bg-zinc-800">
                   <tr>

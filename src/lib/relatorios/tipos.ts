@@ -38,6 +38,8 @@ export interface FiltroDef {
   /** valor inicial; para período use { de: 'inicio_mes' | 'hoje' | 'AAAA-MM-DD', ate: ... } */
   padrao?: any;
   ajuda?: string;
+  /** texto da opção vazia do select (padrão: Todos) */
+  vazio?: string;
   /** largura no grid de filtros (1–4 colunas) */
   largura?: 1 | 2 | 3 | 4;
 }
@@ -50,7 +52,7 @@ export interface ColunaDef {
   tipo?: TipoColuna;
   /** soma na linha de total (e nos subtotais da quebra) */
   total?: boolean;
-  largura?: number;   // px (opcional)
+  largura?: number;   // pt, no PDF (opcional)
 }
 
 export interface ResultadoRelatorio {
@@ -78,8 +80,12 @@ export interface Relatorio {
   paisagem?: boolean;
   /** quando preenchido, o relatório fica no menu mas não roda (ex.: tabela que não existe no PG) */
   pendente?: string;
+  /** folha para anotar à mão: o PDF sai com linhas de grade e altura para escrever */
+  paraAnotar?: boolean;
+  /** opções de select que dependem do banco (campo → opções), preenchidas no GET */
+  opcoes?: (db: Consultavel) => Promise<Record<string, { valor: string; rotulo: string }[]>>;
   executar?: (db: Consultavel, p: Record<string, any>) => Promise<ResultadoRelatorio>;
 }
 
-/** Definição sem a função (o que vai para a tela). */
-export type DefinicaoRelatorio = Omit<Relatorio, 'executar'>;
+/** Definição sem as funções (o que vai para a tela). */
+export type DefinicaoRelatorio = Omit<Relatorio, 'executar' | 'opcoes'>;
