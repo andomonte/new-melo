@@ -26,6 +26,7 @@ import ModalEquivalentes from '../bloqueadas/ModalEquivalentes';
 import ModalHistoricoProduto from '../bloqueadas/ModalHistoricoProduto';
 import ModalPrazoParcelas from '../novaVenda/prazo';
 import { calcularIBSCBS as calcImposto } from '@/lib/calc_engine_ibs_cbs';
+import { clienteDoImposto } from '@/lib/vendas/localEntrega';
 import api from '@/components/services/api';
 import { useRegraTabelaPreco } from '@/hooks/useRegraTabelaPreco';
 import {
@@ -354,6 +355,15 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   }, [clienteIdx, vendedorIdx, operadorIdx, tipoMovIdx, tipoOpIdx, docIdx, transpIdx, fpIdx, prazoIdx, parcelasIdx]);
   const [transporteSel, setTransporteSel] = useState<{ CODTPTRANSP: string; DESCR: string }>(() => draft.current?.transporteSel || { CODTPTRANSP: '002', DESCR: 'CARRO (MELO)' });
   const [dadosTransporte, setDadosTransporte] = useState<{ CODTPTRANSP: string; DESCR: string }[]>([]);
+  // Local de entrega: outro cliente do cadastro. Só vale para o cliente em que foi escolhido.
+  const [localEntregaSel, setLocalEntregaSel] = useState<{ codigo: string; nome: string; codcli: string } | null>(() => draft.current?.localEntregaSel || null);
+  const [buscaLocal, setBuscaLocal] = useState('');
+  const [resultadosLocal, setResultadosLocal] = useState<any[]>([]);
+  const [localIdx, setLocalIdx] = useState(0);
+  const permiteLocalEntrega = !!clienteSelecionado?.permiteLocalEntrega;
+  const localEntrega = permiteLocalEntrega && localEntregaSel?.codigo && String(localEntregaSel.codcli) === String(clienteSelecionado?.codcli)
+    ? localEntregaSel : null;
+  const localEntregaTexto = localEntrega ? `${localEntrega.codigo} - ${localEntrega.nome}` : null;
   const [valTransp, setValTransp] = useState(() => draft.current?.valTransp || 'R$ 0,00');
   const [valTranspDec, setValTranspDec] = useState(() => draft.current?.valTranspDec || 0);
   const [obsFat, setObsFat] = useState(() => draft.current?.obsFat || '');
@@ -573,13 +583,13 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           operadorSel, buscaOperador,
           itensGrid,
           documento, prazo, prazosArray, fPagamento,
-          transporteSel, valTransp, valTranspDec,
+          transporteSel, valTransp, valTranspDec, localEntregaSel,
           obsFat, pedido, obs, requisicao,
           tipoMovimentacao, tipoOperacao, parcelasCartao,
         }));
       } catch {}
     }, 500);
-  }, [selectedArmazem, clienteSelecionado, buscaCliente, vendedorSel, buscaVendedor, operadorSel, buscaOperador, itensGrid, documento, prazo, prazosArray, fPagamento, transporteSel, valTransp, valTranspDec, obsFat, pedido, obs, requisicao, tipoMovimentacao, tipoOperacao, parcelasCartao]);
+  }, [selectedArmazem, clienteSelecionado, buscaCliente, vendedorSel, buscaVendedor, operadorSel, buscaOperador, itensGrid, documento, prazo, prazosArray, fPagamento, transporteSel, valTransp, valTranspDec, localEntregaSel, obsFat, pedido, obs, requisicao, tipoMovimentacao, tipoOperacao, parcelasCartao]);
 
   // ---------- Completar dados do cliente se veio do draft ----------
   const precosCopiaPendentesRef = useRef<string | null>(null);
@@ -604,6 +614,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               diasAtrasado: 0,
               limiteAtraso: Number(cli.ATRASO || cli.atraso || 0),
               kickback: cli.KICKBACK || cli.kickback || false,
+              permiteLocalEntrega: (cli.LOCAL_ENTREGA || cli.local_entrega) === 'S',
             }));
             // Venda copiada: os itens trazem o preço da venda antiga — passa a valer o
             // preço atual da tabela do cliente (na edição, o preço negociado fica).
@@ -951,6 +962,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       diasAtrasado,
       limiteAtraso: Number(cli.ATRASO || cli.atraso || 0),
       kickback: cli.KICKBACK || cli.kickback || false,
+      permiteLocalEntrega: (cli.LOCAL_ENTREGA || cli.local_entrega) === 'S',
     });
 
     // Auto-set vendedor do cliente
@@ -1056,7 +1068,8 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   const [salvarResp, setSalvarResp] = useState<any>(null);
   const [diasValidade, setDiasValidade] = useState('7');
 
-  const handleSalvarOrcamento = useCallback(async () => {
+  // Sem useCallback: com ele, executarSalvarOrcamento ficava com os dados antigos da tela.
+  const handleSalvarOrcamento = () => {
     if (temPVO) {
       // Com permissão PVO: mostra modal para definir prazo
       setSalvarOpen(true);
@@ -1069,7 +1082,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setSalvarOpen(true);
       executarSalvarOrcamento();
     }
-  }, [temPVO, prazoValidadeMax]);
+  };
 
   const executarSalvarOrcamento = useCallback(async (): Promise<{ ok: boolean; draft_id?: string; erro?: string }> => {
     setSalvarStep('montando');
@@ -1099,6 +1112,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           transp: transporteSel?.DESCR || '',
           codtptransp: transporteSel?.CODTPTRANSP ? Number(transporteSel.CODTPTRANSP) : null,
           vlrfrete: valTranspDec || 0,
+          localentregacliente: localEntregaTexto,
           prazo: prazo || '',
           obs: obs || '',
           obsfat: obsfatTexto || obsFat || '',
@@ -1152,7 +1166,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setSalvarMsg(err?.message || 'Erro ao salvar orçamento');
       return { ok: false, erro: err?.message || 'Erro ao salvar orçamento' };
     }
-  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, diasValidade]);
+  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, localEntregaTexto, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, diasValidade]);
 
   // ---------- Finalizar Venda ----------
   const [envioOpen, setEnvioOpen] = useState(false);
@@ -1185,6 +1199,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           transp: transporteSel?.DESCR || '',
           codtptransp: transporteSel?.CODTPTRANSP ? Number(transporteSel.CODTPTRANSP) : null,
           vlrfrete: valTranspDec || 0,
+          localentregacliente: localEntregaTexto,
           prazo: prazo || '',
           obs: obs || '',
           obsfat: obsfatTexto || obsFat || '',
@@ -1256,7 +1271,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setEnvioStep('erro');
       setEnvioMsg(err?.response?.data?.error || err?.message || 'Erro ao finalizar venda');
     }
-  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, permPreco, regraTabela]);
+  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, localEntregaTexto, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, permPreco, regraTabela]);
 
   // ---------- Calcular impostos de um item ----------
   const calcularImpostoItem = useCallback(async (item: any) => {
@@ -1265,7 +1280,8 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     try {
       const result = await calcImposto({
         codProd: item.codprod,
-        codCli: codcli,
+        // Com local de entrega, o imposto é o do cliente do local (igual ao Delphi).
+        codCli: clienteDoImposto(codcli, localEntrega?.codigo, tipoMovimentacao, tipoOperacao),
         quantidade: item.qtd,
         valorUnitario: item.prunit,
         tipoMovimentacao: tipoMovimentacao,
@@ -1283,7 +1299,60 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     } catch {
       return item;
     }
-  }, [clienteSelecionado]);
+  }, [clienteSelecionado, localEntrega?.codigo, tipoMovimentacao, tipoOperacao]);
+
+  // Informou, trocou ou tirou o local de entrega: recalcula o imposto dos itens da grade.
+  const localCalculadoRef = useRef<string>(localEntregaSel?.codigo || '');
+  useEffect(() => {
+    const atual = localEntrega?.codigo || '';
+    // Rascunho reaberto: espera os dados do cliente chegarem antes de comparar.
+    if (clienteSelecionado && clienteSelecionado.permiteLocalEntrega === undefined) return;
+    if (atual === localCalculadoRef.current) return;
+    localCalculadoRef.current = atual;
+    if (!clienteSelecionado) return;
+    let vivo = true;
+    itensGrid.forEach((item: any) => {
+      calcularImpostoItem(item).then((imp) => {
+        if (vivo) setItensGrid((pr: any[]) => pr.map((r) => r.codprod === item.codprod && r.qtd === item.qtd && r.prunit === item.prunit
+          ? { ...r, impostos: imp.impostos, total_com_impostos: imp.total_com_impostos, campos_fiscais: imp.campos_fiscais } : r));
+      });
+    });
+    return () => { vivo = false; };
+    // só quando muda o local (ou chega o cliente do rascunho)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localEntrega?.codigo, clienteSelecionado?.codcli, permiteLocalEntrega]);
+
+  const escolherLocalEntrega = (cli: any) => {
+    setLocalEntregaSel({
+      codigo: String(cli.CODCLI || cli.codcli).trim(),
+      nome: String(cli.NOME || cli.nome || cli.NOMEFANT || '').trim(),
+      codcli: String(clienteSelecionado?.codcli || ''),
+    });
+    setBuscaLocal('');
+    setResultadosLocal([]);
+    setTimeout(() => navegarFocavel('next'), 50);
+  };
+
+  // Código traz direto; texto (3 letras ou mais) abre a lista — igual à busca do cliente.
+  const buscarLocalEntrega = async () => {
+    const t = buscaLocal.trim();
+    const porCodigo = /^\d{1,5}$/.test(t);
+    if (!porCodigo && t.length < 3) return;
+    try {
+      const res = await api.post('/api/vendas/postgresql/buscarCliente', {
+        descricao: porCodigo ? t.padStart(5, '0') : t, pagina: 0, tamanhoPagina: porCodigo ? 1 : 20,
+      });
+      const lista: any[] = (Array.isArray(res.data?.data) ? res.data.data : [])
+        .filter((c: any) => String(c.CODCLI || c.codcli).trim() !== String(clienteSelecionado?.codcli));
+      if (porCodigo && lista.length) { escolherLocalEntrega(lista[0]); return; }
+      setResultadosLocal(lista);
+      setLocalIdx(0);
+      if (!lista.length) toast({ title: 'Local de entrega inválido', description: 'Nenhum outro cliente encontrado com esse código ou nome.', variant: 'destructive' });
+    } catch {
+      toast({ title: 'Erro ao buscar o local de entrega', variant: 'destructive' });
+    }
+  };
+  const limparLocalEntrega = () => { setLocalEntregaSel(null); setBuscaLocal(''); setResultadosLocal([]); };
 
   // ---------- Handlers de itens ----------
   const handleAdicionarItens = useCallback((itensNovos: any[]) => {
@@ -2894,18 +2963,60 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               </div>
             </div>
 
-            {/* Linha 3: Obs + Alerta operação */}
-            <div className={`grid gap-3 mt-2`} style={{ gridTemplateColumns: (() => {
-              let msg = '';
-              if (!clienteSelecionado) msg = 'INFORME O CLIENTE';
-              else if (totalItens === 0) msg = 'ESCOLHA PRODUTOS!';
-              else if (totalVenda > 0 && totalVenda < 30) msg = 'x';
-              else if (isClienteBalcao && totalVenda > 10000) msg = 'x';
-              else if (isClienteBalcao && !isAvista && !isCartaoCredito) msg = 'x';
-              else if (isCartaoCredito && parcelasCartao <= 0) msg = 'x';
-              else if (statusVenda === 'BLOQUEIO_PRECO') msg = 'x';
-              return msg ? '1fr 1fr' : '1fr';
-            })() }}>
+            {/* Linha 3: Local de entrega + Obs + Alerta operação */}
+            <div className={`grid gap-3 mt-2`} style={{ gridTemplateColumns: impedimentoVenda ? '1fr 1fr 1fr' : '1fr 2fr' }}>
+              {/* Local de entrega: liberado só para cliente com "Habilitar Local de Entrega" no cadastro */}
+              <div className="relative min-w-[200px]">
+                {permiteLocalEntrega && !localEntrega ? (
+                  <Search size={14} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-700 z-10 pointer-events-none" />
+                ) : null}
+                <input type="text" tabIndex={permiteLocalEntrega ? 0 : -1}
+                  disabled={!permiteLocalEntrega}
+                  readOnly={!!localEntrega}
+                  title={permiteLocalEntrega ? 'Código ou nome do cliente onde a mercadoria será entregue' : 'Habilite "Local de Entrega" no cadastro do cliente para usar'}
+                  value={localEntregaTexto ?? (permiteLocalEntrega ? buscaLocal : clienteSelecionado ? 'Não habilitado para este cliente' : '')}
+                  onChange={(e) => { setBuscaLocal(e.target.value.toUpperCase()); setResultadosLocal([]); }}
+                  onDoubleClick={() => { if (localEntrega) limparLocalEntrega(); }}
+                  onBlur={() => setTimeout(() => setResultadosLocal([]), 150)}
+                  onKeyDown={(e) => {
+                    if (localEntrega) {
+                      if (e.key === 'Enter') { e.preventDefault(); navegarFocavel('next'); }
+                      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); limparLocalEntrega(); }
+                      return;
+                    }
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (resultadosLocal[localIdx]) escolherLocalEntrega(resultadosLocal[localIdx]);
+                      else if (buscaLocal.trim()) buscarLocalEntrega();
+                      else navegarFocavel('next');
+                    }
+                    if (e.key === 'ArrowDown' && resultadosLocal.length) { e.preventDefault(); setLocalIdx((p) => Math.min(p + 1, resultadosLocal.length - 1)); }
+                    if (e.key === 'ArrowUp' && resultadosLocal.length) { e.preventDefault(); setLocalIdx((p) => Math.max(p - 1, 0)); }
+                    if (e.key === 'Escape') { setResultadosLocal([]); setBuscaLocal(''); }
+                  }}
+                  placeholder=" "
+                  className={`${MI_INPUT} ${localEntrega || !permiteLocalEntrega ? 'bg-gray-100 dark:bg-zinc-900 cursor-default' : ''} ${!permiteLocalEntrega ? 'opacity-60' : ''}`}
+                />
+                <label className={MI_LABEL}>Local de Entrega</label>
+                {localEntrega ? (
+                  <button type="button" tabIndex={-1} className={MI_BTN} title="Remover local de entrega" aria-label="Remover local de entrega" onClick={limparLocalEntrega}>
+                    <X size={14} />
+                  </button>
+                ) : null}
+                {resultadosLocal.length > 0 && !localEntrega ? (
+                  <div className="absolute bottom-full left-0 right-0 z-50 mb-1 max-h-48 overflow-auto bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-600 rounded-lg shadow-xl">
+                    {resultadosLocal.map((cli, idx) => (
+                      <div key={cli.CODCLI || cli.codcli} data-kbd-ativo={(idx === localIdx) || undefined}
+                        className={`px-3 py-1.5 cursor-pointer text-sm ${idx === localIdx ? 'bg-blue-50 dark:bg-blue-950' : 'hover:bg-gray-50 dark:hover:bg-zinc-700'}`}
+                        onMouseDown={(ev) => { ev.preventDefault(); escolherLocalEntrega(cli); }}
+                      >
+                        <div className="font-semibold">{cli.CODCLI || cli.codcli} - {cli.NOME || cli.nome}</div>
+                        <div className="text-xs text-gray-700 dark:text-gray-300">{[cli.ENDER || cli.ender, cli.BAIRRO || cli.bairro, cli.CIDADE || cli.cidade, cli.UF || cli.uf].filter(Boolean).join(', ')}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               <div className="relative h-full min-w-[200px]">
                 <input type="text" value={obs} onChange={(e) => setObs(e.target.value)}
                   onKeyDown={(e) => {
@@ -2986,6 +3097,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                             transp: transporteSel?.DESCR || '',
                             codtptransp: transporteSel?.CODTPTRANSP ? Number(transporteSel.CODTPTRANSP) : null,
                             vlrfrete: valTranspDec || 0, prazo: prazo || '',
+                            localentregacliente: localEntregaTexto,
                             obs: obs || '', obsfat: obsfatTexto || obsFat || '',
                             bloqueada: 'S',
                             estoque_virtual: 'N', uName: user?.usuario || '',

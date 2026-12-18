@@ -5,6 +5,7 @@ import { usuarioPossuiFuncao } from '@/lib/permissoes';
 import { devolverEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 import { devolverPromocaoDoItem } from '@/lib/vendas/promocaoCliente';
 import { enfileirarPrePedido } from '@/lib/vendas/filaPrePedido';
+import { clienteDoImposto } from '@/lib/vendas/localEntrega';
 
 /**
  * API para editar vendas finalizadas (não faturadas).
@@ -47,7 +48,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // 1. Verificar status da venda
     const vendaResult = await client.query(
-      'SELECT status, codcli, total FROM dbvenda WHERE codvenda = $1',
+      'SELECT status, codcli, total, localentregacliente FROM dbvenda WHERE codvenda = $1',
       [codvenda],
     );
     if (vendaResult.rows.length === 0) {
@@ -55,7 +56,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(404).json({ error: 'Venda não encontrada' });
     }
 
-    const { status, codcli, total: totalAnterior } = vendaResult.rows[0];
+    const { status, codcli, total: totalAnterior, localentregacliente: localEntrega } = vendaResult.rows[0];
     if (status === 'F') {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Venda já faturada — não pode ser editada' });
@@ -136,7 +137,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             `SELECT * FROM calcular_imposto_item($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
             [
               String(item.codprod).trim().padStart(6, '0'),
-              String(codcli ?? '').trim(),
+              clienteDoImposto(codcli, localEntrega),
               novaQtd,
               prunit,
               'SAIDA',

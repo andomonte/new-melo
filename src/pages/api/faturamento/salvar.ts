@@ -9,6 +9,7 @@ import { inserirCobranca } from '@/lib/faturamento/inserirCobranca';
 import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codusrDelphi';
 import { ehFag, gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
 import { ajusteSuframa } from '@/lib/faturamento/suframa';
+import { clienteDoImposto, localEntregaDasVendas, LocalEntregaInvalido } from '@/lib/vendas/localEntrega';
 
 /**
  * Resolve a operação fiscal do faturamento a partir de Movimentação (SAIDA/ENTRADA)
@@ -321,6 +322,9 @@ export default async function handler(
       });
     }
 
+    // Local de entrega das vendas: define o imposto dos itens e vai para a fatura.
+    const localEntrega = await localEntregaDasVendas(client, vendasArray);
+
     // 🚧 SÉRIE + TRAVA fiscal via ARMAZÉM (modelo do web): armazém das vendas → IE tipo.
     //   • trava: IE 07 não emite NFC-e (mod 65 = cliente CPF) → bloqueia antes de criar.
     //   • série: sai do (tipo da IE + modelo) — 04→1(55)/3(65), 07→2(55). O emitente
@@ -540,10 +544,10 @@ export default async function handler(
         codfat, codcli, nroform, data, codvend, codtransp,
         totalprod, totalfat, totalnf, cod_conta, tipodoc, cobranca, insc07, pedido, nfs, selo, serie, descrcfop,
         totalfrete, frete_nf, desconto, desconto_nf, acrescimo, acrescimo_nf, destfrete, tipo_fechamento,
-        tipofat, tipodest, tiponf
+        tipofat, tipodest, tiponf, local_entrega
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-        $27, $28, $29)
+        $27, $28, $29, $30)
     `;
 
     // Log dos valores antes do INSERT para debug
@@ -597,6 +601,7 @@ export default async function handler(
       fatFag ? '3' : '1', // tipofat: '1' NF | '3' FAG (Delphi)
       tipoDestFatura,     // tipodest: 'C' cliente | 'M' Melo (lib/faturamento/classificacaoFatura)
       fatFag ? null : serieFatura === '3' ? 'C' : 'A', // tiponf: 'C' NFC-e | 'A' NF-e
+      localEntrega, // cliente do local de entrega da venda (grupo <entrega> da NF-e)
     ]);
 
     // Associa todas as vendas à fatura na tabela intermediária
@@ -644,7 +649,7 @@ export default async function handler(
         `SELECT codcli FROM dbvenda WHERE codvenda = $1`,
         [codvenda],
       );
-      const codcliVenda = cliRes.rows[0]?.codcli;
+      const codcliVenda = clienteDoImposto(cliRes.rows[0]?.codcli, localEntrega, movFat, opFat);
       const flagsFat: FlagsFat = {
         tipofat: fatFag ? 'FAG' : 'NOTA_FISCAL',
         insc: insc07 === 'S' ? '07' : '04',
@@ -705,6 +710,9 @@ export default async function handler(
     });
   } catch (error) {
     await client.query('ROLLBACK');
+    if (error instanceof LocalEntregaInvalido) {
+      return res.status(400).json({ error: error.message, erro: error.message, detalhe: error.message });
+    }
     console.error('Erro ao salvar fatura:', error);
     return res.status(500).json({
       error: `Erro ao salvar a fatura: ${(error as Error)?.message || 'erro desconhecido'}`,

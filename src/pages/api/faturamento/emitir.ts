@@ -24,6 +24,7 @@ import { getAmbienteSefaz, getUrlSefazAtual } from '@/utils/gerarXmlCupomFiscal'
 import { obterCRTEmpresa } from '@/utils/consultarCRTReceita';
 import { pagamentoNotaDaFatura, regraPagamentoNota } from '@/lib/fiscal/pagamentoNota';
 import { dirArquivos } from '@/lib/arquivosServidor';
+import { entregaDaFatura } from '@/lib/vendas/localEntrega';
  
 // Função para registrar erros/mensagens da emissão
 async function registrarMensagemFatura(
@@ -421,6 +422,12 @@ export default async function handler(
           (dadosNormalizados as any).fatura?.descrcfop ||
           '',
       ).trim() || 'VENDA DE MERCADORIAS';
+
+    // Local de entrega da fatura: grupo <entrega> e município do destinatário.
+    Object.assign(
+      dadosNormalizados as any,
+      await entregaDaFatura(await getPgPoolFilial(req), dados?.codfat || dados?.dbfatura?.codfat),
+    );
 
     // <pag> fiel ao Delphi: regra lida da fatura no banco (frmfat/cfop1/estorno/dev_id).
     (dadosNormalizados as any).pagamentoNota = await pagamentoNotaDaFatura(

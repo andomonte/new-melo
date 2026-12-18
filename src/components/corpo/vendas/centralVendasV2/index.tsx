@@ -1324,6 +1324,10 @@ const VendasPage = () => {
           transporteSel: { CODTPTRANSP: header.codtptransp ? String(header.codtptransp) : '002', DESCR: header.transp || 'CARRO (MELO)' },
           valTransp: Number(header.vlrfrete || 0).toLocaleString('pt-br', { style: 'currency', currency: 'BRL' }),
           valTranspDec: Number(header.vlrfrete || 0),
+          localEntregaSel: (() => {
+            const local = splitLocalEntrega(header.localentregacliente);
+            return local ? { ...local, codcli: String(header.codcli || draft.codcli || '') } : null;
+          })(),
           obsFat: header.obsfat || '', pedido: header.pedido || '',
           obs: header.obs || '', requisicao: header.requisicao || '',
         };

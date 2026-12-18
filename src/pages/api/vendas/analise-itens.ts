@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
+import { clienteDoImposto } from '@/lib/vendas/localEntrega';
 
 /**
  * API para gerenciar itens de uma venda na análise de liberação.
@@ -86,7 +87,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const idAnalise = await getOrCreateAnalise(client, codvenda, user);
 
       // Buscar codcli da venda
-      const vendaResult = await client.query('SELECT codcli FROM dbvenda WHERE codvenda = $1', [codvenda]);
+      const vendaResult = await client.query('SELECT codcli, localentregacliente FROM dbvenda WHERE codvenda = $1', [codvenda]);
       const codcli = vendaResult.rows[0]?.codcli;
 
       // Buscar NCM e CODGPE do produto
@@ -104,7 +105,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `SELECT * FROM calcular_imposto_item($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [
             String(codprod).trim().padStart(6, '0'),
-            String(codcli ?? '').trim(),
+            clienteDoImposto(codcli, vendaResult.rows[0]?.localentregacliente),
             quantidade,
             valorUnitario,
             'SAIDA',

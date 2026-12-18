@@ -28,6 +28,7 @@ import { getUserFromRequest } from '@/lib/authHelper';
 import { getAmbienteSefaz, getUrlSefazAtual } from '@/utils/gerarXmlCupomFiscal';
 import { DOMParser } from 'xmldom';
 import { regraPagamentoNota } from '@/lib/fiscal/pagamentoNota';
+import { entregaDaFatura } from '@/lib/vendas/localEntrega';
 
 /**
  * API para re-emissão de NF-e ou NFC-e de faturas existentes (rejeitadas ou pendentes)
@@ -516,8 +517,10 @@ export default async function handler(
         xmlBruto = geradas[0].xml;
       } else {
         const dadosNormalizados = await normalizarPayloadNFe(dados);
+        const localEntrega = await entregaDaFatura(await getPgPoolFilial(req), dbfatura.codfat);
         xmlBruto = gerarXMLNFe({
           ...dadosNormalizados,
+          ...(localEntrega ?? {}), // grupo <entrega> e município do destinatário
           ambiente: ambienteEmpresa,
           naturezaOperacao,
           pagamentoNota: regraPagamentoNota(dbfatura), // <pag> fiel ao Delphi

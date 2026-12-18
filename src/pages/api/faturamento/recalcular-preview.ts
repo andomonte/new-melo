@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { ajusteSuframa } from '@/lib/faturamento/suframa';
+import { clienteDoImposto, localEntregaDasVendas, LocalEntregaInvalido } from '@/lib/vendas/localEntrega';
 
 // PREVIEW do recálculo de imposto do faturamento — NÃO salva nada.
 // Usa a MESMA função PG calcular_imposto_item que o salvar.ts usa em
@@ -46,6 +47,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const client = await (await getPgPoolFilial(req)).connect();
 
   try {
+    // Com local de entrega, o imposto é o do cliente do local (igual ao salvar e ao Delphi).
+    const codcliImposto = clienteDoImposto(codcli, await localEntregaDasVendas(client, vendas), mov, op);
     const out: any[] = [];
     let recalculados = 0;
     let mantidos = 0;
@@ -69,7 +72,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             `SELECT * FROM calcular_imposto_item($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
             [
               String(it.codprod).trim().padStart(6, '0'),
-              String(codcli).trim(),
+              codcliImposto,
               num(it.qtd),
               num(it.prunit),
               mov,
@@ -148,6 +151,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       mantidos,
     });
   } catch (e: any) {
+    if (e instanceof LocalEntregaInvalido) return res.status(400).json({ error: e.message });
     console.error('Erro em recalcular-preview:', e);
     return res.status(500).json({ error: e?.message || 'Erro no recálculo de imposto.' });
   } finally {

@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { codigoLocalEntrega } from '@/lib/vendas/localEntrega';
 
 /**
  * GET /api/vendas/pre-pedido-html?codvenda=XXX
@@ -37,6 +38,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `SELECT codcli, nome, nomefant, cpfcgc, ender, bairro, cidade, uf, cep, iest, obs
        FROM dbclien WHERE codcli = $1`, [v.codcli]);
     const c = cli.rows[0] || {};
+
+    // Local de entrega (outro cliente do cadastro), quando informado na venda
+    const codLocal = codigoLocalEntrega(v.localentregacliente);
+    const local = codLocal
+      ? (await client.query(
+          `SELECT codcli, nome, ender, numero, bairro, cidade, uf FROM dbclien WHERE codcli = $1`, [codLocal])).rows[0]
+      : null;
 
     // Itens da venda com localização
     const itens = await client.query(
@@ -179,7 +187,9 @@ ${linhasItens.map(it =>
     <div class="line">OBSERVACAO: ${v.obs || ''}</div>
     <div class="line">PRAZO:      ${v.prazo || ''}</div>
     <div class="line">TRANSPORTE: ${v.transp || 'CLIENTE RETIRA'}          TAXA ENTREGA: R$ ${Number(v.vlrfrete || 0).toFixed(2)}</div>
-  </div>
+${local ? `    <div class="line">LOCAL DE ENTREGA: ${local.codcli} - ${local.nome || ''}</div>
+    <div class="line">                  ${[[local.ender, local.numero].filter(Boolean).join(', '), local.bairro, [local.cidade, local.uf].filter(Boolean).join('/')].filter(Boolean).join(' - ')}</div>
+` : ''}  </div>
 
   <div class="signatures">
     <div class="line">QUANTIDADE DE ITEM(NS): ${totalItens}</div>

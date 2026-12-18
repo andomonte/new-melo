@@ -454,6 +454,8 @@ export function gerarXMLNFe(dados: any): string {
           CRT: emitente?.crt || '1', // Fallback para '1' se não informado
         },
         dest: destBlock,
+        // Local de entrega diferente do destinatário (lib/vendas/localEntrega).
+        ...(dados?.entrega ? { entrega: dados.entrega } : {}),
         det: produtos.map((item: any, index: number) => {
           const preco = Number(item.preco ?? 0);
           const qtde = Number(item.qtde ?? 1);

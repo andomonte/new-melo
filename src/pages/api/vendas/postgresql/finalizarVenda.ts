@@ -15,6 +15,7 @@ import {
   registrarExcecoesPreco,
 } from '@/lib/vendas/regraPrecoServidor';
 import { conferirPromocoesDaVenda } from '@/lib/vendas/promocaoCliente';
+import { clienteDoImposto, LocalEntregaInvalido, validarLocalEntrega } from '@/lib/vendas/localEntrega';
 
 /* ------------------------------------------------
  * Logger
@@ -494,10 +495,13 @@ async function calcularImpostosItens(
   client: PoolClient,
   itens: ItemPayload[],
   codcli: string,
+  localEntrega: string | null,
   tipoOperacao: string,
   log: (...args: any[]) => void,
 ): Promise<ItemPayload[]> {
   const tipoOp = mapTipoOperacaoPG(tipoOperacao);
+  // Com local de entrega, o imposto é o do cliente do local (igual ao Delphi).
+  const codcliImposto = clienteDoImposto(codcli, localEntrega, 'SAIDA', tipoOp);
   const num = (v: any) => Number(v ?? 0);
   const itensComImpostos: ItemPayload[] = [];
 
@@ -510,7 +514,7 @@ async function calcularImpostosItens(
       `SELECT * FROM calcular_imposto_item($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         String(item.codprod).trim().padStart(6, '0'),
-        String(codcli).trim(),
+        codcliImposto,
         num(item.qtd),
         num(item.prunit),
         'SAIDA',
@@ -874,6 +878,14 @@ export default async function handler(
       h.bloqueada = 'S';
     }
 
+    // Local de entrega: só para cliente habilitado; grava apenas o código, como o Delphi.
+    try {
+      h.localentregacliente = await validarLocalEntrega(pgClient, h.codcli, h.localentregacliente);
+    } catch (e) {
+      if (!(e instanceof LocalEntregaInvalido)) throw e;
+      return res.status(400).json({ ok: false, error: e.message, traceId });
+    }
+
     // Transação
     await pgClient.query('BEGIN');
 
@@ -929,6 +941,7 @@ export default async function handler(
       pgClient,
       body.itens,
       h.codcli,
+      h.localentregacliente ?? null,
       h.tipo,
       log,
     );
