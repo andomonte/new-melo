@@ -1,5 +1,6 @@
 import { RelatorioValidacaoError, type ColunaDef, type Relatorio } from '../tipos';
 import { consultar, tsEntre, numerosDasColunas, periodo } from './_utilB';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Análise de Vendas (Delphi: frmAnaliseVendas — ANALISE.PRODUTO_NAO_VENDIDOS_PARTE1/
@@ -99,13 +100,14 @@ export const relatorio: Relatorio = {
            SELECT it.codprod, max(e.dtent)::date AS ultima FROM dbent e JOIN dbitent it ON it.codent = e.codent
             WHERE e.temcusto = 'S' AND e.dtent::date BETWEEN $${e1}::date AND $${e2}::date AND COALESCE(e.status, '') <> 'C'
             GROUP BY 1)
-         SELECT pd.ref, pd.descr AS produto, m.descr AS marca, pd.prcompra, pd.prcustoatual, pd.prmedio, pd.qtest,
-                round(COALESCE(pd.prcompra, 0) * pd.qtest, 2) AS custo, to_char(ent.ultima, 'YYYY-MM-DD') AS ultima_entrada
+         SELECT pd.ref, pd.descr AS produto, m.descr AS marca, pd.prcompra, pd.prcustoatual, pd.prmedio, ${sqlEstoqueEmpresa('pd')} AS qtest,
+                round(COALESCE(pd.prcompra, 0) * ${sqlEstoqueEmpresa('pd')}, 2) AS custo, to_char(ent.ultima, 'YYYY-MM-DD') AS ultima_entrada
            FROM dbprod pd
+           ${joinSaldoVenda('pd')}
            JOIN ent ON ent.codprod = pd.codprod
            LEFT JOIN vendidos vv ON vv.codprod = pd.codprod
            ${joins}
-          WHERE ${ondeProd.join(' AND ')} AND pd.qtest > 0 AND vv.codprod IS NULL
+          WHERE ${ondeProd.join(' AND ')} AND ${sqlEstoqueEmpresa('pd')} > 0 AND vv.codprod IS NULL
           ORDER BY pd.ref`, params);
       return { linhas: numerosDasColunas(linhas, COLUNAS.sem_venda_custo), colunas: COLUNAS.sem_venda_custo };
     }

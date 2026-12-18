@@ -1,5 +1,6 @@
 import type { ColunaDef, Relatorio } from '../tipos';
 import { AVISO_ITENS, CFOP_SAIDA, consultar, cteItensFaturados, margem, numerosDasColunas, periodo, tsEntre } from './_utilB';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Custo de Mercadoria Vendida (Delphi: frmCMV — package RELATORIOS: CMV_FATURAMENTO,
@@ -13,7 +14,7 @@ import { AVISO_ITENS, CFOP_SAIDA, consultar, cteItensFaturados, margem, numerosD
  *  - itens faturados: ver _utilB (dbprodfat + itens das vendas faturadas até 06/2025). Custo = custo gravado
  *    no item da venda (regra do legado desde 17/08/2016), ou o pr. compra atual quando o item não tem custo;
  *  - compras (dbent/dbitent: (quant − quant_filial) × prunit, convertido pelo dólar) só existem no banco
- *    novo de 07/2025 em diante; inventário é sempre o estoque atual (qtest × prcompra), como no legado;
+ *    novo de 07/2025 em diante; inventário é sempre o estoque atual (prateleira + expedição × prcompra);
  *  - pré-pedido: vendas em aberto (status <> 'F') do PERÍODO (o legado somava todas, sem data);
  *  - filtro de cliente vale só para faturado / outros CFOPs / pré-pedido; "Informativo" (dbinfprod, ausente
  *    no PG) não foi incluído.
@@ -106,16 +107,18 @@ export const relatorio: Relatorio = {
           GROUP BY 1),
        base AS (
          SELECT codprod FROM fat UNION SELECT codprod FROM ent UNION SELECT codprod FROM pre
-         UNION SELECT codprod FROM dbprod WHERE qtest > 0)
+         UNION SELECT codprod FROM dbprod WHERE qtest > 0
+         UNION SELECT arp_codprod FROM cad_armazem_produto WHERE arp_qtest_expedicao <> 0)
        SELECT ${chave} AS codigo, ${descr} AS descricao,
               round(COALESCE(sum(${v(`ent.valor * ${dolar}`, 'ent.qt')}), 0), 2) AS compras,
               round(COALESCE(sum(fat.faturado), 0), 2) AS faturado,
               round(COALESCE(sum(fat.c_faturado), 0), 2) AS c_faturado,
-              round(COALESCE(sum(${v(`GREATEST(pd.qtest, 0) * COALESCE(pd.prcompra, 0) * ${dolar}`, 'GREATEST(pd.qtest, 0)')}), 0), 2) AS inventario,
+              round(COALESCE(sum(${v(`GREATEST(${sqlEstoqueEmpresa('pd')}, 0) * COALESCE(pd.prcompra, 0) * ${dolar}`, `GREATEST(${sqlEstoqueEmpresa('pd')}, 0)`)}), 0), 2) AS inventario,
               round(COALESCE(sum(fat.faturado_outros), 0), 2) AS faturado_outros,
               round(COALESCE(sum(${v('pre.valor', 'pre.qt')}), 0), 2) AS pre_pedido
          FROM base b
          JOIN dbprod pd ON pd.codprod = b.codprod
+         ${joinSaldoVenda('pd')}
          LEFT JOIN dbgpprod g ON g.codgpp = pd.codgpp
          LEFT JOIN dbmarcas m ON m.codmarca = pd.codmarca
          LEFT JOIN fat ON fat.codprod = b.codprod
@@ -124,7 +127,7 @@ export const relatorio: Relatorio = {
         WHERE ${fProd.join(' AND ')}
         GROUP BY 1, 2
        HAVING COALESCE(sum(fat.faturado), 0) <> 0 OR COALESCE(sum(ent.qt), 0) <> 0 OR COALESCE(sum(pre.qt), 0) <> 0
-           OR COALESCE(sum(fat.faturado_outros), 0) <> 0 ${agrupar === 'P' ? '' : 'OR COALESCE(sum(pd.qtest), 0) > 0'}
+           OR COALESCE(sum(fat.faturado_outros), 0) <> 0 ${agrupar === 'P' ? '' : `OR COALESCE(sum(${sqlEstoqueEmpresa('pd')}), 0) > 0`}
         ORDER BY 2, 1`, params);
     const colunas = colunasPara(agrupar, qtd);
     numerosDasColunas(linhas, [...colunas, { campo: 'c_faturado', titulo: '', tipo: 'moeda' }]);

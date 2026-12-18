@@ -1,5 +1,6 @@
 import type { Relatorio } from '../tipos';
 import { diaIso, numerar, periodo } from './_utilA';
+import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Estoque Suprido (Delphi: FrmRelatorioGeral / TabSuprido / procedure
@@ -47,10 +48,11 @@ export const relatorio: Relatorio = {
        SELECT pd.codprod, pd.ref, pd.aplic_extendida, m.descr AS marca, e.codent,
               ie.quantant, (COALESCE(ie.quant, 0) - COALESCE(ie.quant_filial, 0)) AS quant,
               ${diaIso('e.data_conf')} AS dtent,
-              (COALESCE(pd.qtest, 0) - COALESCE(pd.qtdreservada, 0)) AS disp
+              ${sqlDisponivel('pd')} AS disp
          FROM e
          JOIN dbitent ie ON ie.codent = e.codent
          JOIN dbprod pd ON pd.codprod = ie.codprod
+         ${joinSaldoVenda('pd')}
          LEFT JOIN dbmarcas m ON m.codmarca = pd.codmarca
         WHERE ${periodo('e.data_conf', 1, 2)}
           AND ie.quantant = 0

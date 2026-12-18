@@ -51,7 +51,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `SELECT i.codprod, i.qtd, i.prunit, i.ref, i.descr, i.arm_id,
               p.unimed, p.codmarca,
               m.descr as marca_nome,
-              COALESCE(NULLIF(loc.locacao, ''), p.local, '') as locacao
+              COALESCE(NULLIF(loc.locacao, ''), p.local, '') as locacao,
+              COALESCE(liv.qtd, 0) AS qtd_expedicao
        FROM dbitvenda i
        LEFT JOIN dbprod p ON i.codprod = p.codprod
        LEFT JOIN dbmarcas m ON p.codmarca = m.codmarca
@@ -61,6 +62,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
            FROM cad_armazem_produto_locacao l
           WHERE l.apl_codprod = i.codprod AND l.apl_arm_id = i.arm_id::numeric
        ) loc ON true
+       -- peças que a venda reservou da área de livres da expedição (faltou na prateleira)
+       LEFT JOIN LATERAL (
+         SELECT SUM(e.qtd) AS qtd FROM est_expedicao e
+          WHERE e.codvenda_reserva = i.codvenda AND e.situacao = 'LIVRE'
+            AND e.codprod = i.codprod AND e.arm_id = i.arm_id::numeric
+       ) liv ON true
        WHERE i.codvenda = $1
        ORDER BY i.codprod`, [codvenda]);
 
@@ -93,7 +100,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const marca = (it.marca_nome || '').substring(0, 10);
       const prunit = Number(it.prunit).toFixed(2).padStart(9, ' ');
       const total = (Number(it.qtd) * Number(it.prunit)).toFixed(2).padStart(10, ' ');
-      return { loc, un, qtd, ref, descr, marca, prunit, total };
+      return { loc, un, qtd, ref, descr, marca, prunit, total, expedicao: Number(it.qtd_expedicao) || 0 };
     });
 
     // Gerar HTML que simula impressão matricial
@@ -167,7 +174,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   <div>
 ${linhasItens.map(it =>
-  `    <div class="line">${pad(it.loc, 32)}${it.un} ${it.qtd} ${pad(it.ref, 14)} ${pad(it.descr, 43)} ${pad(it.marca, 10)}${it.prunit} ${it.total}</div>`
+  `    <div class="line">${pad(it.loc, 32)}${it.un} ${it.qtd} ${pad(it.ref, 14)} ${pad(it.descr, 43)} ${pad(it.marca, 10)}${it.prunit} ${it.total}</div>` +
+  (it.expedicao > 0
+    ? `\n    <div class="line"><b>${pad('', 32)}>> PEGAR ${it.expedicao} NA EXPEDICAO (AREA DE LIVRES)${Number(it.qtd) > it.expedicao ? ` E ${Number(it.qtd) - it.expedicao} NA PRATELEIRA` : ''}</b></div>`
+    : '')
 ).join('\n')}
   </div>
 

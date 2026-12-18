@@ -2,7 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
-import { devolverEstoqueVenda } from '@/lib/vendas/estoqueVenda';
+import { avisoPecasLivres, reduzirEstoqueItemVenda } from '@/lib/vendas/estoqueVenda';
 import { devolverPromocaoDoItem } from '@/lib/vendas/promocaoCliente';
 import { enfileirarPrePedido } from '@/lib/vendas/filaPrePedido';
 import { clienteDoImposto } from '@/lib/vendas/localEntrega';
@@ -90,6 +90,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     // 3. Processar alterações de quantidade
+    let pecasLivres = 0; // peças já separadas que ficaram livres na expedição (modelo R)
     if (itens && Array.isArray(itens)) {
       for (const item of itens) {
         if (!item.codprod || !item.qtd) continue;
@@ -182,10 +183,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [idAnalise, item.codprod, String(qtdOriginal), String(novaQtd)],
         );
 
-        // Devolve ao estoque a diferença (a venda baixou ao ser salva)
+        // Estoque da diferença: libera a reserva ou, se já separada, a sobra fica livre na
+        // expedição (modelo R); modelo antigo devolve à prateleira.
         const diff = qtdOriginal - novaQtd;
         if (diff > 0) {
-          await devolverEstoqueVenda(client, { codprod: item.codprod, qtd: diff, arm_id: armId });
+          pecasLivres += await reduzirEstoqueItemVenda(client, codvenda, { codprod: item.codprod, qtd: diff, arm_id: armId });
           await devolverPromocaoDoItem(client, idPromoItem, diff);
         }
       }
@@ -211,9 +213,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [codvenda, codprod],
         );
 
-        // Devolve ao estoque (a venda baixou ao ser salva)
+        // Estoque do item removido (mesma regra da redução)
         if (qtdDel > 0) {
-          await devolverEstoqueVenda(client, { codprod, qtd: qtdDel, arm_id: armIdDel });
+          pecasLivres += await reduzirEstoqueItemVenda(client, codvenda, { codprod, qtd: qtdDel, arm_id: armIdDel });
           await devolverPromocaoDoItem(client, itemRef.rows[0].id_promocao_item, qtdDel);
         }
 
@@ -263,6 +265,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ok: true,
       total: Number(totalResult.rows[0].total),
       idAnalise,
+      pecasLivres,
+      aviso: avisoPecasLivres(pecasLivres),
     });
   } catch (error: any) {
     await client.query('ROLLBACK');

@@ -1,8 +1,9 @@
 import type { ColunaDef, Relatorio } from '../tipos';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Curva ABC (Delphi: FrmRelCurva_Abc / procedure CURVA_ABC_IVENTARIO).
- * Valor de estoque REAL (prcompra × qtest) e IDEAL (prcompra × qtestmin) por grupo de produto ou
+ * Valor de estoque REAL (prcompra × prateleira + expedição) e IDEAL (prcompra × qtestmin) por grupo de produto ou
  * por marca, aberto nas curvas A/B/C/D e "sem curva" (dbprod.curva), com o % de cada curva.
  * Correções em relação ao legado (docs/relatorios-delphi/analise_grupo_C.md): as colunas
  * "Custo Real" recebiam o valor ideal, e o ramo Marca devolvia as colunas trocadas.
@@ -45,7 +46,7 @@ export const relatorio: Relatorio = {
     const soma = (expr: string, c: string) =>
       `round(COALESCE(sum(${expr}) FILTER (WHERE ${curva} ${c === 'X' ? `NOT IN ('A','B','C','D')` : `= '${c}'`}), 0)::numeric, 2)`;
     const custo = `COALESCE(pd.prcompra, 0)`;
-    const real = `${custo} * GREATEST(COALESCE(pd.qtest, 0), 0)`;
+    const real = `${custo} * GREATEST(${sqlEstoqueEmpresa('pd')}, 0)`;
     const ideal = `${custo} * GREATEST(COALESCE(pd.qtestmin, 0), 0)`;
     const rows = (await db.query(
       `SELECT ${porMarca ? 'pd.codmarca' : 'pd.codgpp'} AS codigo, ${porMarca ? 'm.descr' : 'g.descr'} AS descricao,
@@ -54,6 +55,7 @@ export const relatorio: Relatorio = {
               round(COALESCE(sum(${ideal}), 0)::numeric, 2) AS total_ideal,
               round(COALESCE(sum(${real}), 0)::numeric, 2) AS total_real
          FROM dbprod pd
+         ${joinSaldoVenda('pd')}
          ${porMarca ? 'LEFT JOIN dbmarcas m ON m.codmarca = pd.codmarca' : 'LEFT JOIN dbgpprod g ON g.codgpp = pd.codgpp'}
         WHERE ${onde.join(' AND ')}
         GROUP BY 1, 2

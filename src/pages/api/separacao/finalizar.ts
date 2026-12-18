@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { separarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 // Readonly interfaces for immutability and type safety
 interface ReadonlyFinalizarSeparacaoRequest {
@@ -283,6 +284,9 @@ export default async function handler(
         code: 'CONCURRENT_MODIFICATION',
       });
     }
+
+    // Estoque (modelo R): a reserva sai da prateleira e entra na expedição presa à venda.
+    await separarEstoqueVenda(client, codVenda, separadorMatricula);
 
     // Commit da transação
     await client.query('COMMIT');

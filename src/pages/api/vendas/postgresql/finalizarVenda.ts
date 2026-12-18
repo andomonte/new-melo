@@ -6,7 +6,7 @@ import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
 import { consumirCredito, formaIsentaCredito } from '@/lib/vendas/creditoTemporario';
 import { marcarUtilizada } from '@/lib/vendas/solicitacaoCredito';
-import { baixarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
+import { reservarItemVenda } from '@/lib/vendas/estoqueVenda';
 import type { PermissaoPreco } from '@/lib/vendas/regraPreco';
 import {
   conferirPrecosVenda,
@@ -598,16 +598,18 @@ async function insertPgItensAndStock(
   ids: { codvenda: string },
   itens: ItemPayload[],
 ) {
+  // Modelo R (migration 141): a venda reserva; a separação tira da prateleira.
+  await client.query(`UPDATE dbvenda SET modelo_estoque = 'R' WHERE codvenda = $1`, [ids.codvenda]);
   for (const it of itens) {
     if (!it.codprod || !it.qtd || !it.prunit || !it.arm_id)
       throw new Error(
         `Item inválido (codprod/qtd/prunit/arm_id obrigatórios).`,
       );
 
-    // BAIXA DE ESTOQUE ao salvar a venda, como VENDAS.SALVAR_VENDA do Delphi: confere o
-    // disponível (arp_qtest - arp_qtest_reservada) e tira de arp_qtest e dbprod.qtest.
-    // O faturamento não mexe mais no estoque (ver src/lib/vendas/estoqueVenda.ts).
-    await baixarEstoqueVenda(client, it);
+    // RESERVA ao salvar a venda (modelo R, ver src/lib/vendas/estoqueVenda.ts): a peça
+    // continua na prateleira; sai dela na separação. Só usa peça livre da expedição quando
+    // faltar na prateleira.
+    await reservarItemVenda(client, ids.codvenda, it);
 
     const p = await client.query(
       `SELECT descr, ref, prcompra, prmedio, dolar, txdolarcompra FROM dbprod WHERE codprod = $1`,

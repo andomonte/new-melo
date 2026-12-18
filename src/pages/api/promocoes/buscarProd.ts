@@ -5,6 +5,7 @@ import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
 
 export default async function searchProductsPaginated(
   req: NextApiRequest,
@@ -48,11 +49,12 @@ export default async function searchProductsPaginated(
           p.codprod AS codprod,
           p.descr AS descr,
           p.qtest AS qtest,
-          (p.qtest - p.qtdreservada) AS qtddisponivel, -- Certifique-se que qtddisponivel está na sua interface se for usá-la
+          ${sqlDisponivel('p')} AS qtddisponivel,
           p.dolar AS dolar,
          m.descr "MARCA",
           fp."PRECOVENDA"
           FROM dbprod p
+          ${joinSaldoVenda('p')}
           JOIN DBMARCAS M ON m.codmarca=p.codmarca
           JOIN dbformacaoprvenda fp ON p.codprod = fp."CODPROD"
           WHERE fp."PRECOVENDA" > 0

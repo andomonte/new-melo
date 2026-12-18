@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
 
 export default async function Sec(
   req: NextApiRequest,
@@ -36,10 +37,11 @@ export default async function Sec(
           p.codprod,
           p.descr,
           p.qtest,
-          (p.qtest - p.qtdreservada) AS qtddisponivel,
+          ${sqlDisponivel('p')} AS qtddisponivel,
           m.descr AS "MARCA",
           fp."PRECOVENDA"
       FROM dbprod p
+      ${joinSaldoVenda('p')}
       JOIN dbmarcas m
         ON m.codmarca = p.codmarca
       JOIN dbformacaoprvenda fp

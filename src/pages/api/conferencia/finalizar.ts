@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { conferirEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 // Readonly interfaces for immutability and type safety
 interface ReadonlyFinalizarConferenciaRequest {
@@ -206,6 +207,9 @@ export default async function handler(
         code: 'CONCURRENT_MODIFICATION',
       });
     }
+
+    // Estoque (modelo R): as peças da venda na expedição ficam como conferidas.
+    await conferirEstoqueVenda(client, codVenda);
 
     // Commit da transação
     await client.query('COMMIT');

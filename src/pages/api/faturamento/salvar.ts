@@ -10,6 +10,7 @@ import { resolverCodusrDelphi, MSG_SEM_CODIGO_DELPHI } from '@/lib/usuario/codus
 import { ehFag, gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
 import { ajusteSuframa } from '@/lib/faturamento/suframa';
 import { clienteDoImposto, localEntregaDasVendas, LocalEntregaInvalido } from '@/lib/vendas/localEntrega';
+import { entregarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * Resolve a operação fiscal do faturamento a partir de Movimentação (SAIDA/ENTRADA)
@@ -632,6 +633,10 @@ export default async function handler(
         [codvenda, novoCodfat, data],
       );
 
+      // Estoque (modelo R): as peças saem da expedição. O que não passou pela separação
+      // sai da prateleira agora. Venda do modelo antigo já baixou ao ser salva.
+      await entregarEstoqueVenda(client, codvenda, novoCodfat, codusrDelphi);
+
       console.log(
         `✅ Status da venda ${codvenda} atualizado para 'F' (faturado) - Fatura: ${novoCodfat}`,
       );
@@ -672,8 +677,7 @@ export default async function handler(
         `🧾 DBPRODFAT (recalc PG ${movFat}/${opFat}): ${qtdItens} item(ns) da venda ${codvenda} na fatura ${novoCodfat}`,
       );
 
-      // ESTOQUE: o faturamento não mexe no estoque (igual ao Delphi — FATURAMENTOS não baixa).
-      // A baixa acontece ao salvar a venda (finalizarVenda → src/lib/vendas/estoqueVenda.ts).
+      // ESTOQUE: tratado acima por entregarEstoqueVenda (src/lib/vendas/estoqueVenda.ts).
     }
 
     // cfop1/cfop2 do cabeçalho = CFOPs dos itens recalculados (Delphi: CarregarTotalProd).

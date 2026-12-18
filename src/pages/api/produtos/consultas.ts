@@ -112,15 +112,22 @@ SELECT t.coddoc, ${DATA('t.data')} AS data, t.qtd, t.prunit, t.total
 /**
  * Reservas. No Delphi a grade lia pré-notas de balcão (dbprenota/dbitprenota),
  * fluxo sem uso desde 2009 e sem tabelas no PG. A reserva real hoje é a da
- * entrada aguardando alocação no armazém — mostrada por armazém.
+ * entrada aguardando alocação no armazém e, desde a migration 141, a reserva das
+ * vendas ainda não separadas e as peças na expedição — mostradas por armazém.
  */
 const SQL_RESERVAS = `
 SELECT ap.arp_arm_id AS armazem, COALESCE(a.arm_descricao, '') AS descricao,
-       COALESCE(ap.arp_qtest, 0) AS qtest, COALESCE(ap.arp_qtest_reservada, 0) AS reservada,
-       COALESCE(ap.arp_qtest, 0) - COALESCE(ap.arp_qtest_reservada, 0) AS disponivel
+       COALESCE(ap.arp_qtest, 0) AS qtest,
+       COALESCE(ap.arp_qtest_reservada, 0) + ap.arp_qtest_reserva_venda AS reservada,
+       COALESCE(ap.arp_qtest_reservada, 0) AS reservada_entrada,
+       ap.arp_qtest_reserva_venda AS reservada_venda,
+       ap.arp_qtest_expedicao AS expedicao,
+       ap.arp_qtest_livre AS expedicao_livre,
+       COALESCE(ap.arp_disponivel, 0) AS disponivel
   FROM cad_armazem_produto ap
   LEFT JOIN cad_armazem a ON a.arm_id = ap.arp_arm_id
- WHERE ap.arp_codprod = $1 AND COALESCE(ap.arp_qtest_reservada, 0) <> 0
+ WHERE ap.arp_codprod = $1
+   AND (COALESCE(ap.arp_qtest_reservada, 0) <> 0 OR ap.arp_qtest_reserva_venda <> 0 OR ap.arp_qtest_expedicao <> 0)
  ORDER BY ap.arp_arm_id`;
 
 /**

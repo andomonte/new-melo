@@ -5,13 +5,14 @@
 //    Ficam fora transferências entre filiais (operação 10) e devoluções (2, 8) e outras operações.
 //  - Comprador: da nota, dbent.codcomprador; do produto, o comprador do grupo (dbgpprod.codcomprador);
 //    do pedido, cmp_requisicao.req_codcomprador.
-//  - Estoque a custo = dbprod.qtest × dbprod.prcompra (qtest bate com a soma dos armazéns).
+//  - Estoque a custo = (prateleira dbprod.qtest + expedição) × dbprod.prcompra.
 //  - Custo das vendas (CMV) = dbitvenda.qtd × dbitvenda.prcompra (custo gravado na venda), vendas não canceladas.
 //  - Curva = dbprod.curva (a oficial, por grupo, a mesma do Delphi).
 //  - Pedido em aberto = ordem de compra com status 'A'; pendente = quantidade pedida − atendida.
 //  - Prazo de entrega = data da entrada − data da ordem de compra (dbitent.codreq = orc_id).
 import type { Pool } from 'pg';
 import { addDias, addMeses, baldes, inicioMes, rotulo } from '@/lib/dashboard/periodo';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 type Exec = Pick<Pool, 'query'>;
 const n = (v: unknown) => Number(v) || 0;
@@ -227,8 +228,9 @@ export async function estoque(ctx: CtxCompras) {
   const fv = fCompradorProduto(ctx, pv, 'p');
   const [e, v] = await Promise.all([
     ctx.pool.query(
-      `SELECT COALESCE(NULLIF(trim(p.curva), ''), '-') curva, COUNT(*) skus, SUM(p.qtest * COALESCE(p.prcompra, 0)) valor
-         FROM dbprod p WHERE p.qtest > 0 ${fe} GROUP BY 1 ORDER BY 1`,
+      `SELECT COALESCE(NULLIF(trim(p.curva), ''), '-') curva, COUNT(*) skus, SUM(${sqlEstoqueEmpresa('p')} * COALESCE(p.prcompra, 0)) valor
+         FROM dbprod p ${joinSaldoVenda('p')}
+        WHERE ${sqlEstoqueEmpresa('p')} > 0 ${fe} GROUP BY 1 ORDER BY 1`,
       pe,
     ),
     ctx.pool.query(
@@ -372,11 +374,12 @@ export async function estoqueParado(ctx: CtxCompras, dias = 180) {
   const fp = fCompradorProduto(ctx, params, 'p');
   const r = await ctx.pool.query(
     `SELECT p.codprod, trim(p.descr) descr, trim(p.ref) ref, trim(m.descr) marca, trim(p.curva) curva,
-            p.qtest, p.prcompra, (p.qtest * COALESCE(p.prcompra, 0)) valor,
+            ${sqlEstoqueEmpresa('p')} AS qtest, p.prcompra, (${sqlEstoqueEmpresa('p')} * COALESCE(p.prcompra, 0)) valor,
             to_char(p.dtvenda, 'YYYY-MM-DD') dtvenda, to_char(p.dtcompra, 'YYYY-MM-DD') dtcompra,
-            COUNT(*) OVER () total, SUM(p.qtest * COALESCE(p.prcompra, 0)) OVER () valor_total
-       FROM dbprod p LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
-      WHERE p.qtest > 0 AND (p.dtvenda IS NULL OR p.dtvenda < $1::date) ${fp}
+            COUNT(*) OVER () total, SUM(${sqlEstoqueEmpresa('p')} * COALESCE(p.prcompra, 0)) OVER () valor_total
+       FROM dbprod p ${joinSaldoVenda('p')}
+       LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
+      WHERE ${sqlEstoqueEmpresa('p')} > 0 AND (p.dtvenda IS NULL OR p.dtvenda < $1::date) ${fp}
       ORDER BY 8 DESC NULLS LAST LIMIT 10`,
     params,
   );

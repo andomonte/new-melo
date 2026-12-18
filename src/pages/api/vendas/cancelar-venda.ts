@@ -1,7 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
-import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
+import { avisoPecasLivres, cancelarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 import { devolverPromocaoDaVenda } from '@/lib/vendas/promocaoCliente';
 import { avisoSeparacaoIniciada, tirarDaFila } from '@/lib/vendas/filaPrePedido';
 
@@ -14,7 +14,9 @@ import { avisoSeparacaoIniciada, tirarDaFila } from '@/lib/vendas/filaPrePedido'
  * Regras:
  * - Só vendas com status 'N' (não faturada) ou 'B' (bloqueada)
  * - Faturadas (F) e já canceladas (C) não podem ser canceladas
- * - Devolve o estoque (arp_qtest e dbprod.qtest), baixado quando a venda foi salva
+ * - Estoque (src/lib/vendas/estoqueVenda.ts): venda do modelo R libera a reserva e deixa
+ *   livres na expedição as peças já separadas; venda antiga devolve à prateleira o que
+ *   baixou ao ser salva
  * - Muda status para 'C' (cancelada)
  * - Tira da fila de impressão o pré-pedido ainda não impresso
  * - Registra auditoria em dbanalise_liberacao
@@ -62,8 +64,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const user = usuario || 'SISTEMA';
 
-    // 2-3. Devolve o estoque que a venda baixou ao ser salva (como VENDAS.Canc_Venda).
-    const qtdItens = await devolverEstoqueDaVenda(client, codvenda);
+    // 2-3. Estoque: modelo R libera a reserva e deixa livres na expedição as peças já
+    // separadas; modelo antigo devolve o que a venda baixou ao ser salva (VENDAS.Canc_Venda).
+    const estoque = await cancelarEstoqueVenda(client, codvenda);
+    const qtdItens = estoque.itens;
     await devolverPromocaoDaVenda(client, codvenda);
     await tirarDaFila(client, codvenda);
 
@@ -92,8 +96,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     return res.status(200).json({
       ok: true,
-      message: `Venda ${codvenda} cancelada. Estoque devolvido (${qtdItens} itens).`,
-      aviso: avisoSeparacaoIniciada(statuspedido),
+      message: estoque.livres > 0
+        ? `Venda ${codvenda} cancelada. As peças separadas aguardam a devolução à prateleira.`
+        : `Venda ${codvenda} cancelada. Estoque devolvido (${qtdItens} itens).`,
+      aviso: avisoPecasLivres(estoque.livres) ?? avisoSeparacaoIniciada(statuspedido),
     });
   } catch (error: any) {
     await client.query('ROLLBACK');

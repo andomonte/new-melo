@@ -119,6 +119,7 @@ const NovaCompra = lazy(() => import('@/components/corpo/comprador/novaCompra'))
 const DashBoardCompras = lazy(() => import('@/components/corpo/comprador/DashBoard'));
 const ReposicaoEstoque = lazy(() => import('@/components/corpo/comprador/Reposicao'));
 const TransferenciaReferencia = lazy(() => import('@/components/corpo/estoque/TransferenciaReferencia'));
+const DevolucaoEstacao = lazy(() => import('@/pages/devolucao-estacao'));
 const VendaBalcao = lazy(() => import('@/components/corpo/vendas/vendaBalcao'));
 const PortalPedidos = lazy(() => import('@/components/corpo/portalClientes/Pedidos'));
 const PortalAcessos = lazy(() => import('@/components/corpo/portalClientes/Acessos'));
@@ -614,6 +615,8 @@ export const menus = [
               { name: 'Separação', href: '/vendas/separacao', corpo: SeparacaoPage, linkFilial: '/separacao-estacao' },
               { name: 'Conferência', href: '/vendas/conferencia', corpo: ConferenciaPage, linkFilial: '/conferencia-estacao' },
               { name: 'Pedidos Conferidos', href: '/vendas/conferidos', corpo: TelaFinalizarPage },
+              // Peças separadas de venda cancelada/reduzida ou de nota cancelada: voltam ao armazém.
+              { name: 'Devolver à Prateleira', href: '/estoque/devolver-prateleira', corpo: DevolucaoEstacao, linkFilial: '/devolucao-estacao' },
               { name: 'Tela TV', href: '/vendas/operacional/tv', corpo: TelaTVPage, linkFilial: '/tv' },
             ],
           },

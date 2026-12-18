@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { conferirEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * Estação de Conferência — finalizar conferência.
@@ -35,6 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const func = { matricula: auth.matricula, nome: auth.nome };
 
+    await client.query('BEGIN');
     const upd = await client.query(
       `UPDATE dbvenda
           SET statuspedido='5', finalizadopedido=NOW(), dtupdate=NOW()
@@ -44,6 +46,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
 
     if (upd.rowCount === 0) {
+      await client.query('ROLLBACK');
       const chk = await client.query(
         `SELECT statuspedido, conferente FROM dbvenda WHERE codvenda=$1 LIMIT 1`,
         [codvenda],
@@ -54,6 +57,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (row.conferente !== func.matricula) return res.status(403).json({ error: 'Apenas o conferente que iniciou pode finalizar este pedido.', code: 'NAO_E_DONO' });
       return res.status(409).json({ error: 'Não foi possível finalizar.', code: 'CONCORRENCIA' });
     }
+
+    // Estoque (modelo R): as peças da venda na expedição ficam como conferidas.
+    await conferirEstoqueVenda(client, codvenda);
+    await client.query('COMMIT');
 
     return res.status(200).json({
       message: 'Conferência finalizada com sucesso',
@@ -66,6 +73,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       },
     });
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
     console.error('Erro em conferencia/estacao/finalizar:', error);
     return res.status(500).json({ error: 'Erro interno do servidor', code: 'INTERNAL_ERROR' });
   } finally {

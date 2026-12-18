@@ -111,7 +111,8 @@ export default async function handler(
       const estoqueResult = await client.query(`
         SELECT
           COALESCE(arp_qtest, 0) as estoque_total,
-          COALESCE(arp_qtest_reservada, 0) as estoque_reservado
+          -- reservado = entrada não confirmada + vendas ainda não separadas (modelo R)
+          COALESCE(arp_qtest_reservada, 0) + COALESCE(arp_qtest_reserva_venda, 0) as estoque_reservado
         FROM cad_armazem_produto
         WHERE arp_arm_id = $1 AND arp_codprod = $2
         FOR UPDATE

@@ -25,7 +25,8 @@ const baseQuery = `
         SELECT
           btrim(arp_codprod) AS codprod_txt,
           SUM(arp_qtest)            AS qtest,
-          SUM(arp_qtest_reservada)  AS qtdreservada
+          -- não disponível para vender: entrada não confirmada + reserva das vendas − livres
+          SUM(COALESCE(arp_qtest,0) - COALESCE(arp_disponivel,0)) AS qtdreservada
         FROM cad_armazem_produto
         WHERE COALESCE(arp_bloqueado,'N') <> 'S'
           AND arp_arm_id = $3

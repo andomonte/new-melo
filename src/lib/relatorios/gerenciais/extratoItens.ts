@@ -137,11 +137,11 @@ export const relatorio: Relatorio = {
     let estArm = '';
     if (arm != null) {
       const a = (await db.query(
-        `SELECT ap.arp_qtest, ap.arp_qtest_reservada,
+        `SELECT ap.arp_qtest, ap.arp_qtest_reservada, ap.arp_qtest_reserva_venda, ap.arp_qtest_expedicao,
                 (SELECT string_agg(l.apl_descricao, ', ') FROM cad_armazem_produto_locacao l WHERE l.apl_arm_id = ap.arp_arm_id AND l.apl_codprod = ap.arp_codprod) AS locacao
            FROM cad_armazem_produto ap WHERE ap.arp_arm_id = $1 AND ap.arp_codprod = $2`, [arm, prod.codprod])).rows[0];
       estArm = a
-        ? ` · Armazém ${arm} ${armDescr}: estoque ${qtd(Number(a.arp_qtest))}, reservado ${qtd(Number(a.arp_qtest_reservada))}${a.locacao ? `, locação ${a.locacao}` : ''}`
+        ? ` · Armazém ${arm} ${armDescr}: estoque ${qtd(Number(a.arp_qtest))}, reservado ${qtd(Number(a.arp_qtest_reservada) + Number(a.arp_qtest_reserva_venda))}${Number(a.arp_qtest_expedicao) ? `, na expedição ${qtd(Number(a.arp_qtest_expedicao))}` : ''}${a.locacao ? `, locação ${a.locacao}` : ''}`
         : ` · Armazém ${arm} ${armDescr}: sem estoque cadastrado`;
     }
     const resumo = [

@@ -1,5 +1,6 @@
 import { RelatorioValidacaoError, type Relatorio } from '../tipos';
 import { condPeriodo, exigirPeriodo, fmtNum, numeros } from './_utilC';
+import { joinSaldoVenda, sqlDisponivel, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Extrato de Item de Nota Fiscal (Delphi: FrmRelatorioNotaFiscal, aba
@@ -33,9 +34,11 @@ export const relatorio: Relatorio = {
     const codprod = String(p.produto || '').trim();
     if (!codprod) throw new RelatorioValidacaoError('Informe o produto.');
     const prod = (await db.query(
-      `SELECT ref, descr, COALESCE(qtest, 0) AS qtest, COALESCE(qtest_filial, 0) AS qtest_filial,
-              COALESCE(qtdreservada, 0) AS qtdreservada
-         FROM dbprod WHERE codprod = $1`, [codprod])).rows[0];
+      `SELECT pd.ref, pd.descr, COALESCE(pd.qtest_filial, 0) AS qtest_filial,
+              ${sqlEstoqueEmpresa('pd')} AS fisico, ${sqlDisponivel('pd')} AS disponivel
+         FROM dbprod pd
+         ${joinSaldoVenda('pd')}
+        WHERE pd.codprod = $1`, [codprod])).rows[0];
     if (!prod) throw new RelatorioValidacaoError('Produto não encontrado.');
 
     const params: any[] = [codprod];
@@ -68,13 +71,12 @@ export const relatorio: Relatorio = {
     const qSai = sai.reduce((s, r) => s + r.quantidade, 0);
     const vSai = sai.reduce((s, r) => s + r.total, 0);
     const medio = qSai ? vSai / qSai : 0;
-    const qtest = Number(prod.qtest);
     return {
       linhas: rows,
       resumo: [
         `${prod.ref || ''} — ${prod.descr || ''}`,
         `(E) Entradas: ${fmtNum(ent)} · (S) Saídas: ${fmtNum(qSai)} · Saldo do movimento: ${fmtNum(ent - qSai)} · Preço médio de venda: R$ ${fmtNum(medio, 2)}`,
-        `Estoque físico: ${fmtNum(qtest + Number(prod.qtest_filial))} · Disponível: ${fmtNum(qtest - Number(prod.qtdreservada))}`,
+        `Estoque físico: ${fmtNum(Number(prod.fisico) + Number(prod.qtest_filial))} · Disponível: ${fmtNum(Number(prod.disponivel))}`,
       ],
     };
   },

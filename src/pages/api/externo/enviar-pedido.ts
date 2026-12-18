@@ -45,7 +45,7 @@ async function analisarFaltas(pool: Pool, payload: any) {
   const cods = itens.map((i) => String(i.codprod));
   const r = await pool.query(
     `SELECT p.codprod, btrim(COALESCE(p.codgpe,'')) AS codgpe,
-            COALESCE((SELECT SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0))
+            COALESCE((SELECT SUM(COALESCE(arp_disponivel, 0))
                         FROM cad_armazem_produto
                        WHERE arp_arm_id = $2 AND arp_codprod = p.codprod AND COALESCE(arp_bloqueado,'N') <> 'S'), 0) AS disp
        FROM dbprod p WHERE p.codprod = ANY($1::text[])`,

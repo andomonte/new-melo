@@ -32,7 +32,7 @@ const LIMITE_MAX = 5000;
  */
 const SQL_SEM_ESTOQUE_BASE = `
   WITH d AS (
-    SELECT arp_codprod AS codprod, SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) AS disp
+    SELECT arp_codprod AS codprod, SUM(COALESCE(arp_disponivel, 0)) AS disp
       FROM cad_armazem_produto
      WHERE arp_arm_id = $1 AND COALESCE(arp_bloqueado,'N') <> 'S'
      GROUP BY arp_codprod),
@@ -113,7 +113,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
              SELECT arp_codprod FROM cad_armazem_produto
               WHERE arp_arm_id = $1 AND COALESCE(arp_bloqueado,'N') <> 'S'
               GROUP BY arp_codprod
-             HAVING SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) >= $2) x`,
+             HAVING SUM(COALESCE(arp_disponivel, 0)) >= $2) x`,
           [arm, min],
         ),
         client.query(`SELECT COUNT(*)::int AS n FROM dbclien`),
@@ -139,12 +139,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const r = await client.query(
         `WITH d AS (
            SELECT arp_codprod AS codprod,
-                  SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) AS disp
+                  SUM(COALESCE(arp_disponivel, 0)) AS disp
              FROM cad_armazem_produto
             WHERE arp_arm_id = $1 AND COALESCE(arp_bloqueado,'N') <> 'S'
               AND arp_codprod > $3
             GROUP BY arp_codprod
-           HAVING SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) >= $2
+           HAVING SUM(COALESCE(arp_disponivel, 0)) >= $2
             ORDER BY arp_codprod
             LIMIT $4)
          SELECT p.codprod, p.ref, p.aplic_extendida AS descr, m.descr AS marca, p.codgpe,
@@ -169,7 +169,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
            SELECT arp_codprod AS codprod FROM cad_armazem_produto
             WHERE arp_arm_id = $1 AND COALESCE(arp_bloqueado,'N') <> 'S' AND arp_codprod > $3
             GROUP BY arp_codprod
-           HAVING SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) >= $2
+           HAVING SUM(COALESCE(arp_disponivel, 0)) >= $2
             ORDER BY arp_codprod LIMIT $4) x`,
         [arm, min, apos, limite],
       );

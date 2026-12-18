@@ -62,7 +62,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
          COALESCE(m.descr,'') as marca_nome,
          p.multiplo,
          COALESCE(p.unimed,'UN') as unimed,
-         COALESCE(ap.arp_qtest,0) - COALESCE(ap.arp_qtest_reservada,0) as qtde_disponivel,
+         COALESCE(ap.arp_disponivel, 0) as qtde_disponivel,
          COALESCE(loc.locacoes,'') as locacoes,
          (SELECT l2.apl_id FROM db_manaus.cad_armazem_produto_locacao l2
             WHERE l2.apl_arm_id = $1 AND l2.apl_codprod = p.codprod

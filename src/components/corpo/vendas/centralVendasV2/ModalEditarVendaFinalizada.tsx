@@ -7,6 +7,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 import { AuthContext } from '@/contexts/authContexts';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, ModuleRegistry, themeQuartz } from 'ag-grid-community';
@@ -268,6 +269,7 @@ const ModalEditarVendaFinalizada: React.FC<ModalEditarVendaFinalizadaProps> = ({
       }
 
       toast({ title: 'Venda editada com sucesso', description: `Novo total: ${formatCurrency(data.total)}` });
+      if (data.aviso) mostrarAlerta({ titulo: 'Avise o armazém', mensagem: data.aviso, tipo: 'warning' });
       onSalvar();
     } catch (err: any) {
       toast({ title: 'Erro ao salvar', description: err.message, variant: 'destructive' });

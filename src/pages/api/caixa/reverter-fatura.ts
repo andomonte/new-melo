@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { desfazerEntregaEstoque } from '@/lib/vendas/estoqueVenda';
 
 /**
  * POST /api/caixa/reverter-fatura   { codfat }
@@ -43,8 +44,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
     const vendas: string[] = vendasR.rows.map((r) => r.codvenda);
 
-    // 1) estoque: nada a desfazer — o faturamento não baixa estoque (a baixa é feita
-    //    quando a venda é salva, e a venda volta para pré-venda valendo).
+    // 1) estoque: modelo R — as peças entregues por esta fatura voltam para a expedição presas
+    //    à venda (que volta a valer). Modelo antigo: nada a desfazer (baixou ao ser salva).
+    await desfazerEntregaEstoque(client, String(codfat), 'VENDA');
 
     // 2) cobrança: parcelas + títulos
     if (vendas.length > 0) {

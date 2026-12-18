@@ -115,7 +115,7 @@ export default async function handle(
                      pi.origem,
                      dm.descr                                      AS marca,
                      COALESCE((
-                       SELECT SUM(cap.arp_qtest)
+                       SELECT SUM(COALESCE(cap.arp_disponivel, 0))
                        FROM cad_armazem_produto cap
                        WHERE cap.arp_codprod = pi.codprod
                          AND COALESCE(cap.arp_bloqueado, 'N') <> 'S'

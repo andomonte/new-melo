@@ -120,7 +120,9 @@ function sql(m: Montagem, p: ParamsBuscaProduto) {
     cap AS (
       SELECT arp_codprod AS codprod,
              SUM(arp_qtest) AS qtest,
-             SUM(arp_qtest_reservada) AS qtdreservada
+             -- tudo o que não está disponível para vender: entrada não confirmada + reserva
+             -- das vendas − livres da expedição (modelo R, migration 141)
+             SUM(COALESCE(arp_qtest, 0) - COALESCE(arp_disponivel, 0)) AS qtdreservada
         FROM cad_armazem_produto
        WHERE arp_arm_id = ${arm}
          AND COALESCE(arp_bloqueado, 'N') <> 'S'

@@ -108,7 +108,7 @@ export async function baixarEstoque(
 ): Promise<void> {
   for (const item of itens) {
     const { rows } = await client.query(
-      `SELECT COALESCE(cap.arp_qtest, 0) - COALESCE(cap.arp_qtest_reservada, 0) AS disponivel
+      `SELECT COALESCE(cap.arp_qtest, 0) - COALESCE(cap.arp_qtest_reservada, 0) - COALESCE(cap.arp_qtest_reserva_venda, 0) AS disponivel
        FROM cad_armazem_produto cap
        WHERE cap.arp_codprod = $1 AND cap.arp_arm_id = $2
        FOR UPDATE`,

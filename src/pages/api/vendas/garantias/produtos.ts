@@ -77,7 +77,7 @@ export default async function handle(
               a.arm_descricao,
               COALESCE(arp.arp_qtest, 0) AS qtest,
               COALESCE(arp.arp_qtest_reservada, 0) AS reservada,
-              COALESCE(arp.arp_qtest, 0) - COALESCE(arp.arp_qtest_reservada, 0)
+              COALESCE(arp.arp_qtest, 0) - COALESCE(arp.arp_qtest_reservada, 0) - COALESCE(arp.arp_qtest_reserva_venda, 0)
                 AS disponivel
        FROM cad_armazem_produto arp
        INNER JOIN cad_armazem a ON a.arm_id = arp.arp_arm_id

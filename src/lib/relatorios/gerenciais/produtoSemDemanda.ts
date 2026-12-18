@@ -1,5 +1,6 @@
 import type { Relatorio } from '../tipos';
 import { avisoLacunaVendas, diaIso, numerar, periodo } from './_utilA';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Produto sem Demanda (Delphi: FrmRelatorioGeral / TabProdSemDemanda /
@@ -33,7 +34,7 @@ export const relatorio: Relatorio = {
   ],
   async executar(db, p) {
     const params: any[] = [p.de, p.ate];
-    const onde = [`COALESCE(pd.qtest, 0) > 0`, `COALESCE(pd.excluido, 0) <> 1`];
+    const onde = [`${sqlEstoqueEmpresa('pd')} > 0`, `COALESCE(pd.excluido, 0) <> 1`];
     if (p.marcas) { params.push(p.marcas); onde.push(`pd.codmarca = ANY($${params.length})`); }
     if (p.grupos) { params.push(p.grupos); onde.push(`pd.codgpp = ANY($${params.length})`); }
     const rows = (await db.query(
@@ -43,13 +44,14 @@ export const relatorio: Relatorio = {
           WHERE e.status = 'F' AND ${periodo('e.dtent', 1, 2)}
           GROUP BY ie.codprod
        )
-       SELECT g.descr AS grupo, m.descr AS marca, pd.codprod, pd.ref, pd.descr, pd.qtest,
+       SELECT g.descr AS grupo, m.descr AS marca, pd.codprod, pd.ref, pd.descr, ${sqlEstoqueEmpresa('pd')} AS qtest,
               ent.qtd_entrada, ${diaIso('ent.ult_entrada')} AS ult_entrada,
               round(COALESCE(pd.prcompra, 0)::numeric, 2) AS prcompra,
               round(COALESCE(pd.prcustoatual, 0)::numeric, 2) AS prcustoatual,
-              round((COALESCE(pd.qtest, 0) * COALESCE(pd.prcompra, 0))::numeric, 2) AS valor_estoque
+              round((${sqlEstoqueEmpresa('pd')} * COALESCE(pd.prcompra, 0))::numeric, 2) AS valor_estoque
          FROM ent
          JOIN dbprod pd ON pd.codprod = ent.codprod
+         ${joinSaldoVenda('pd')}
          LEFT JOIN dbmarcas m ON m.codmarca = pd.codmarca
          LEFT JOIN dbgpprod g ON g.codgpp = pd.codgpp
         WHERE ${onde.join(' AND ')}

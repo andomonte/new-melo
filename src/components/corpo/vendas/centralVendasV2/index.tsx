@@ -2188,7 +2188,7 @@ const VendasPage = () => {
                     const data = await resp.json();
                     if (!resp.ok) throw new Error(data.error || 'Erro ao cancelar');
                     toast({ title: 'Venda cancelada', description: data.message });
-                    if (data.aviso) mostrarAlerta({ titulo: 'Peças precisam voltar à prateleira', mensagem: data.aviso, tipo: 'warning' });
+                    if (data.aviso) mostrarAlerta({ titulo: 'Avise o armazém', mensagem: data.aviso, tipo: 'warning' });
                     setConfirmCancelar(false);
                     setCodvendaCancelar('');
                     refreshVendas();

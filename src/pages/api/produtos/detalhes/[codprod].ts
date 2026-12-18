@@ -5,6 +5,7 @@ import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
 
 export default async function getProdutoEnriquecido(
   req: NextApiRequest,
@@ -44,7 +45,7 @@ export default async function getProdutoEnriquecido(
           p.descr AS descr,
           p.ref AS ref,
           p.qtest AS qtest,
-          (p.qtest - p.qtdreservada) AS qtddisponivel,
+          ${sqlDisponivel('p')} AS qtddisponivel,
           p.dolar AS dolar,
           m.descr AS codmarca,
           fp."PRECOVENDA" AS prvenda,
@@ -55,6 +56,7 @@ export default async function getProdutoEnriquecido(
           CASE WHEN $2::text IS NOT NULL THEN fp."PRECOVENDA" ELSE fp."PRECOVENDA" END
             AS precoFinalCalculado
       FROM dbprod p
+      ${joinSaldoVenda('p')}
       LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca -- marca do cadastro (cmp_produto: foto antiga do Oracle, sem os produtos novos)
       JOIN dbformacaoprvenda fp ON p.codprod = fp."CODPROD"
       WHERE p.codprod = $1 AND fp."PRECOVENDA" > 0 AND fp."TIPOPRECO" = $3; -- Certifique-se de que o tipo de preço seja aplicável

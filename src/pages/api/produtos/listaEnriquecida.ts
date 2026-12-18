@@ -5,6 +5,7 @@ import { parseCookies } from 'nookies';
 import { PoolClient } from 'pg';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { joinSaldoVenda, sqlDisponivel } from '@/lib/estoque/saldoVenda';
 
 // Mapeamento das colunas do frontend para as colunas SQL para o produto
 const filtroParaColunaSQL: Record<string, string> = {
@@ -13,7 +14,7 @@ const filtroParaColunaSQL: Record<string, string> = {
   codprod: 'p.codprod',
   descr: 'p.descr',
   qtest: 'p.qtest',
-  qtddisponivel: '(p.qtest - p.qtdreservada)',
+  qtddisponivel: sqlDisponivel('p'),
   dolar: 'p.dolar',
   codmarca: 'cp_filtered."MARCA"', // Referencia o alias da CTE
   prvenda: 'fp_filtered.prvenda', // Referencia o alias da CTE
@@ -254,13 +255,14 @@ export default async function listaProdutosEnriquecida(
           p.codprod AS codprod,
           COALESCE(p.aplic_extendida, p.descr) AS descr,
           p.qtest AS qtest,
-          (p.qtest - p.qtdreservada) AS qtddisponivel,
+          ${sqlDisponivel('p')} AS qtddisponivel,
           p.dolar AS dolar,
           COALESCE(p.prcompra, 0) AS prcompra,
           COALESCE(p.prcustoatual, 0) AS prcustoatual,
           cp_filtered."MARCA" AS codmarca,
           fp_filtered.prvenda AS prvenda
       FROM dbprod p
+      ${joinSaldoVenda('p')}
       -- Marca do cadastro atual (dbprod.codmarca). A cmp_produto era uma foto do
       -- Oracle com carga em dobro e sem ~55 mil produtos novos.
       LEFT JOIN (
@@ -296,6 +298,7 @@ export default async function listaProdutosEnriquecida(
     const countQuerySql = `
       SELECT COUNT(*)
       FROM dbprod p
+      ${joinSaldoVenda('p')}
       -- Marca do cadastro atual (dbprod.codmarca). A cmp_produto era uma foto do
       -- Oracle com carga em dobro e sem ~55 mil produtos novos.
       LEFT JOIN (

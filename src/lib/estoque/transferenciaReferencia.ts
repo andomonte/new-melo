@@ -61,7 +61,7 @@ export async function dadosProdutoTransf(db: Db, codprod: string, armId: number)
   const r = (await db.query(
     `SELECT p.codprod, p.ref, p.descr, COALESCE(m.descr,'') AS marca, COALESCE(p.prcompra,0) AS prcompra,
             COALESCE(p.sit,'') AS sit, a.arm_id, a.arm_descricao,
-            COALESCE(ap.arp_qtest,0) - COALESCE(ap.arp_qtest_reservada,0) AS disponivel
+            COALESCE(ap.arp_qtest, 0) - COALESCE(ap.arp_qtest_reservada, 0) - COALESCE(ap.arp_qtest_reserva_venda, 0) AS disponivel
        FROM dbprod p
        LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
        LEFT JOIN cad_armazem a ON a.arm_id = $2
@@ -205,7 +205,8 @@ export async function iniciarTransferencia(db: Db, p: ParamsTransf): Promise<num
   if (!arm) throw new Error(`Armazém ${p.armId} não encontrado.`);
 
   const ap = (await db.query(
-    `SELECT COALESCE(arp_qtest,0) AS qtest, COALESCE(arp_qtest_reservada,0) AS reservada
+    `SELECT COALESCE(arp_qtest,0) AS qtest,
+            COALESCE(arp_qtest_reservada,0) + COALESCE(arp_qtest_reserva_venda,0) AS reservada
        FROM cad_armazem_produto WHERE arp_codprod = $1 AND arp_arm_id = $2 FOR UPDATE`,
     [orig.codprod, p.armId],
   )).rows[0];
@@ -423,7 +424,7 @@ async function estornarFaturamento(db: Db, t: any) {
 async function estornarEntrada(db: Db, t: any) {
   const qtd = Number(t.qtd);
   const ap = (await db.query(
-    `SELECT COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0) AS livre
+    `SELECT COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) - COALESCE(arp_qtest_reserva_venda, 0) AS livre
        FROM cad_armazem_produto WHERE arp_codprod = $1 AND arp_arm_id = $2 FOR UPDATE`,
     [t.codprod_destino, t.arm_id],
   )).rows[0];
@@ -444,7 +445,7 @@ async function estornarEntrada(db: Db, t: any) {
 export async function conferirSaldoParaDesfazer(db: Db, t: any) {
   if (t.status !== 'CONCLUIDA') return;
   const livre = Number((await db.query(
-    `SELECT COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0) AS livre
+    `SELECT COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) - COALESCE(arp_qtest_reserva_venda, 0) AS livre
        FROM cad_armazem_produto WHERE arp_codprod = $1 AND arp_arm_id = $2`,
     [t.codprod_destino, t.arm_id],
   )).rows[0]?.livre ?? 0);

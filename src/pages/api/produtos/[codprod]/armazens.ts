@@ -91,7 +91,7 @@ export default async function handler(
         ap.arp_qtest,
         COALESCE(ap.arp_qtest_reservada, 0) as arp_qtest_reservada,
         ap.arp_bloqueado,
-        (ap.arp_qtest - COALESCE(ap.arp_qtest_reservada, 0)) as estoque_disponivel,
+        COALESCE(ap.arp_disponivel, 0) as estoque_disponivel,
         CASE
           WHEN ap.arp_qtest > 0 THEN
             ROUND((COALESCE(ap.arp_qtest_reservada, 0) * 100.0 / ap.arp_qtest), 2)

@@ -3,7 +3,7 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { infoNacionalizacaoDaFatura } from '@/lib/importacao/travaCancelamentoNacionalizacao';
 
 import { semAcao } from '@/lib/acessos/exigirAcao';
-import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
+import { desfazerEntregaEstoque, devolverEstoqueDaVenda, vendaNoModeloReserva } from '@/lib/vendas/estoqueVenda';
 /**
  * POST /api/faturamento/cancelar-fatura
  * Body: { codfat, motivo, cancelarVendas: boolean, usuario }
@@ -100,6 +100,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       );
 
       // 3. Vendas.
+      let pecasLivres = 0;
       if (nacionalizacao) {
         // Nacionalização: sem devolução de estoque (nada foi baixado); só cancela a
         // venda, para ela não ficar "Liberada" e ser faturada como venda nacional.
@@ -110,10 +111,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           );
         }
       } else if (cancelarVendas) {
+        // Modelo R: as peças entregues por esta fatura ficam livres na expedição (a peça ainda
+        // está na loja). Peça já entregue ao cliente volta pela devolução de venda.
+        pecasLivres = await desfazerEntregaEstoque(client, String(codfat), 'LIVRE');
         for (const cv of codVendas) {
-          // Devolve o estoque de cada item (a venda baixou ao ser salva; cancelando a
-          // venda junto, as quantidades voltam — como VENDAS.Canc_Venda).
-          await devolverEstoqueDaVenda(client, cv);
+          // Modelo antigo: devolve o estoque de cada item (a venda baixou ao ser salva;
+          // cancelando a venda junto, as quantidades voltam — como VENDAS.Canc_Venda).
+          if (!(await vendaNoModeloReserva(client, cv))) await devolverEstoqueDaVenda(client, cv);
           // Cancela a venda.
           await client.query(
             `UPDATE dbvenda SET cancel = 'S' WHERE codvenda = $1`,
@@ -137,6 +141,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `UPDATE dbvenda SET status = 'L' WHERE codvenda = ANY($1)`,
           [codVendas],
         );
+        // Modelo R: as peças voltam para a expedição presas à venda, para refaturar.
+        await desfazerEntregaEstoque(client, String(codfat), 'VENDA');
       }
 
       // 3b. Desativa o vínculo venda↔fatura. Sem isto, a trava anti-duplicata do
@@ -165,6 +171,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         vendasCanceladas: cancelarVendas ? codVendas.length : 0,
         vendasLiberadas: cancelarVendas ? 0 : codVendas.length,
         vendas: codVendas,
+        pecasLivres,
+        aviso: pecasLivres > 0
+          ? `${pecasLivres} peça(s) ficaram livres na expedição. Leve-as para a área de livres; elas voltam à prateleira pela tela Devolver à prateleira.`
+          : null,
       });
     } catch (e) {
       await client.query('ROLLBACK');

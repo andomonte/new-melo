@@ -4,7 +4,7 @@ import { parseCookies } from 'nookies';
 import { historicoDescontos } from '@/lib/vendas/historicoDescontos';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao } from '@/lib/permissoes';
-import { devolverEstoqueDaVenda } from '@/lib/vendas/estoqueVenda';
+import { cancelarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 import { devolverPromocaoDaVenda } from '@/lib/vendas/promocaoCliente';
 import { avisoSeparacaoIniciada, enfileirarPrePedido, tirarDaFila } from '@/lib/vendas/filaPrePedido';
 
@@ -163,8 +163,8 @@ export default async function handler(
         // Só agora o pré-pedido vai para a impressão
         await enfileirarPrePedido(client, codvenda, usuario);
       } else if (resultado === 'NAO_AUTORIZADA') {
-        // Cancelar venda e devolver o estoque (baixado quando a venda foi salva)
-        await devolverEstoqueDaVenda(client, codvenda);
+        // Cancelar venda: libera a reserva (modelo R) ou devolve o que foi baixado (antigo)
+        await cancelarEstoqueVenda(client, codvenda);
         await devolverPromocaoDaVenda(client, codvenda);
         await tirarDaFila(client, codvenda);
         await client.query(

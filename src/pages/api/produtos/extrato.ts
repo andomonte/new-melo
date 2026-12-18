@@ -108,7 +108,7 @@ SELECT to_char(m.data, 'YYYY-MM-DD')               AS data,
 
 const SQL_ESTOQUE = `
 SELECT COALESCE(arp_qtest, 0) AS fisico,
-       COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0) AS disponivel
+       COALESCE(arp_disponivel, 0) AS disponivel
   FROM cad_armazem_produto
  WHERE arp_codprod = $1 AND arp_arm_id = $2::int`;
 

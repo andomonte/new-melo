@@ -103,7 +103,7 @@ export default async function handler(
 
     // 3. Verificar estoque disponível no armazém de origem
     const estoqueOrigemResult = await client.query(`
-      SELECT arp_qtest, arp_qtest_reservada, arp_bloqueado
+      SELECT arp_qtest, arp_qtest_reservada, arp_qtest_reserva_venda, arp_bloqueado
       FROM cad_armazem_produto
       WHERE arp_arm_id = $1 AND arp_codprod = $2
     `, [armazem_origem, codigo_produto]);
@@ -113,7 +113,10 @@ export default async function handler(
     }
 
     const estoqueOrigem = estoqueOrigemResult.rows[0];
-    const estoqueDisponivel = estoqueOrigem.arp_qtest - (estoqueOrigem.arp_qtest_reservada || 0);
+    // Livre na prateleira: tira a entrada não confirmada e a reserva das vendas (modelo R)
+    const estoqueDisponivel = Number(estoqueOrigem.arp_qtest || 0)
+      - Number(estoqueOrigem.arp_qtest_reservada || 0)
+      - Number(estoqueOrigem.arp_qtest_reserva_venda || 0);
 
     if (estoqueOrigem.arp_bloqueado === 'S') {
       throw new Error(`Produto ${codigo_produto} está bloqueado no armazém ${armazemOrigemInfo?.arm_descricao}`);

@@ -294,7 +294,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** Redirecionamento para login */
   useEffect(() => {
     // Rotas que não precisam de autenticação (login próprio do módulo)
-    const rotasPublicas = ['/separacao', '/separacao-estacao', '/separacao-estacao/[codigo]', '/conferencia', '/conferencia-estacao', '/conferencia-estacao/[codigo]', '/tv', '/tv/[codigo]', '/operacional/tv', '/entrada/recebimento', '/entrada/recebimento/[codigo]', '/alocacao', '/alocacao/[codigo]', '/externo', '/externo/[codigo]'];
+    const rotasPublicas = ['/separacao', '/separacao-estacao', '/separacao-estacao/[codigo]', '/conferencia', '/conferencia-estacao', '/conferencia-estacao/[codigo]', '/devolucao-estacao', '/devolucao-estacao/[codigo]', '/tv', '/tv/[codigo]', '/operacional/tv', '/entrada/recebimento', '/entrada/recebimento/[codigo]', '/alocacao', '/alocacao/[codigo]', '/externo', '/externo/[codigo]'];
     // /prototipo/*: telas de validação com dados simulados (não acessam API).
     const isRotaPublica =
       rotasPublicas.includes(router.pathname) ||

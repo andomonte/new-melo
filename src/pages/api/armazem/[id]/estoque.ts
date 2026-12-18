@@ -107,9 +107,9 @@ export default async function handler(
         ap.arp_qtest,
         ap.arp_qtest_reservada,
         ap.arp_bloqueado,
-        (ap.arp_qtest - COALESCE(ap.arp_qtest_reservada, 0)) as estoque_disponivel,
+        COALESCE(ap.arp_disponivel, 0) as estoque_disponivel,
         p.prvenda as valor_unitario,
-        ((ap.arp_qtest - COALESCE(ap.arp_qtest_reservada, 0)) * COALESCE(p.prvenda, 0)) as valor_total_estoque
+        (COALESCE(ap.arp_disponivel, 0) * COALESCE(p.prvenda, 0)) as valor_total_estoque
       FROM cad_armazem_produto ap
       INNER JOIN dbprod p ON ap.arp_codprod = p.codprod
       WHERE ${whereClause}
@@ -134,7 +134,7 @@ export default async function handler(
       SELECT
         COUNT(*) as total_produtos,
         COUNT(*) FILTER (WHERE ap.arp_qtest > 0) as total_com_estoque,
-        SUM((ap.arp_qtest - COALESCE(ap.arp_qtest_reservada, 0)) * COALESCE(p.prvenda, 0)) as valor_total_armazem
+        SUM(COALESCE(ap.arp_disponivel, 0) * COALESCE(p.prvenda, 0)) as valor_total_armazem
       FROM cad_armazem_produto ap
       INNER JOIN dbprod p ON ap.arp_codprod = p.codprod
       WHERE ap.arp_arm_id = $1

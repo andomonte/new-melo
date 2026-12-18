@@ -1,5 +1,6 @@
 import { RelatorioValidacaoError, type ColunaDef, type Relatorio } from '../tipos';
 import { numeros } from './_utilD';
+import { joinSaldoVenda, sqlEstoqueEmpresa } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Acompanhamento SACHS (Delphi: FrmAcompanhamentoSACHS, sem fonte do form;
@@ -87,16 +88,18 @@ export const relatorio: Relatorio = {
              ${base}
             GROUP BY 1 ORDER BY 1`;
     } else if (tipo === 'E') {
-      sql = `SELECT to_char(current_date, 'YYYYMMDD') AS data_estoque, ${filial} AS filial, trim(pd.ref) AS referencia, sum(COALESCE(pd.qtest, 0)) AS qtd
+      sql = `SELECT to_char(current_date, 'YYYYMMDD') AS data_estoque, ${filial} AS filial, trim(pd.ref) AS referencia, sum(${sqlEstoqueEmpresa('pd')}) AS qtd
                FROM dbprod pd
+               ${joinSaldoVenda('pd')}
               WHERE ${marca}
               GROUP BY trim(pd.ref)
-             ${p.esconder_zerados ? 'HAVING sum(COALESCE(pd.qtest, 0)) <> 0' : ''}
+             ${p.esconder_zerados ? `HAVING sum(${sqlEstoqueEmpresa('pd')}) <> 0` : ''}
               ORDER BY 3`;
     } else {
       sql = `SELECT to_char(current_date, 'YYYY,MM') AS mes, ${filial} AS filial,
-                    round(COALESCE(sum(COALESCE(pd.qtest, 0) * COALESCE(pd.prcompra, 0)), 0)::numeric, 2) AS valor
+                    round(COALESCE(sum(${sqlEstoqueEmpresa('pd')} * COALESCE(pd.prcompra, 0)), 0)::numeric, 2) AS valor
                FROM dbprod pd
+               ${joinSaldoVenda('pd')}
               WHERE ${marca}`;
     }
     const rows = (await db.query(sql, params)).rows;

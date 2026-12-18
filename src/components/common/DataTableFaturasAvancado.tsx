@@ -33,6 +33,7 @@ import ModalBoletos from './ModalBoletos';
 import ModalEnviarEmail from '../corpo/faturamento/ConsultaFatura/ModalEnviarEmail';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import { usePode } from '@/hooks/usePode';
+import { mostrarAlerta } from '@/components/common/AlertaCentralGlobal';
 
 // Formata valor em Real no padrão BR: R$ 3.664,05 (ponto de milhar, vírgula decimal).
 const formatarBRL = (v: any) =>
@@ -1172,7 +1173,7 @@ export default function DataTableFaturasAvancado({
       }
       // 2. Cancela fatura + contas a receber + venda (banco).
       //    ignorarNfe=true quando fora do prazo (NF-e permanece válida na SEFAZ).
-      await axios.post('/api/faturamento/cancelar-fatura', {
+      const respCancel = await axios.post('/api/faturamento/cancelar-fatura', {
         codfat: fatura.codfat,
         motivo: motivoCancelFatura.trim(),
         // Nacionalização: o servidor ignora e nunca devolve estoque.
@@ -1185,6 +1186,9 @@ export default function DataTableFaturasAvancado({
           ? 'Faturamento cancelado (NF-e permanece válida na SEFAZ — regularize com devolução).'
           : 'Faturamento cancelado com sucesso.',
       );
+      if (respCancel.data?.aviso) {
+        mostrarAlerta({ titulo: 'Avise o armazém', mensagem: respCancel.data.aviso, tipo: 'warning' });
+      }
       setModalCancelFaturaAberto(false);
       onAtualizarLista?.();
     } catch (err: any) {

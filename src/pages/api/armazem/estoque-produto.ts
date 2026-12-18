@@ -59,7 +59,7 @@ export default async function handler(
         dp.descr as produto_descr,
         COALESCE(cap.arp_qtest, 0) as qtest,
         COALESCE(cap.arp_qtest_reservada, 0) as qtest_reservada,
-        COALESCE(cap.arp_qtest, 0) - COALESCE(cap.arp_qtest_reservada, 0) as qtest_disponivel,
+        COALESCE(cap.arp_disponivel, 0) as qtest_disponivel,
         cap.arp_bloqueado
       FROM cad_armazem_produto cap
       INNER JOIN cad_armazem ca ON ca.arm_id = cap.arp_arm_id

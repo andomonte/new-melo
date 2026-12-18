@@ -34,7 +34,7 @@ export async function buscarEquivalentes(
        FROM dbprod p
        JOIN dbmarcas m ON m.codmarca = p.codmarca
        JOIN LATERAL (
-         SELECT SUM(COALESCE(arp_qtest,0) - COALESCE(arp_qtest_reservada,0)) AS disp
+         SELECT SUM(COALESCE(arp_disponivel, 0)) AS disp
            FROM cad_armazem_produto
           WHERE arp_arm_id = $2 AND arp_codprod = p.codprod AND COALESCE(arp_bloqueado,'N') <> 'S'
        ) d ON d.disp >= $4

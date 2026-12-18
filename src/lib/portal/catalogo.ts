@@ -136,7 +136,7 @@ export async function produtosPorCodigo(db: PoolClient, codprods: string[], tabe
             mc.descr AS marca, btrim(COALESCE(p.codgpe, '')) AS codgpe,
             COALESCE((SELECT MAX(f."PRECOVENDA") FROM dbformacaoprvenda f
                        WHERE f."CODPROD" = p.codprod AND f."TIPOPRECO"::text = $2 AND f."PRECOVENDA" > 0), 0) AS preco,
-            COALESCE((SELECT SUM(COALESCE(arp_qtest, 0) - COALESCE(arp_qtest_reservada, 0)) FROM cad_armazem_produto
+            COALESCE((SELECT SUM(COALESCE(arp_disponivel, 0)) FROM cad_armazem_produto
                        WHERE arp_arm_id = $3 AND arp_codprod = p.codprod AND COALESCE(arp_bloqueado, 'N') <> 'S'), 0) AS disp
        FROM dbprod p LEFT JOIN dbmarcas mc ON mc.codmarca = p.codmarca
       WHERE p.codprod = ANY($1::text[]) AND COALESCE(p.inf, '') <> 'D' AND COALESCE(p.excluido, 0) <> 1`,

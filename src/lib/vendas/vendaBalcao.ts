@@ -22,6 +22,7 @@ import { nomeDoCodusr } from '@/lib/usuario/codusrDelphi';
 import { resolverFiscalArmazem, determinarSeriePorIE } from '@/lib/faturamento/fiscalPorArmazem';
 import { inserirCobranca } from '@/lib/faturamento/inserirCobranca';
 import { gravarCfopsCabecalho, tipoDestinoFatura } from '@/lib/faturamento/classificacaoFatura';
+import { entregarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 type Db = { query: (sql: string, params?: any[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 
@@ -451,8 +452,10 @@ export async function processarVendaBalcao(db: Db, p: ParamsProcessar): Promise<
     `INSERT INTO dbfecharvendas (codvenda, codfat, data, status) VALUES ($1, $2, CURRENT_DATE, '1')`,
     [v.codvenda, codfatFag],
   );
-  // Estoque: nada aqui. O pré-pedido já baixou o estoque quando foi salvo (VENDAS.SALVAR_VENDA
-  // no Delphi; finalizarVenda no web) e o faturamento e o documento interno não mexem nele.
+  // Estoque: a venda sai pela FAG. Modelo R: as peças saem da expedição (ou da prateleira, se
+  // não passou pela separação). Modelo antigo: o pré-pedido já baixou ao ser salvo; as notas
+  // de balcão (documentos internos) não mexem no estoque.
+  await entregarEstoqueVenda(db as any, v.codvenda, codfatFag, p.codusr);
   // títulos da FAG: um por prazo (valor dividido; centavos no último)
   const totalFag = totFag.totalProd;
   const parte = r2(totalFag / prazos.length);

@@ -1,5 +1,6 @@
 import { RelatorioValidacaoError, type Relatorio } from '../tipos';
 import { exigirPeriodo, limitarPeriodo, numeros, semNestedLoop } from './_utilC';
+import { joinSaldoVenda, sqlSaldoAposVendas } from '@/lib/estoque/saldoVenda';
 
 /**
  * Relatórios › Gerenciais › Análise de Projeção de Compra (Delphi: FrmRelatorioProjecao — sem fonte
@@ -65,8 +66,10 @@ export const relatorio: Relatorio = {
     const rows = (await semNestedLoop(db, () => db.query(
       `WITH prod AS MATERIALIZED (
          SELECT pd.codprod, pd.ref, pd.descr, pd.curva, COALESCE(pd.qtest, 0) AS qtest,
+                ${sqlSaldoAposVendas('pd')} AS saldo, -- sem as vendas em aberto (saem do nível no dia da venda)
                 COALESCE(pd.qtestmin, 0) AS qtestmin, gp.diasreposicao
-           FROM dbprod pd LEFT JOIN dbgpprod gp ON gp.codgpp = pd.codgpp
+           FROM dbprod pd ${joinSaldoVenda('pd')}
+           LEFT JOIN dbgpprod gp ON gp.codgpp = pd.codgpp
           WHERE ${onde.join(' AND ')}
        ), vendas AS (
          SELECT iv.codprod, v.data::date AS dia, iv.qtd,
@@ -91,11 +94,11 @@ export const relatorio: Relatorio = {
        ), seg AS (
          -- nível no início do período e depois de cada dia com movimento
          SELECT prod.codprod, $1::date AS inicio, 0 AS ord,
-                prod.qtest - COALESCE(t.net, 0) AS nivel
+                prod.saldo - COALESCE(t.net, 0) AS nivel
            FROM prod LEFT JOIN (SELECT codprod, sum(net) AS net FROM mov GROUP BY codprod) t ON t.codprod = prod.codprod
          UNION ALL
          SELECT m.codprod, m.dia, 1,
-                prod.qtest - COALESCE(sum(m.net) OVER (PARTITION BY m.codprod ORDER BY m.dia DESC
+                prod.saldo - COALESCE(sum(m.net) OVER (PARTITION BY m.codprod ORDER BY m.dia DESC
                                                        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)
            FROM mov m JOIN prod ON prod.codprod = m.codprod
        ), seg2 AS (

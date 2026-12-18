@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { separarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * Estação de Separação — finalizar separação.
@@ -12,6 +13,7 @@ import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
  *  - só o separador que INICIOU pode finalizar (WHERE separador=matricula)
  *  - venda precisa estar em statuspedido='2'
  *  - grava statuspedido='3', fimseparacao=NOW()
+ *  - estoque (modelo R): a reserva sai da prateleira e entra na expedição presa à venda
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -35,6 +37,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const func = { matricula: auth.matricula, nome: auth.nome };
 
+    await client.query('BEGIN');
     const upd = await client.query(
       `UPDATE dbvenda
           SET statuspedido='3', fimseparacao=NOW(), dtupdate=NOW()
@@ -44,6 +47,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
 
     if (upd.rowCount === 0) {
+      await client.query('ROLLBACK');
       // descobrir o motivo para uma mensagem clara
       const chk = await client.query(
         `SELECT statuspedido, separador FROM dbvenda WHERE codvenda=$1 LIMIT 1`,
@@ -56,6 +60,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(409).json({ error: 'Não foi possível finalizar.', code: 'CONCORRENCIA' });
     }
 
+    await separarEstoqueVenda(client, codvenda, func.matricula);
+    await client.query('COMMIT');
+
     return res.status(200).json({
       message: 'Separação finalizada com sucesso',
       data: {
@@ -67,6 +74,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       },
     });
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
     console.error('Erro em estacao/finalizar:', error);
     return res.status(500).json({ error: 'Erro interno do servidor', code: 'INTERNAL_ERROR' });
   } finally {

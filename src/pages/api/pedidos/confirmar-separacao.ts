@@ -4,6 +4,7 @@ import { PoolClient } from 'pg';
 import { Pedido } from '@/data/pedidos/pedidos';
 import { serializeBigInt } from '@/utils/serializeBigInt';
 import { executeUpdateWithDtUpdate } from '@/lib/updateDtupdate';
+import { separarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 export default async function handle(
   req: NextApiRequest,
@@ -24,6 +25,9 @@ export default async function handle(
       [data.codvenda],
       client,
     );
+
+    // Estoque (modelo R): a reserva sai da prateleira e entra na expedição presa à venda.
+    await separarEstoqueVenda(client, data.codvenda);
 
     // Buscar pedido do usuário
     const pedidoUserResult = await client.query(
