@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, FileSpreadsheet, FileText, Loader2, Play, X, Hourglass } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, FileSpreadsheet, FileText, Loader2, Play, X, Hourglass } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Autocomplete } from '@/components/common/Autocomplete';
@@ -58,12 +58,12 @@ function valoresIniciais(filtros: FiltroDef[]) {
 }
 
 /** Lookup de cadastro com seleção múltipla (chips). */
-function LookupMultiplo({ f, api, valor, onChange }: { f: FiltroDef; api: string; valor: { value: string; label: string }[]; onChange: (v: { value: string; label: string }[]) => void }) {
+function LookupMultiplo({ f, api, pai, aguarda, valor, onChange }: { f: FiltroDef; api: string; pai?: string; aguarda?: string; valor: { value: string; label: string }[]; onChange: (v: { value: string; label: string }[]) => void }) {
   const [chave, setChave] = useState(0);
   return (
     <div>
-      <Autocomplete apiUrl={`${api}/${f.lookup}`} value={null} resetKey={chave}
-        placeholder={`Buscar ${f.rotulo.toLowerCase()}...`} mapResponse={(d) => d.itens || []}
+      <Autocomplete apiUrl={`${api}/${f.lookup}${pai ? `?${f.dependeDe}=${encodeURIComponent(pai)}` : ''}`} value={null} resetKey={chave}
+        disabled={!!aguarda} placeholder={aguarda || `Buscar ${f.rotulo.toLowerCase()}...`} mapResponse={(d) => d.itens || []}
         onChange={(v, op) => {
           if (v && !valor.some((x) => x.value === v)) onChange([...valor, { value: v, label: op?.label || v }]);
           setChave((k) => k + 1);
@@ -93,8 +93,20 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
   const [executando, setExecutando] = useState(false);
   const [ordem, setOrdem] = useState<{ campo: string; asc: boolean } | null>(null);
   const [busca, setBusca] = useState('');
+  // totais de onde veio o detalhe aberto com um clique na linha
+  const [anterior, setAnterior] = useState<{ valores: any; rotulosMulti: any; resultado: any; busca: string } | null>(null);
 
-  const set = (campo: string, v: any) => setValores((p) => ({ ...p, [campo]: v }));
+  const set = (campo: string, v: any) => {
+    // trocou o filtro de que outros dependem: as escolhas deles podem não existir no novo
+    const filhos = (def?.filtros || []).filter((f) => f.dependeDe === campo).map((f) => f.campo);
+    setValores((p) => ({ ...p, ...Object.fromEntries(filhos.map((c) => [c, []])), [campo]: v }));
+    if (filhos.length) setRotulosMulti((p) => ({ ...p, ...Object.fromEntries(filhos.map((c) => [c, []])) }));
+  };
+  /** Texto do campo enquanto o filtro obrigatório de que ele depende não foi escolhido. */
+  const aguardando = (f: FiltroDef) => {
+    const pai = f.dependeDe && def?.filtros.find((x) => x.campo === f.dependeDe);
+    return pai && pai.obrigatorio && !valores[pai.campo] ? `Escolha: ${pai.rotulo.toLowerCase()}` : undefined;
+  };
 
   const executarCom = useCallback(async (filtros: Record<string, any>) => {
     setExecutando(true);
@@ -114,10 +126,28 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
       setExecutando(false);
     }
   }, [api, slug]);
-  const executar = () => executarCom(valores);
+  const executar = () => { setAnterior(null); executarCom(valores); };
+
+  /** Clique numa linha com `_abrir`: aplica os filtros dela e gera de novo. */
+  const abrirLinha = (filtros: Record<string, any>) => {
+    if (executando) return;
+    const v = { ...valores };
+    const rotulos = { ...rotulosMulti };
+    for (const [campo, valor] of Object.entries(filtros)) {
+      if (Array.isArray(valor)) { rotulos[campo] = valor; v[campo] = valor.map((x) => x.value); } else v[campo] = valor;
+    }
+    setAnterior({ valores, rotulosMulti, resultado, busca });
+    setValores(v); setRotulosMulti(rotulos); setBusca('');
+    executarCom(v);
+  };
+  const voltar = () => {
+    if (!anterior) return;
+    setValores(anterior.valores); setRotulosMulti(anterior.rotulosMulti); setResultado(anterior.resultado); setBusca(anterior.busca);
+    setOrdem(null); setAnterior(null);
+  };
 
   useEffect(() => {
-    setDef(null); setResultado(null); setOrdem(null); setBusca('');
+    setDef(null); setResultado(null); setOrdem(null); setBusca(''); setAnterior(null);
     fetch(`${api}/${slug}`)
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j?.erro || 'Relatório não encontrado'); return j; })
       .then((j: DefinicaoRelatorio) => {
@@ -305,7 +335,8 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                       onChange={(v) => set(f.campo, v || '')} />
                   )}
                   {f.tipo === 'lookup' && f.multiplo && (
-                    <LookupMultiplo f={f} api={apiLookup} valor={rotulosMulti[f.campo] || []}
+                    <LookupMultiplo key={f.dependeDe ? valores[f.dependeDe] || '' : ''} f={f} api={apiLookup}
+                      pai={f.dependeDe ? valores[f.dependeDe] : undefined} aguarda={aguardando(f)} valor={rotulosMulti[f.campo] || []}
                       onChange={(lista) => { setRotulosMulti((p) => ({ ...p, [f.campo]: lista })); set(f.campo, lista.map((x) => x.value)); }} />
                   )}
                 </div>
@@ -318,6 +349,11 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
               className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
               {executando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Gerar relatório
             </button>
+            {anterior && (
+              <button type="button" onClick={voltar} disabled={executando} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:hover:bg-zinc-700">
+                <ArrowLeft className="h-4 w-4" /> Voltar aos totais
+              </button>
+            )}
             {resultado?.linhas?.length > 0 && (
               <>
                 <button onClick={exportarExcel} className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100 dark:border-zinc-600 dark:hover:bg-zinc-700">
@@ -366,9 +402,14 @@ export default function RelatorioPadrao({ slug, api = '/api/relatorios/gerenciai
                       ))}
                     </tr>
                   ) : (
-                    <tr key={i} className="border-t border-gray-100 hover:bg-gray-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50">
-                      {colunasVisiveis.map((c) => (
-                        <td key={c.campo} className={`${td} ${numerico(c.tipo) ? 'text-right tabular-nums' : ''}`}>{formatar(g.l[c.campo], c.tipo)}</td>
+                    <tr key={i} onClick={g.l._abrir ? () => abrirLinha(g.l._abrir) : undefined}
+                      className={`border-t border-gray-100 hover:bg-gray-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50 ${g.l._abrir ? 'cursor-pointer' : ''}`}>
+                      {colunasVisiveis.map((c, k) => (
+                        <td key={c.campo} className={`${td} ${numerico(c.tipo) ? 'text-right tabular-nums' : ''}`}>
+                          {k === 0 && g.l._abrir
+                            ? <button type="button" title="Ver os produtos" className="text-blue-700 underline dark:text-blue-300">{formatar(g.l[c.campo], c.tipo)}</button>
+                            : formatar(g.l[c.campo], c.tipo)}
+                        </td>
                       ))}
                     </tr>
                   ))}

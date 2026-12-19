@@ -165,7 +165,7 @@ export function Autocomplete({
     try {
       setCarregando(true);
       const url = termoBusca
-        ? `${apiUrl}?search=${encodeURIComponent(termoBusca)}`
+        ? `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}search=${encodeURIComponent(termoBusca)}`
         : apiUrl;
 
       const response = await fetch(url);
@@ -291,6 +291,7 @@ export function Autocomplete({
           value={busca}
           onChange={handleInputChange}
           onFocus={() => setAberto(true)}
+          onClick={() => setAberto(true)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();

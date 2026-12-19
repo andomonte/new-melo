@@ -25,7 +25,7 @@ export type TipoFiltro =
   | 'numero'
   | 'checkbox';   // boolean
 
-export type TipoLookup = 'vendedor' | 'marca' | 'grupo' | 'cliente' | 'fornecedor' | 'comprador' | 'produto' | 'segmento' | 'grupofunc';
+export type TipoLookup = 'vendedor' | 'marca' | 'grupo' | 'cliente' | 'fornecedor' | 'comprador' | 'produto' | 'segmento' | 'grupofunc' | 'local' | 'usuario';
 
 export interface FiltroDef {
   campo: string;
@@ -33,6 +33,8 @@ export interface FiltroDef {
   tipo: TipoFiltro;
   lookup?: TipoLookup;
   multiplo?: boolean;
+  /** lookup que só traz opções do filtro indicado (vai na busca); trocar aquele filtro limpa este */
+  dependeDe?: string;
   obrigatorio?: boolean;
   opcoes?: { valor: string; rotulo: string }[];
   /** valor inicial; para período use { de: 'inicio_mes' | 'hoje' | 'AAAA-MM-DD', ate: ... } */
@@ -56,6 +58,7 @@ export interface ColunaDef {
 }
 
 export interface ResultadoRelatorio {
+  /** `_abrir` na linha: filtros aplicados ao clicar nela (lookup múltiplo como { value, label }[]) */
   linhas: Record<string, any>[];
   /** colunas próprias deste resultado (ex.: modo do relatório muda as colunas) */
   colunas?: ColunaDef[];

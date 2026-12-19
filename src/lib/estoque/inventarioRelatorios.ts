@@ -16,6 +16,18 @@ import { escLike, localValido, sqlLocalPrincipal, sqlRua, sqlSetor } from '@/lib
 const QTD_ABSURDA = 100_000;
 const FIM_LOCAL = `(i.fim AT TIME ZONE 'America/Manaus')`;
 
+/** Código usado no filtro para o produto sem marca ou sem grupo. */
+const SEM_CODIGO = '-';
+const COD_MARCA = `COALESCE(btrim(m.codmarca::text), '${SEM_CODIGO}')`;
+const COD_GRUPO = `COALESCE(btrim(g.codgpp::text), '${SEM_CODIGO}')`;
+const SEM_LOCAL = 'Sem localização';
+/** O filtro de localização aceita o setor inteiro, a rua ou o endereço exato. */
+const NIVEIS_LOCAL = [
+  { nivel: 1, sql: `COALESCE(NULLIF(${sqlSetor('i.locacao')}, ''), '${SEM_LOCAL}')` },
+  { nivel: 2, sql: `${sqlSetor('i.locacao')} || '/' || NULLIF(${sqlRua('i.locacao')}, '')` },
+  { nivel: 3, sql: `NULLIF(btrim(i.locacao), '')` },
+];
+
 type Params = Record<string, any>;
 const novoParams = () => {
   const params: unknown[] = [];
@@ -39,12 +51,13 @@ const F_INVENTARIO: FiltroDef = {
   campo: 'inventario', rotulo: 'Inventário', tipo: 'select', padrao: '', ajuda: 'Com um inventário escolhido, o período não vale',
 };
 const F_ARMAZEM: FiltroDef = { campo: 'armazem', rotulo: 'Armazém', tipo: 'select', padrao: '' };
-const F_MARCAS: FiltroDef = { campo: 'marcas', rotulo: 'Marcas', tipo: 'lookup', lookup: 'marca', multiplo: true, largura: 1 };
-const F_GRUPOS: FiltroDef = { campo: 'grupos', rotulo: 'Grupos de produto', tipo: 'lookup', lookup: 'grupo', multiplo: true, largura: 1 };
+const F_MARCAS: FiltroDef = { campo: 'marcas', rotulo: 'Marcas', tipo: 'lookup', lookup: 'marca', multiplo: true, largura: 1, dependeDe: 'inventario' };
+const F_GRUPOS: FiltroDef = { campo: 'grupos', rotulo: 'Grupos de produto', tipo: 'lookup', lookup: 'grupo', multiplo: true, largura: 1, dependeDe: 'inventario' };
+const F_USUARIO: FiltroDef = { campo: 'usuario', rotulo: 'Contado por', tipo: 'lookup', lookup: 'usuario', multiplo: true, largura: 1, dependeDe: 'inventario' };
 const FILTROS_CONTAGEM: FiltroDef[] = [
   { campo: 'periodo', rotulo: 'Período', tipo: 'periodo', padrao: { de: 'inicio_mes', ate: 'hoje' }, largura: 2 },
   F_INVENTARIO, F_ARMAZEM, F_MARCAS, F_GRUPOS,
-  { campo: 'usuario', rotulo: 'Contado por', tipo: 'texto', ajuda: 'Começo do nome do usuário' },
+  F_USUARIO,
   { campo: 'produto', rotulo: 'Produto', tipo: 'texto', ajuda: 'Código ou começo da referência' },
 ];
 
@@ -63,9 +76,9 @@ async function contagens(db: Consultavel, p: Params): Promise<any[]> {
   }
   const cond = ['true'];
   if (p.armazem) cond.push(`c.arm_id = ${val(p.armazem)}::numeric`);
-  if (p.marcas) cond.push(`p.codmarca = ANY(${val(p.marcas)}::text[])`);
-  if (p.grupos) cond.push(`p.codgpp = ANY(${val(p.grupos)}::text[])`);
-  if (p.usuario) cond.push(`c.usuario ILIKE ${val(`${escLike(p.usuario)}%`)}::text`);
+  if (p.marcas) cond.push(`${COD_MARCA} = ANY(${val(p.marcas)}::text[])`);
+  if (p.grupos) cond.push(`${COD_GRUPO} = ANY(${val(p.grupos)}::text[])`);
+  if (p.usuario) cond.push(`upper(btrim(c.usuario)) = ANY(${val(p.usuario)}::text[])`);
   if (p.produto) {
     cond.push(`(c.codprod = ${val(String(p.produto).padStart(6, '0'))}::text OR COALESCE(p.ref, c.ref) ILIKE ${val(`${escLike(p.produto)}%`)}::text)`);
   }
@@ -94,6 +107,7 @@ async function contagens(db: Consultavel, p: Params): Promise<any[]> {
        FROM c
        LEFT JOIN dbprod p ON p.codprod = c.codprod
        LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
+       LEFT JOIN dbgpprod g ON g.codgpp = p.codgpp
        LEFT JOIN cad_armazem a ON a.arm_id = c.arm_id
       WHERE ${cond.join(' AND ')}
       ORDER BY c.momento DESC, ref, c.codprod`,
@@ -264,29 +278,136 @@ const naoInventariados: Relatorio = {
 };
 
 const AGRUPAR: Record<string, { rotulo: string; sql: string }> = {
-  setor: { rotulo: 'Setor', sql: `COALESCE(NULLIF(${sqlSetor('i.locacao')}, ''), 'Sem localização')` },
+  setor: { rotulo: 'Setor', sql: NIVEIS_LOCAL[0].sql },
   marca: { rotulo: 'Marca', sql: `COALESCE(btrim(m.descr), 'Sem marca')` },
   grupo: { rotulo: 'Grupo de produto', sql: `COALESCE(btrim(g.descr), 'Sem grupo')` },
   pessoa: { rotulo: 'Pessoa', sql: `CASE WHEN i.situacao = 'CONTADO' THEN i.usuario ELSE 'Sem contar' END` },
 };
+const SITUACAO_ITEM: Record<string, { rotulo: string; sql: string }> = {
+  contados: { rotulo: 'Contados', sql: `i.situacao = 'CONTADO'` },
+  bateu: { rotulo: 'Bateu', sql: `i.situacao = 'CONTADO' AND i.ajuste = 0` },
+  diferenca: { rotulo: 'Com diferença', sql: `i.situacao = 'CONTADO' AND i.ajuste <> 0` },
+  sobra: { rotulo: 'Só sobras', sql: `i.situacao = 'CONTADO' AND i.ajuste > 0` },
+  falta: { rotulo: 'Só faltas', sql: `i.situacao = 'CONTADO' AND i.ajuste < 0` },
+  sem: { rotulo: 'Sem contar', sql: `i.situacao <> 'CONTADO'` },
+};
+
+/** WHERE do resultado (aliases i, m e g). */
+function filtroResultado(p: Params) {
+  const { params, val } = novoParams();
+  const cond = [`i.inventario_id = ${val(p.inventario)}::bigint`];
+  if (p.local) {
+    const v = val(p.local);
+    cond.push(`${NIVEIS_LOCAL.map((n) => `${n.sql} = ANY(${v}::text[])`).join(' OR ')}`);
+  }
+  if (p.marcas) cond.push(`${COD_MARCA} = ANY(${val(p.marcas)}::text[])`);
+  if (p.grupos) cond.push(`${COD_GRUPO} = ANY(${val(p.grupos)}::text[])`);
+  if (p.usuario) cond.push(`i.situacao = 'CONTADO' AND upper(btrim(i.usuario)) = ANY(${val(p.usuario)}::text[])`);
+  if (p.situacao) cond.push(SITUACAO_ITEM[p.situacao].sql);
+  return { onde: cond.map((c) => `(${c})`).join(' AND '), params, filtrado: cond.length > 1 };
+}
+
+/**
+ * Opções dos filtros: só o que existe no inventário escolhido. Sem inventário, "Contado por" traz
+ * quem já contou (web e Delphi) e os outros devolvem null (a API busca no cadastro).
+ */
+export async function opcoesDoFiltro(db: Consultavel, tipo: string, inventario: string | null, texto: unknown) {
+  const q = String(texto ?? '').trim();
+  const busca = `%${escLike(q)}%`;
+  const deItem = `FROM est_inventario_item i JOIN dbprod p ON p.codprod = i.codprod
+       LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca LEFT JOIN dbgpprod g ON g.codgpp = p.codgpp WHERE i.inventario_id = $1::bigint`;
+  const listar = async (sql: string, params: unknown[]) => (await db.query(sql, params)).rows as { value: string; label: string }[];
+  if (tipo === 'usuario') {
+    return inventario
+      ? listar(`SELECT DISTINCT upper(btrim(usuario)) AS value, upper(btrim(usuario)) AS label FROM est_inventario_item
+                 WHERE inventario_id = $1::bigint AND situacao = 'CONTADO' AND usuario ILIKE $2::text ORDER BY 1 LIMIT 200`, [inventario, busca])
+      : listar(`SELECT u AS value, u AS label FROM (SELECT upper(btrim(usuario::text)) AS u FROM dbinventario_melo
+                 UNION SELECT upper(btrim(usuario)) FROM est_inventario_item WHERE situacao = 'CONTADO') x
+                 WHERE u <> '' AND u ILIKE $1::text ORDER BY 1 LIMIT 200`, [busca]);
+  }
+  if (!inventario) return tipo === 'local' ? [] : null;
+  if (tipo === 'local') {
+    // setores primeiro, depois ruas e endereços; nome repetido entre níveis aparece uma vez, no mais amplo
+    return listar(
+      `SELECT v AS value, v || CASE min(nivel) WHEN 1 THEN ' (setor)' WHEN 2 THEN ' (rua)' ELSE '' END AS label
+         FROM (${NIVEIS_LOCAL.map((n) => `SELECT DISTINCT ${n.nivel} AS nivel, ${n.sql} AS v FROM est_inventario_item i WHERE i.inventario_id = $1::bigint`).join(' UNION ALL ')}) x
+        WHERE v IS NOT NULL AND v ILIKE $2::text GROUP BY v ORDER BY (v = '${SEM_LOCAL}'), min(nivel), v LIMIT 200`, [inventario, busca]);
+  }
+  const [cod, nome, sem] = tipo === 'marca' ? [COD_MARCA, 'm.descr', 'Sem marca'] : [COD_GRUPO, 'g.descr', 'Sem grupo'];
+  return listar(
+    `SELECT value, label FROM (
+       SELECT DISTINCT ${cod} AS value, btrim(${nome}) AS nome, CASE WHEN ${cod} = '${SEM_CODIGO}' THEN '${sem}' ELSE ${cod} || ' - ' || COALESCE(btrim(${nome}), '') END AS label
+         ${deItem}) x
+      WHERE label ILIKE $2::text ORDER BY (value = '${SEM_CODIGO}'), nome, value LIMIT 200`, [inventario, busca]);
+}
+
+/** Resultado produto a produto: contados e os que ficaram sem contar, na ordem do endereço. */
+async function itensDoInventario(db: Consultavel, onde: string, params: unknown[]) {
+  const linhas = (await db.query(
+    `SELECT i.locacao AS local, btrim(p.ref) AS ref, i.codprod, btrim(p.descr) AS descr, btrim(m.descr) AS marca,
+            CASE WHEN i.situacao <> 'CONTADO' THEN 'Sem contar' WHEN i.ajuste = 0 THEN 'Bateu' WHEN i.ajuste > 0 THEN 'Sobra' ELSE 'Falta' END AS situacao,
+            CASE WHEN i.situacao = 'CONTADO' THEN i.contada - i.ajuste END AS sistema, CASE WHEN i.situacao = 'CONTADO' THEN i.contada END AS contada,
+            CASE WHEN i.situacao = 'CONTADO' THEN i.ajuste END AS ajuste, u.custo,
+            CASE WHEN i.situacao = 'CONTADO' THEN i.ajuste * COALESCE(u.custo, 0) END AS valor,
+            CASE WHEN i.situacao = 'CONTADO' THEN i.usuario END AS usuario,
+            CASE WHEN i.situacao = 'CONTADO' THEN to_char(${FIM_LOCAL}, 'DD/MM/YYYY HH24:MI') END AS quando
+       FROM est_inventario_item i
+       JOIN dbprod p ON p.codprod = i.codprod
+       LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
+       LEFT JOIN dbgpprod g ON g.codgpp = p.codgpp
+       LEFT JOIN LATERAL (SELECT h.c_merc AS custo FROM dbinventario_melo h
+                           WHERE h.codprod = i.codprod AND h.inventario_item_id = i.id ORDER BY h.data DESC LIMIT 1) u ON i.situacao = 'CONTADO'
+      WHERE ${onde} ORDER BY i.locacao NULLS LAST, ref, i.codprod`, params,
+  )).rows;
+  return numerar(linhas, ['sistema', 'contada', 'ajuste', 'custo', 'valor']);
+}
+const COLUNAS_ITENS: ColunaDef[] = [
+  { campo: 'local', titulo: 'Localização' }, ...COL_PRODUTO, { campo: 'situacao', titulo: 'Situação' },
+  { campo: 'sistema', titulo: 'No sistema', tipo: 'inteiro' }, { campo: 'contada', titulo: 'Contada', tipo: 'inteiro' },
+  { campo: 'ajuste', titulo: 'Ajuste', tipo: 'inteiro', total: true }, { campo: 'custo', titulo: 'Custo', tipo: 'moeda' },
+  { campo: 'valor', titulo: 'Ajuste R$', tipo: 'moeda', total: true },
+  { campo: 'usuario', titulo: 'Contado por' }, { campo: 'quando', titulo: 'Quando' },
+];
+
 const resultado: Relatorio = {
   slug: 'resultado',
   titulo: 'Resultado do inventário',
-  descricao: 'Quanto foi contado, quanto bateu e o valor das sobras e faltas de um inventário. Valores pelo custo do produto no dia da contagem.',
+  descricao: 'Os produtos de um inventário, o que bateu e o valor das sobras e faltas; ou os totais por setor, marca, grupo ou pessoa (clique na linha para ver os produtos dela). Valores pelo custo do produto no dia da contagem.',
   filtros: [
     { ...F_INVENTARIO, largura: 2, obrigatorio: true, ajuda: undefined },
     {
-      campo: 'agrupar', rotulo: 'Somar por', tipo: 'select', obrigatorio: true, padrao: 'setor',
-      opcoes: Object.entries(AGRUPAR).map(([valor, a]) => ({ valor, rotulo: a.rotulo })),
+      campo: 'agrupar', rotulo: 'Mostrar', tipo: 'select', obrigatorio: true, padrao: 'produto',
+      opcoes: [{ valor: 'produto', rotulo: 'Produto a produto' },
+        ...Object.entries(AGRUPAR).map(([valor, a]) => ({ valor, rotulo: `Total por ${a.rotulo.toLowerCase()}` }))],
     },
+    {
+      campo: 'situacao', rotulo: 'Situação', tipo: 'select', padrao: '', vazio: 'Todas',
+      opcoes: Object.entries(SITUACAO_ITEM).map(([valor, s]) => ({ valor, rotulo: s.rotulo })),
+    },
+    { campo: 'local', rotulo: 'Setor ou localização', tipo: 'lookup', lookup: 'local', multiplo: true, largura: 1, dependeDe: 'inventario' },
+    F_MARCAS, F_GRUPOS,
+    F_USUARIO,
   ],
   paisagem: true,
   colunas: [],
   opcoes: async (db) => ({ inventario: [{ valor: '', rotulo: 'Escolha' }, ...(await opcoesInventario(db))] }),
   async executar(db, p) {
-    const por = AGRUPAR[p.agrupar];
+    const porProduto = p.agrupar === 'produto';
+    /** Filtros que mostram só os produtos da linha do total. */
+    const abrir = (nome: string, marcas: string[], grupos: string[]) => {
+      const chips = (cods: string[]) => cods.map((c) => ({ value: c, label: nome }));
+      const filtros: Params = { agrupar: 'produto' };
+      if (p.agrupar === 'setor') filtros.local = chips([nome]);
+      if (p.agrupar === 'marca') filtros.marcas = chips(marcas);
+      if (p.agrupar === 'grupo') filtros.grupos = chips(grupos);
+      if (p.agrupar === 'pessoa') Object.assign(filtros, nome === 'Sem contar' ? { situacao: 'sem' } : { usuario: [{ value: nome.trim().toUpperCase(), label: nome }] });
+      return filtros;
+    };
+    const por = AGRUPAR[porProduto ? 'setor' : p.agrupar]; // produto a produto: os totais do resumo saem daqui
+    const { onde, params, filtrado } = filtroResultado(p);
     const linhas: any[] = numerar((await db.query(
-      `SELECT ${por.sql} AS nome, count(*) AS total, count(*) FILTER (WHERE i.situacao = 'CONTADO') AS contados,
+      `SELECT ${por.sql} AS nome, array_agg(DISTINCT ${COD_MARCA}) AS cod_marcas,
+              array_agg(DISTINCT ${COD_GRUPO}) AS cod_grupos, count(*) AS total, count(*) FILTER (WHERE i.situacao = 'CONTADO') AS contados,
               count(*) FILTER (WHERE i.situacao <> 'CONTADO') AS sem_contar,
               count(*) FILTER (WHERE i.situacao = 'CONTADO' AND i.ajuste = 0) AS bateram,
               COALESCE(sum(i.ajuste) FILTER (WHERE i.situacao = 'CONTADO' AND i.ajuste > 0), 0) AS sobra,
@@ -299,10 +420,10 @@ const resultado: Relatorio = {
          LEFT JOIN dbgpprod g ON g.codgpp = p.codgpp
          LEFT JOIN LATERAL (SELECT COALESCE(h.c_merc, 0) AS custo FROM dbinventario_melo h
                              WHERE h.codprod = i.codprod AND h.inventario_item_id = i.id ORDER BY h.data DESC LIMIT 1) u ON i.situacao = 'CONTADO'
-        WHERE i.inventario_id = $1::bigint GROUP BY 1 ORDER BY 1`,
-      [p.inventario],
+        WHERE ${onde} GROUP BY 1 ORDER BY 1`,
+      params,
     )).rows, ['total', 'contados', 'sem_contar', 'bateram', 'sobra', 'falta', 'valor_sobra', 'valor_falta'])
-      .map((l) => ({ ...l, acerto: l.contados ? (100 * l.bateram) / l.contados : null, liquido: l.valor_sobra - l.valor_falta }));
+      .map(({ cod_marcas, cod_grupos, ...l }) => ({ ...l, _abrir: abrir(l.nome, cod_marcas, cod_grupos), acerto: l.contados ? (100 * l.bateram) / l.contados : null, liquido: l.valor_sobra - l.valor_falta }));
     const t = (c: string) => linhas.reduce((s, l) => s + l[c], 0);
     const v = (await db.query(
       `SELECT v.situacao, btrim(a.arm_descricao) AS armazem, v.criado_por, to_char(v.criado_em AT TIME ZONE 'America/Manaus', 'DD/MM/YYYY HH24:MI') AS aberto,
@@ -312,6 +433,11 @@ const resultado: Relatorio = {
     const n = (campo: string, titulo: string): ColunaDef => ({ campo, titulo, tipo: 'inteiro', total: true });
     const r = (campo: string, titulo: string): ColunaDef => ({ campo, titulo, tipo: 'moeda', total: true });
     const situacao = v?.situacao === 'A' ? 'em andamento' : `${v?.situacao === 'C' ? 'cancelado' : 'encerrado'} em ${v?.fechado}`;
+    const resumo = v ? [
+      `Armazém ${v.armazem} · aberto por ${v.criado_por} em ${v.aberto} · ${situacao}`,
+      `${filtrado ? 'Só o filtro: ' : ''}${qtd(t('contados'))} de ${qtd(t('total'))} contados · ${qtd(t('bateram'))} bateram (${acerto(t('bateram'), t('contados'))}) · resultado R$ ${moeda(t('liquido'))}`,
+    ] : [];
+    if (porProduto) return { linhas: await itensDoInventario(db, onde, params), colunas: COLUNAS_ITENS, resumo };
     return {
       linhas,
       colunas: [
@@ -320,10 +446,7 @@ const resultado: Relatorio = {
         r('valor_sobra', 'Sobra R$'), r('valor_falta', 'Falta R$'), r('liquido', 'Resultado R$'),
       ],
       totais: t('contados') ? { acerto: (100 * t('bateram')) / t('contados') } : undefined,
-      resumo: v ? [
-        `Armazém ${v.armazem} · aberto por ${v.criado_por} em ${v.aberto} · ${situacao}`,
-        `${qtd(t('contados'))} de ${qtd(t('total'))} contados · ${qtd(t('bateram'))} bateram (${acerto(t('bateram'), t('contados'))}) · resultado R$ ${moeda(t('liquido'))}`,
-      ] : [],
+      resumo,
     };
   },
 };
@@ -361,8 +484,8 @@ const folha: Relatorio = {
                 FROM cad_armazem_produto a WHERE a.arp_arm_id = ${val(p.armazem)}::numeric AND COALESCE(a.arp_qtest, 0) <> 0`;
     }
     const cond = ['COALESCE(p.excluido, 0) <> 1', `COALESCE(p.inf, '') <> 'D'`];
-    if (p.marcas) cond.push(`p.codmarca = ANY(${val(p.marcas)}::text[])`);
-    if (p.grupos) cond.push(`p.codgpp = ANY(${val(p.grupos)}::text[])`);
+    if (p.marcas) cond.push(`${COD_MARCA} = ANY(${val(p.marcas)}::text[])`);
+    if (p.grupos) cond.push(`${COD_GRUPO} = ANY(${val(p.grupos)}::text[])`);
     // filtrou por localização: vale o endereço filtrado, não o principal do produto
     if (p.local) {
       base = `SELECT b.codprod, b.arm_id, l.local FROM (${base}) b
@@ -380,6 +503,7 @@ const folha: Relatorio = {
                 WHERE l.apl_codprod = x.codprod AND l.apl_arm_id = x.arm_id AND ${localValido('l.apl_descricao')}
                   AND upper(btrim(l.apl_descricao)) <> COALESCE(x.local, '')) AS outros
          FROM (${base}) x JOIN dbprod p ON p.codprod = x.codprod LEFT JOIN dbmarcas m ON m.codmarca = p.codmarca
+              LEFT JOIN dbgpprod g ON g.codgpp = p.codgpp
         WHERE ${cond.join(' AND ')}
         ORDER BY (x.local IS NULL), ${setor}, NULLIF(regexp_replace(${rua}, '[^0-9]', '', 'g'), '')::numeric NULLS LAST, 1, x.local, p.ref`,
       params,
