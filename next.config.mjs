@@ -39,6 +39,8 @@ const nextConfig = {
   },
   experimental: {
     serverComponentsExternalPackages: ["oracledb", "puppeteer"],
+    // Manuais da Ajuda: lidos do disco em tempo de execução; sem isto não vão para o Docker.
+    outputFileTracingIncludes: { '/api/ajuda/manual': ['./src/lib/ajuda/**/*'] },
   },
   webpack: (config, { dev }) => {
     if (dev) {

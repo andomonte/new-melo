@@ -35,12 +35,14 @@ import {
   Repeat,
   ClipboardList,
   Store,
+  CircleHelpIcon,
 } from 'lucide-react';
 import {
   LiaFileInvoiceSolid,
   LiaFileInvoiceDollarSolid,
 } from 'react-icons/lia';
 import { TbCashRegister } from 'react-icons/tb';
+import { ajudasLiberadas, hrefAjuda } from '@/lib/ajuda/catalogo';
 
 // Admin / Cadastros / etc.
 import DashBoard from '@/components/corpo/admin/dashBoard';
@@ -92,6 +94,10 @@ const ConfigOrcamento = lazy(() => import('@/components/corpo/admin/configuracoe
 const CreditoFornecedor = lazy(() => import('@/components/corpo/admin/financeiro/creditoFornecedor'));
 const NotasServico = lazy(() => import('@/components/corpo/faturamento/notasServico'));
 const NotasServicoTomadas = lazy(() => import('@/components/corpo/faturamento/notasServico/Tomadas'));
+const ManualCompras = lazy(() => import('@/components/corpo/ajuda/ManualCompras'));
+const ManualEstoque = lazy(() => import('@/components/corpo/ajuda/ManualEstoque'));
+const ManualFinanceiro = lazy(() => import('@/components/corpo/ajuda/ManualFinanceiro'));
+const ManualVendas = lazy(() => import('@/components/corpo/ajuda/ManualVendas'));
 const NovasVendas = lazy(() => import('@/components/corpo/vendas/novaVenda'));
 const NovaVendaV2 = lazy(() => import('@/components/corpo/vendas/novaVendaV2'));
 const CentralVendas = lazy(() => import('@/components/corpo/vendas/centralVendas'));
@@ -722,6 +728,20 @@ export const menus = [
         ],
       },
 
+      // ======= AJUDA (manuais; quem tem alguma tela do módulo vê o manual dele) =======
+      {
+        name: 'Ajuda',
+        icon: CircleHelpIcon,
+        href: '',
+        corpo: '',
+        subItems: [
+          { name: 'Compras', href: hrefAjuda('compras'), icon: ShoppingBasketIcon, corpo: ManualCompras },
+          { name: 'Estoque', href: hrefAjuda('estoque'), icon: WarehouseIcon, corpo: ManualEstoque },
+          { name: 'Financeiro', href: hrefAjuda('financeiro'), icon: CircleDollarSignIcon, corpo: ManualFinanceiro },
+          { name: 'Vendas', href: hrefAjuda('vendas'), icon: TbCashRegister, corpo: ManualVendas },
+        ],
+      },
+
     ],
   },
 ];
@@ -820,7 +840,8 @@ function encontrarCorpoPorTela(
   return Carregamento;
 }
 
-const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes }) => {
+const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes: telas }) => {
+  const permissoes = React.useMemo(() => [...(telas ?? []), ...ajudasLiberadas(telas ?? [])], [telas]);
   const [telaMudou, setTelaMudou] = React.useState(tela);
   const handleTelaMudou = (newTela: string) => setTelaMudou(newTela);
 
@@ -923,7 +944,8 @@ const PageSidebar: React.FC<PageSidebarProps> = ({ tela, permissoes }) => {
       // 3) Garantir DashBoard no topo e ordenar o resto A-Z
       const dash = itensFiltrados.find((i) => i.name === 'DashBoard');
       const outros = itensFiltrados.filter((i) => i.name !== 'DashBoard');
-      outros.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      // Ajuda fica sempre por último.
+      outros.sort((a, b) => Number(a.name === 'Ajuda') - Number(b.name === 'Ajuda') || (a.name || '').localeCompare(b.name || ''));
 
       // Contador de devoluções pendentes (Financeiro › Faturamento › Devolução, 3º nível).
       // Objetos novos: os itens do menu são compartilhados (não mutar o original).
