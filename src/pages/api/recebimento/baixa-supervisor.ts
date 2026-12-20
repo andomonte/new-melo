@@ -2,6 +2,10 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import type { PoolClient } from 'pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { motivoVendaParada } from '@/lib/vendas/filaPrePedido';
+import { conferirEstoqueVenda, separarEstoqueVenda } from '@/lib/vendas/estoqueVenda';
 
 /**
  * Baixa de SUPERVISOR (login normal do sistema) para separação/conferência
@@ -10,16 +14,25 @@ import type { PoolClient } from 'pg';
  *
  * - status '2' (Em Separação) → '3' (Separado), fimseparacao=NOW
  * - status '4' (Em Conferência) → '5' (Conferido), finalizadopedido=NOW
- * Registra quem deu baixa em dbacao. NÃO exige que seja o mesmo separador/conferente.
+ * O estoque anda junto, como na estação: a separação leva as peças da prateleira para a
+ * expedição e a conferência as marca como conferidas. Venda cancelada ou bloqueada é recusada.
+ * Registra em dbacao quem deu baixa (usuário logado). NÃO exige que seja o mesmo separador/conferente.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }
 
+  const login = getUserFromRequest(req)?.login_user_login?.trim() || '';
+  if (!login) return res.status(401).json({ erro: 'Sessão expirada. Entre no sistema de novo.' });
+  if (await semAcao(req, res, '/vendas/operacional/recebimento', 'dar-baixa')) return;
+
+  // A tela manda o codvenda; nrovenda fica para quem digita o número do pedido.
+  const codvenda = String(req.body?.codvenda ?? '').trim();
   const nrovenda = String(req.body?.nrovenda ?? '').trim();
-  const username = String(req.body?.username ?? '').trim() || 'SUPERVISOR';
-  if (!nrovenda) return res.status(400).json({ erro: 'Informe o número do pedido.' });
+  // Quem se identificou na tela do painel (matrícula), além do login do sistema.
+  const operador = String(req.body?.username ?? '').trim();
+  if (!codvenda && !nrovenda) return res.status(400).json({ erro: 'Informe o número do pedido.' });
 
   const filial = String(req.body?.filial || parseCookies({ req }).filial_melo || 'MANAUS');
   const pool = poolDaFilial(filial);
@@ -30,17 +43,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     await client.query('BEGIN');
 
     const v = await client.query(
-      `SELECT codvenda, nrovenda, statuspedido, separador, conferente
+      `SELECT codvenda, nrovenda, statuspedido, separador, conferente, status, cancel
          FROM dbvenda
-        WHERE regexp_replace(COALESCE(nrovenda,''), '^0+', '') = regexp_replace($1, '^0+', '')
-        ORDER BY data DESC NULLS LAST LIMIT 1`,
-      [nrovenda],
+        WHERE ${codvenda ? 'codvenda = $1' : `regexp_replace(COALESCE(nrovenda,''), '^0+', '') = regexp_replace($1, '^0+', '')`}
+        ORDER BY data DESC NULLS LAST LIMIT 1
+        FOR UPDATE`,
+      [codvenda || nrovenda],
     );
     if (v.rows.length === 0) {
       await client.query('ROLLBACK');
-      return res.status(404).json({ erro: `Pedido ${nrovenda} não encontrado.` });
+      return res.status(404).json({ erro: `Pedido ${nrovenda || codvenda} não encontrado.` });
     }
     const venda = v.rows[0];
+    const parada = motivoVendaParada(venda);
+    if (parada) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ erro: `${parada}. Não dá para dar baixa no pedido ${venda.nrovenda}.` });
+    }
 
     let novoStatus: string;
     let acao: string;
@@ -73,18 +92,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(409).json({ erro: 'Não foi possível dar baixa — o pedido pode ter sido alterado.' });
     }
 
+    if (acao === 'BAIXA_SEPARACAO') await separarEstoqueVenda(client, venda.codvenda, venda.separador || operador || login);
+    else await conferirEstoqueVenda(client, venda.codvenda);
+
     // Log da ação (não bloqueia a baixa se dbacao não existir no schema)
+    await client.query('SAVEPOINT log_baixa');
     try {
       const responsavel = venda.statuspedido === '2' ? venda.separador : venda.conferente;
       await client.query(
         `INSERT INTO dbacao (codusr, acao, tabela, obs, data) VALUES ($1, $2, 'DBVENDA', $3, now())`,
         [
-          username.substring(0, 60),
+          login.substring(0, 60),
           acao,
-          `NROVENDA:${venda.nrovenda} | BAIXA SUPERVISOR | iniciado por: ${responsavel || '—'}`.substring(0, 255),
+          `NROVENDA:${venda.nrovenda} | BAIXA SUPERVISOR${operador ? ` (${operador})` : ''} | iniciado por: ${responsavel || '—'}`.substring(0, 255),
         ],
       );
     } catch (e) {
+      await client.query('ROLLBACK TO SAVEPOINT log_baixa');
       console.warn('dbacao não registrado (schema sem tabela?):', (e as Error).message);
     }
 

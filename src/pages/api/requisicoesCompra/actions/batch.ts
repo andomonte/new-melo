@@ -2,7 +2,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/pgClient';
-import { getUserOrDefault } from '@/lib/authHelper';
+import { autorDaRequisicao } from '@/lib/compras/autorDaRequisicao';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 import { gerarProximoIdOrdem } from '@/lib/compras/ordemCompraHelper';
 
 interface BatchRequest {
@@ -24,6 +25,14 @@ interface BatchResult {
   ordemId?: number;
 }
 
+/** Ação da tela que libera cada operação em lote. */
+const ACAO_DO_LOTE: Record<BatchRequest['action'], string[]> = {
+  submit: ['submeter', 'submeter-selecionadas'],
+  approve: ['aprovar', 'aprovar-selecionadas'],
+  reject: ['reprovar', 'reprovar-selecionadas'],
+  cancel: ['cancelar'],
+};
+
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
@@ -42,11 +51,17 @@ export default async function handler(
     });
   }
 
+  if (!ACAO_DO_LOTE[action]) {
+    return res.status(400).json({ success: false, message: 'Ação inválida' });
+  }
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (await semNenhumaAcao(req, res, '/compras/requisicoes-compra', ACAO_DO_LOTE[action])) return;
+
   const pool = getPgPool('manaus');
-  // Prioriza body, depois helper
-  const helperUser = getUserOrDefault(req);
-  const finalUserId = userId || helperUser.login_user_login;
-  const finalUserName = userName || helperUser.login_user_name;
+  // Quem fez sai da sessão; o corpo só completa o código do mesmo usuário.
+  const autor = autorDaRequisicao(req, userId, userName);
+  const finalUserId = autor.userId;
+  const finalUserName = autor.userName;
   const results: BatchResult[] = [];
 
   // Processar cada requisição (mantém sequencial para evitar race conditions)

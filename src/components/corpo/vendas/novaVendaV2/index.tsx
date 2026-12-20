@@ -38,6 +38,7 @@ import {
   type PermissaoPreco,
 } from '@/lib/vendas/regraPreco';
 import { faixaPromocao, foraDoLimite, limiteDaPromocao } from '@/lib/vendas/limitePromocao';
+import { limitarDescontoVista, MAX_DESCONTO_VISTA, percentualVista, precoComDescontoVista, totalItemVenda } from '@/lib/vendas/descontoVista';
 
 /** O que os outros itens da venda já levam da mesma promoção (o limite é da promoção inteira). */
 const promoNosOutros = (itens: any[], item: any) =>
@@ -58,6 +59,12 @@ const itemParaRegra = (r: any): ItemPreco => {
   };
 };
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/** Dias do título vencido mais antigo do cliente (0 = sem atraso). */
+const buscarDiasAtraso = async (codcli: string): Promise<number> => {
+  const r = await api.post('/api/vendas/postgresql/buscarAtraso', { codClient: codcli });
+  return Number(r.data?.[0]?.DIAS_ATRASO || 0);
+};
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -93,9 +100,11 @@ const MI_LABEL = 'text-gray-900 dark:text-white before:content-[" "] after:conte
 const MI_BTN = 'absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-zinc-600 text-gray-700 hover:text-gray-900 z-10';
 
 // ===================== Editor de Moeda (AG Grid v36 — reactiveCustomComponents) =====================
-const CurrencyEditor = ({ value, onValueChange, stopEditing }: any) => {
-  const [digits, setDigits] = React.useState('');
-  const pristineRef = React.useRef(true);
+const CurrencyEditor = ({ value, onValueChange, stopEditing, eventKey }: any) => {
+  // Digitou direto na célula selecionada: a tecla que abriu o editor já é o primeiro dígito.
+  const primeiro = /^[0-9]$/.test(String(eventKey ?? '')) ? String(eventKey) : '';
+  const [digits, setDigits] = React.useState(primeiro);
+  const pristineRef = React.useRef(!primeiro);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -104,7 +113,10 @@ const CurrencyEditor = ({ value, onValueChange, stopEditing }: any) => {
     }
   }, [digits, onValueChange]);
 
-  React.useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
+  React.useEffect(() => {
+    inputRef.current?.focus();
+    if (pristineRef.current) inputRef.current?.select();
+  }, []);
 
   const numVal = pristineRef.current ? (Number(value) || 0) : parseInt(digits || '0', 10) / 100;
   const display = numVal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -143,8 +155,6 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   // Modelo novo de acessos: desconto à vista só com a ação (os demais: como hoje).
   const pode = usePode('/vendas/centralVendasV2');
   const podeDescVista = pode('desc-a-vista');
-  const podeDescVistaRef = useRef(podeDescVista);
-  podeDescVistaRef.current = podeDescVista;
 
   // ---------- Persistência sessionStorage ----------
   const draftIdRef = useRef<string | null>(null);
@@ -578,6 +588,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       if (vendaSalvaRef.current) return;
       try {
         sessionStorage.setItem(SS_KEY, JSON.stringify({
+          draftId: draftIdRef.current, // reabriu a página: continua no mesmo orçamento
           selectedArmazem, clienteSelecionado, buscaCliente,
           vendedorSel, buscaVendedor,
           operadorSel, buscaOperador,
@@ -616,6 +627,10 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               kickback: cli.KICKBACK || cli.kickback || false,
               permiteLocalEntrega: (cli.LOCAL_ENTREGA || cli.local_entrega) === 'S',
             }));
+            const codAtraso = String(cli.CODCLI || cli.codcli || '').trim();
+            buscarDiasAtraso(codAtraso)
+              .then((dias) => setClienteSelecionado((prev: any) => (String(prev?.codcli || '').trim() === codAtraso ? { ...prev, diasAtrasado: dias } : prev)))
+              .catch(() => {});
             // Venda copiada: os itens trazem o preço da venda antiga — passa a valer o
             // preço atual da tabela do cliente (na edição, o preço negociado fica).
             let copia = false;
@@ -930,7 +945,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     try {
       const [resCredito, resAtraso] = await Promise.allSettled([
         api.post('/api/dbOracle/buscarCreditoTemp', { codcli }),
-        api.post('/api/vendas/postgresql/buscarAtraso', { codcli }),
+        buscarDiasAtraso(codcli),
       ]);
 
       if (resCredito.status === 'fulfilled' && resCredito.value.data) {
@@ -939,10 +954,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         saldo += creditoTemp;
       }
 
-      if (resAtraso.status === 'fulfilled' && resAtraso.value.data) {
-        const atraso = resAtraso.value.data;
-        diasAtrasado = Number(atraso.DIAS_ATRASO || atraso.dias_atraso || atraso.diasatraso || 0);
-      }
+      if (resAtraso.status === 'fulfilled') diasAtrasado = resAtraso.value;
     } catch {}
 
     setClienteSelecionado({
@@ -1084,7 +1096,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     }
   };
 
-  const executarSalvarOrcamento = useCallback(async (): Promise<{ ok: boolean; draft_id?: string; erro?: string }> => {
+  const executarSalvarOrcamento = async (): Promise<{ ok: boolean; draft_id?: string; erro?: string }> => {
     setSalvarStep('montando');
     setSalvarMsg('Preparando os dados do orçamento...');
 
@@ -1166,7 +1178,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setSalvarMsg(err?.message || 'Erro ao salvar orçamento');
       return { ok: false, erro: err?.message || 'Erro ao salvar orçamento' };
     }
-  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, localEntregaTexto, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, diasValidade]);
+  };
 
   // ---------- Finalizar Venda ----------
   const [envioOpen, setEnvioOpen] = useState(false);
@@ -1174,7 +1186,9 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
   const [envioMsg, setEnvioMsg] = useState('');
   const [envioResp, setEnvioResp] = useState<any>(null);
 
-  const handleFinalizarVenda = useCallback(async () => {
+  // Sem useCallback: com a lista de dependências, a venda podia sair com parcelas, operação ou
+  // observação de antes da última alteração.
+  const handleFinalizarVenda = async () => {
     setEnvioOpen(true);
     setEnvioStep('montando');
     setEnvioMsg('Preparando os dados para envio...');
@@ -1216,6 +1230,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           requisicao: requisicao || '',
           tipo_movimentacao: tipoMovimentacao,
           tipo_operacao: tipoOperacao,
+          draft_id: draftIdRef.current || undefined, // orçamento que virou venda sai da lista
         },
         itens: itensGrid.map((it: any, idx: number) => ({
           codprod: it.codprod,
@@ -1271,7 +1286,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       setEnvioStep('erro');
       setEnvioMsg(err?.response?.data?.error || err?.message || 'Erro ao finalizar venda');
     }
-  }, [clienteSelecionado, itensGrid, prazosArray, documento, user, pedido, transporteSel, valTranspDec, localEntregaTexto, prazo, obs, obsFat, vendedorSel, operadorSel, fPagamento, requisicao, permPreco, regraTabela]);
+  };
 
   // ---------- Calcular impostos de um item ----------
   const calcularImpostoItem = useCallback(async (item: any) => {
@@ -1283,7 +1298,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         // Com local de entrega, o imposto é o do cliente do local (igual ao Delphi).
         codCli: clienteDoImposto(codcli, localEntrega?.codigo, tipoMovimentacao, tipoOperacao),
         quantidade: item.qtd,
-        valorUnitario: item.prunit,
+        valorUnitario: precoComDescontoVista(item.prunit, item.desconto_percentual),
         tipoMovimentacao: tipoMovimentacao,
         tipoOperacao: tipoOperacao,
         tipoFatura: 'NOTA_FISCAL',
@@ -1300,6 +1315,39 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       return item;
     }
   }, [clienteSelecionado, localEntrega?.codigo, tipoMovimentacao, tipoOperacao]);
+
+  // Refaz o imposto do item e ignora a resposta se ele mudou enquanto calculava.
+  const recalcularImposto = useCallback((item: any) => {
+    if (!clienteSelecionado?.codcli) return;
+    calcularImpostoItem(item).then((imp) => {
+      setItensGrid((prev) => prev.map((r) => r.codprod === item.codprod && r.qtd === item.qtd && r.prunit === item.prunit
+        && (Number(r.desconto_percentual) || 0) === (Number(item.desconto_percentual) || 0)
+        ? { ...r, impostos: imp.impostos, total_com_impostos: imp.total_com_impostos, campos_fiscais: imp.campos_fiscais } : r));
+    });
+  }, [calcularImpostoItem, clienteSelecionado?.codcli]);
+
+  // Desconto à vista no item: 0 a 2%, sem passar da margem mínima (exceto MPV). Promoção e
+  // desconto à vista não valem juntos: com o desconto, a promoção sai e volta o preço de tabela.
+  const comDescontoVista = (row: any, pct: unknown) => {
+    const tiraPromo = percentualVista(pct) > 0 && row.promoAtiva && row.promocao;
+    const prunit = tiraPromo ? Number(row.prvenda_original) || row.prunit : row.prunit;
+    const margem = precoMargemMinima(regraTabela, Number(row.custo) || 0, (row.origem || 'N') === 'S');
+    const desc = limitarDescontoVista(prunit, pct, margem, temMPV);
+    return { ...row, prunit, promoAtiva: tiraPromo ? false : row.promoAtiva, desconto_percentual: desc, total_item: totalItemVenda(row.qtd, prunit, desc) };
+  };
+  const alternarDescontoVista = (codprods: string[]) => {
+    if (!podeDescVista) { toast({ title: 'Sem permissão para desconto à vista' }); return; }
+    const alvo = itensGrid.filter((r) => codprods.includes(r.codprod));
+    if (!alvo.length) return;
+    const ligar = !alvo.every((r) => (Number(r.desconto_percentual) || 0) > 0);
+    const novos = new Map<string, any>(alvo.map((r) => [r.codprod, comDescontoVista(r, ligar ? MAX_DESCONTO_VISTA : 0)]));
+    setItensGrid((prev) => prev.map((r) => novos.get(r.codprod) ?? r));
+    novos.forEach((r) => recalcularImposto(r));
+    const limitados = Array.from(novos.values()).filter((r) => ligar && r.desconto_percentual < MAX_DESCONTO_VISTA);
+    if (limitados.length) toast({ title: 'Desconto limitado pela margem mínima', description: limitados.map((r) => `${r.ref || r.codprod}: ${fmtPerc(r.desconto_percentual)}`).join(' · ') });
+  };
+  const descontoVistaTodosRef = useRef<() => void>(() => {});
+  descontoVistaTodosRef.current = () => alternarDescontoVista(itensGrid.map((r) => r.codprod));
 
   // Informou, trocou ou tirou o local de entrega: recalcula o imposto dos itens da grade.
   const localCalculadoRef = useRef<string>(localEntregaSel?.codigo || '');
@@ -1371,7 +1419,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
               prunit: item.prunit,
               prvenda_original: item.prvenda_original ?? novos[idx].prvenda_original,
               desconto_percentual: descAtVista,
-              total_item: item.qtd * item.prunit * (1 - descAtVista / 100),
+              total_item: totalItemVenda(item.qtd, item.prunit, descAtVista),
               demanda: item.demanda ?? novos[idx].demanda ?? 'S',
               qtdpnd: item.qtdpnd ?? novos[idx].qtdpnd ?? 0,
               promocao: item.promocao ?? novos[idx].promocao ?? null,
@@ -1383,13 +1431,14 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         });
         // Calcular impostos em background
         if (clienteSelecionado?.codcli) {
-          calcularImpostoItem(item).then(itemComImposto => {
+          const descAtual = itensGrid.find((r) => r.codprod === item.codprod)?.desconto_percentual || 0;
+          calcularImpostoItem({ ...item, desconto_percentual: descAtual }).then(itemComImposto => {
             setItensGrid((prev) => prev.map(r => r.codprod === item.codprod ? { ...r, impostos: itemComImposto.impostos, total_com_impostos: itemComImposto.total_com_impostos, campos_fiscais: itemComImposto.campos_fiscais } : r));
           });
         }
       }
     });
-  }, [clienteSelecionado, calcularImpostoItem]);
+  }, [clienteSelecionado, calcularImpostoItem, itensGrid]);
 
   // Atualizar preços dos itens do carrinho por tipo de preço + recalcular impostos
   const atualizarPrecosCarrinho = useCallback((tipoPreco: string) => {
@@ -1406,7 +1455,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                 const desc = Number(item.desconto_percentual) || 0;
                 // item com a promoção ligada: o desconto é refeito sobre a tabela nova
                 const prunit = itemParaRegra({ ...item, prvenda_original: novoPreco }).precoPromocao ?? novoPreco;
-                return { ...item, prvenda_original: novoPreco, prunit, total_item: item.qtd * prunit * (1 - desc / 100) };
+                return { ...item, prvenda_original: novoPreco, prunit, total_item: totalItemVenda(item.qtd, prunit, desc) };
               }
               return item;
             });
@@ -1442,7 +1491,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           if (promocao && promocao.id_promocao_item === item.promocao?.id_promocao_item
             && !foraDoLimite(limiteDaPromocao(promocao), Number(item.qtd) || 0, promoNosOutros(prev, item))) return { ...item, promocao };
           const prunit = Number(item.prvenda_original) || Number(item.prunit);
-          const novo = { ...item, promocao, promoAtiva: false, prunit, total_item: item.qtd * prunit * (1 - (Number(item.desconto_percentual) || 0) / 100) };
+          const novo = { ...item, promocao, promoAtiva: false, prunit, total_item: totalItemVenda(item.qtd, prunit, item.desconto_percentual) };
           calcularImpostoItem(novo).then((imp) => {
             if (vivo) setItensGrid((pr: any[]) => pr.map((r) => r.codprod === item.codprod ? { ...r, impostos: imp.impostos, total_com_impostos: imp.total_com_impostos, campos_fiscais: imp.campos_fiscais } : r));
           });
@@ -1505,7 +1554,9 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     const precoSemPromo = Number(event.data?.prvenda_original) || Number(event.data?.prunit) || 0;
     setItensGrid((prev) => {
       const novos = [...prev];
-      const row = { ...novos[rowIndex] };
+      const idx = prev.findIndex((r) => r.codprod === event.data?.codprod); // a grade pode estar ordenada
+      if (idx < 0) return prev;
+      const row = { ...novos[idx] };
 
       if (field === 'qtd') {
         row.qtd = qtdEditada;
@@ -1516,7 +1567,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       } else if (field === 'prunit') {
         row.prunit = precoEditado;
       } else if (field === 'desconto_percentual') {
-        row.desconto_percentual = Math.min(Math.max(Number(event.newValue) || 0, 0), 2);
+        row.desconto_percentual = percentualVista(event.newValue);
       }
 
       // Promoção e desconto à vista são mutuamente exclusivos
@@ -1536,39 +1587,25 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         row.prunit = Number(row.prvenda_original) || row.prunit;
       }
 
-      // Calcular preço efetivo (preço vendido - desconto à vista)
-      const desc = Number(row.desconto_percentual) || 0;
-      const precoEfetivo = row.prunit * (1 - desc / 100);
+      // Desconto à vista não passa da margem mínima da tabela do cliente
+      const margem = precoMargemMinima(regraTabela, Number(row.custo) || 0, (row.origem || 'N') === 'S');
+      row.desconto_percentual = limitarDescontoVista(row.prunit, row.desconto_percentual, margem, temMPV);
+      row.total_item = totalItemVenda(row.qtd, row.prunit, row.desconto_percentual);
 
-      // Verificar margem: preço efetivo vs margem mínima da tabela do cliente
-      const precoMinimo = precoMargemMinima(regraTabela, Number(row.custo) || 0, (row.origem || 'N') === 'S') ?? 0;
-
-      // Se preço efetivo ficou abaixo da margem, limitar o desconto
-      if (precoMinimo > 0 && precoEfetivo < precoMinimo && desc > 0 && !temMPV) {
-        // Calcular desconto máximo que mantém na margem
-        const descMax = row.prunit > 0 ? ((row.prunit - precoMinimo) / row.prunit) * 100 : 0;
-        row.desconto_percentual = Math.max(Math.round(descMax * 100) / 100, 0);
-      }
-
-      // Recalcular total com desconto à vista
-      const descFinal = Number(row.desconto_percentual) || 0;
-      row.total_item = row.qtd * row.prunit * (1 - descFinal / 100);
-
-      novos[rowIndex] = row;
+      novos[idx] = row;
       return novos;
     });
     // Recalcular impostos em background após edição de qtd ou preço
-    if ((field === 'qtd' || field === 'prunit') && clienteSelecionado?.codcli) {
+    if (field === 'qtd' || field === 'prunit' || field === 'desconto_percentual') {
       const rowData = event.data;
       if (rowData) {
         const qtd = field === 'qtd' ? qtdEditada : rowData.qtd;
         const prunit = field === 'prunit' ? precoEditado : desligarPromo ? precoSemPromo : rowData.prunit;
-        calcularImpostoItem({ ...rowData, qtd, prunit }).then(itemComImposto => {
-          setItensGrid(prev => prev.map(r => r.codprod === rowData.codprod ? { ...r, impostos: itemComImposto.impostos, total_com_impostos: itemComImposto.total_com_impostos, campos_fiscais: itemComImposto.campos_fiscais } : r));
-        });
+        const margem = precoMargemMinima(regraTabela, Number(rowData.custo) || 0, (rowData.origem || 'N') === 'S');
+        recalcularImposto({ ...rowData, qtd, prunit, desconto_percentual: limitarDescontoVista(prunit, rowData.desconto_percentual, margem, temMPV) });
       }
     }
-  }, [temMPV, permPreco, regraTabela, toast, clienteSelecionado, calcularImpostoItem, itensGrid]);
+  }, [temMPV, permPreco, regraTabela, toast, recalcularImposto, itensGrid]);
 
   const ProdutoCellRenderer = useCallback((props: any) => {
     const d = props.data;
@@ -1959,8 +1996,6 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
     if (parcelasCartao > maxParcelasCartao) setParcelasCartao(maxParcelasCartao);
   }, [isCartaoCredito, maxParcelasCartao]);
 
-  const totalComAcrescimo = totalVenda;
-
   // Texto do obsfat montado automaticamente (mesmo padrão Delphi)
   const obsfatTexto = useMemo(() => {
     const fpDesc = fPagamento ? (opcoesFP.find(f => f.id === fPagamento)?.descricao || '') : '';
@@ -2096,15 +2131,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
       // Ctrl+D desconto à vista em todos
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
         e.preventDefault(); e.stopImmediatePropagation();
-        if (!podeDescVistaRef.current) { toast({ title: 'Sem permissão para desconto à vista' }); return; }
-        setItensGrid((prev) => {
-          if (prev.length === 0) return prev;
-          const todosAtivos = prev.every(i => (Number(i.desconto_percentual) || 0) > 0);
-          return prev.map(row => {
-            const novoDesc = todosAtivos ? 0 : 2;
-            return { ...row, desconto_percentual: novoDesc, total_item: row.qtd * row.prunit * (1 - novoDesc / 100) };
-          });
-        });
+        descontoVistaTodosRef.current();
         return;
       }
 
@@ -2196,20 +2223,15 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
         return;
       }
       // Ativando promoção: aplica desconto da promoção + zera desconto à vista
-      const tipo = (promo.tipo_desconto_item || promo.tipo_desconto || '').toUpperCase();
-      const valor = Number(promo.valor_desconto_item ?? promo.valor_desconto) || 0;
-      if (tipo.includes('PERC')) {
-        novoPreco = precoOriginal * (1 - valor / 100);
-      } else {
-        novoPreco = Math.max(precoOriginal - valor, 0);
-      }
+      novoPreco = precoComPromocao(precoOriginal, promo.tipo_desconto_item || promo.tipo_desconto, promo.valor_desconto_item ?? promo.valor_desconto);
       novoDesconto = 0; // Promoção e desconto à vista são mutuamente exclusivos
     }
 
-    const totalItem = (Number(e.data.qtd) || 0) * novoPreco * (1 - novoDesconto / 100);
+    const totalItem = totalItemVenda(e.data.qtd, novoPreco, novoDesconto);
     const updated = { ...e.data, promoAtiva: novoEstado, prunit: novoPreco, desconto_percentual: novoDesconto, total_item: totalItem };
     e.node.setData(updated);
-    setItensGrid((prev: any[]) => prev.map((r, i) => i === e.rowIndex ? { ...r, ...updated } : r));
+    setItensGrid((prev: any[]) => prev.map((r) => r.codprod === updated.codprod ? { ...r, ...updated } : r));
+    recalcularImposto(updated); // senão o Total c/ Imp. fica com o preço de antes
   };
 
   return (
@@ -2472,16 +2494,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md shadow-sm transition-colors">
                   <Plus size={14} /> Adicionar Item
                 </button>
-                {podeDescVista && <button onClick={() => {
-                  setItensGrid((prev) => {
-                    if (prev.length === 0) return prev;
-                    const todosAtivos = prev.every(i => (Number(i.desconto_percentual) || 0) > 0);
-                    return prev.map(row => {
-                      const novoDesc = todosAtivos ? 0 : 2;
-                      return { ...row, desconto_percentual: novoDesc, total_item: row.qtd * row.prunit * (1 - novoDesc / 100) };
-                    });
-                  });
-                }}
+                {podeDescVista && <button onClick={() => alternarDescontoVista(itensGrid.map((r) => r.codprod))}
                   className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${todosDescontoAvista ? 'bg-purple-600 hover:bg-purple-700 text-white' : temDescontoAvista ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 dark:bg-zinc-700 dark:hover:bg-zinc-600 dark:text-gray-300 dark:border-zinc-600'}`}
                   title="Ativar/desativar 2% desc. à vista em todos (Ctrl+D)"
                 >
@@ -2568,24 +2581,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
                     togglePromo(e);
                   }
                   if (col === 'desconto_percentual' && e.data) {
-                    const descAtual = Number(e.data.desconto_percentual) || 0;
-                    const novoDesc = descAtual === 0 ? 2 : 0;
-                    const rowIdx = e.rowIndex;
-                    // Se ativar desconto à vista e tem promoção → desativa promoção e volta preço original
-                    let novoPreco = e.data.prunit;
-                    let promoAtiva = e.data.promoAtiva;
-                    let promocao = e.data.promocao;
-                    if (novoDesc > 0 && promoAtiva && promocao) {
-                      promoAtiva = false;
-                      novoPreco = Number(e.data.prvenda_original) || novoPreco;
-                    }
-                    const totalItem = e.data.qtd * novoPreco * (1 - novoDesc / 100);
-                    e.node.setData({ ...e.data, desconto_percentual: novoDesc, prunit: novoPreco, promoAtiva, total_item: totalItem });
-                    setItensGrid((prev) => {
-                      const novos = [...prev];
-                      novos[rowIdx] = { ...novos[rowIdx], desconto_percentual: novoDesc, prunit: novoPreco, promoAtiva, total_item: totalItem };
-                      return novos;
-                    });
+                    alternarDescontoVista([e.data.codprod]);
                   }
                 }}
                 onCellKeyDown={(e: any) => {
@@ -3109,6 +3105,7 @@ const NovaVendaV2 = ({ onSaved }: { onSaved?: () => void }) => {
           avistaMotivo: isAvista ? avistaMotivo : null,
                             requisicao: requisicao || '',
                             tipo_movimentacao: 'SAIDA', tipo_operacao: 'VENDA',
+                            draft_id: draftIdRef.current || undefined,
                           },
                           itens: itensGrid.map((it: any, idx: number) => ({
                             codprod: it.codprod, qtd: it.qtd, prunit: it.prunit, arm_id: armId,

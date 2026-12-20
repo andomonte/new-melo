@@ -3,6 +3,7 @@ import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPoolFilial } from '@/lib/pg';
 import { gerarComprovante } from '@/lib/financeiro/gerarComprovante';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { TIPOS_TARIFA } from '@/lib/financeiro/estornarBaixa';
 
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -55,6 +56,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ erro: 'cod_receb é obrigatório' });
     }
 
+    // Transação desde já: o FOR UPDATE abaixo só trava o título dentro dela (duas baixas juntas).
+    await client.query('BEGIN');
+
     // Validar se o título existe e não está cancelado
     const verificarQuery = `
       SELECT 
@@ -100,9 +104,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const novoValorRec = recebidoAtual + valorReceberNum + jurosNum;
     const valorTotal = parseFloat(titulo.valor_pgto || 0);
     const totalmentePago = novoValorRec >= valorTotal ? 'S' : 'N';
-
-    // Iniciar transação
-    await client.query('BEGIN');
 
     // bradesco = 'B' quando o título é quitado; senão mantém o valor atual.
     // Calculado em JS e passado como $9 para NÃO reusar $3 em dois contextos
@@ -188,7 +189,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Valores base para o lançamento principal
     const baseDtPgto = dt_pgto || new Date().toISOString().split('T')[0];
     const valuesPrincipal: Record<string, any> = {
-      cod_freceb: String(novoCodF),
+      cod_freceb: String(novoCodF).padStart(3, '0'),
       cod_receb: cod_receb,
       valor: valorReceberNum,
       dt_pgto: baseDtPgto,
@@ -234,7 +235,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (jurosNum > 0) {
       novoCodF = String((parseInt(String(novoCodF), 10) || 0) + 1);
       const valuesJuros: Record<string, any> = {
-        cod_freceb: String(novoCodF),
+        cod_freceb: String(novoCodF).padStart(3, '0'),
         cod_receb: cod_receb,
         valor: jurosNum,
         dt_pgto: baseDtPgto,
@@ -266,10 +267,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     // 2. REDUZIR DÉBITO DO CLIENTE (Red_Debcli) - Paridade Oracle
-    // Somente quando tipo='D' (Débito) e sf='S' (Soma)
+    // Todo lançamento que soma (sf='S') e não é tarifa, igual ao Caixa; o estorno devolve o mesmo valor.
     const tipoFinal = tipo || 'D';
     const sfFinal = sf || 'S';
-    if (tipoFinal === 'D' && sfFinal === 'S') {
+    if (!TIPOS_TARIFA.includes(tipoFinal) && sfFinal === 'S') {
       // Buscar codcli do título
       const clienteRes = await client.query(
         'SELECT codcli FROM dbreceb WHERE cod_receb = $1',
@@ -389,6 +390,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       detalhes: error instanceof Error ? error.message : 'Erro desconhecido',
     });
   } finally {
+    // Saídas de validação deixam a transação aberta; depois do COMMIT isto não faz nada.
+    await client.query('ROLLBACK').catch(() => {});
     client.release();
   }
 }

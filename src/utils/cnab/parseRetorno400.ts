@@ -29,7 +29,8 @@ export interface RetornoDetalhe {
   numeroInscricao: string;                 // CPF/CNPJ do sacado
   codigoEmpresa: string;                   // Código da empresa
   numeroControle: string;                  // Número de controle do participante (uso da empresa)
-  nossoNumero: string;                     // Nosso número (identificador do título no banco)
+  nossoNumero: string;                     // Nosso número (Bradesco: 11 posições sem DV; Santander: 8 com DV)
+  digitoNossoNumero: string;               // Dígito verificador do nosso número
   carteira: string;                        // Código da carteira
   codigoOcorrencia: string;                // Código da ocorrência (02, 06, 09, etc)
   dataOcorrencia: string;                  // Data da ocorrência (DDMMAA)
@@ -137,7 +138,8 @@ function parseHeader(linha: string): RetornoHeader {
     codigoBanco: linha.substring(76, 79),                    // Posições 077-079
     nomeBanco: linha.substring(79, 94).trim(),               // Posições 080-094
     dataGeracao: converterData(linha.substring(94, 100)),    // Posições 095-100
-    numeroSequencialArquivo: linha.substring(108, 113).trim(), // Posições 109-113
+    // Bradesco: posições 109-113. O Santander deixa ali '00000' e numera em 392-394.
+    numeroSequencialArquivo: (linha.substring(76, 79) === '033' ? linha.substring(391, 394) : linha.substring(108, 113)).trim(),
     versaoLayout: linha.substring(390, 394).trim(),          // Posições 391-394
   };
 }
@@ -152,12 +154,13 @@ function parseDetalheBradesco(linha: string): RetornoDetalhe {
     numeroInscricao: linha.substring(3, 17).trim(),               // Posições 004-017
     codigoEmpresa: linha.substring(17, 37).trim(),                // Posições 018-037
     numeroControle: linha.substring(37, 62).trim(),               // Posições 038-062 (uso da empresa)
-    nossoNumero: linha.substring(62, 70).trim(),                  // Posições 063-070 (nosso número sem DV)
+    nossoNumero: linha.substring(70, 81).trim(),                  // Posições 071-081 (nosso número sem DV)
+    digitoNossoNumero: linha.substring(81, 82).trim(),            // Posição 082
     carteira: linha.substring(107, 108),                          // Posição 108
     codigoOcorrencia: linha.substring(108, 110),                  // Posições 109-110
     dataOcorrencia: converterData(linha.substring(110, 116)),     // Posições 111-116
     numeroDocumento: linha.substring(116, 126).trim(),            // Posições 117-126
-    identificacaoTitulo: linha.substring(62, 70).trim(),          // Nosso número
+    identificacaoTitulo: linha.substring(70, 81).trim(),          // Nosso número
     dataVencimento: converterData(linha.substring(146, 152)),     // Posições 147-152
     valorTitulo: converterValor(linha.substring(152, 165), 2),    // Posições 153-165
     codigoBanco: linha.substring(165, 168),                       // Posições 166-168
@@ -175,7 +178,7 @@ function parseDetalheBradesco(linha: string): RetornoDetalhe {
     motivoOcorrencia: linha.substring(318, 328).trim(),           // Posições 319-328
     numeroCartorio: linha.substring(368, 370).trim(),             // Posições 369-370
     numeroProtocolo: linha.substring(370, 380).trim(),            // Posições 371-380
-    nomeSacado: linha.substring(18, 62).trim(),                   // Extrair do número de controle/razão
+    nomeSacado: '',                                               // O retorno não traz; vem do cadastro
   };
 }
 
@@ -189,8 +192,9 @@ function parseDetalheSantander(linha: string): RetornoDetalhe {
     numeroInscricao: linha.substring(3, 17).trim(),               // Posições 004-017
     codigoEmpresa: linha.substring(17, 37).trim(),                // Posições 018-037
     numeroControle: linha.substring(37, 62).trim(),               // Posições 038-062
-    nossoNumero: linha.substring(62, 70).trim(),                  // Posições 063-070
-    carteira: linha.substring(107, 110),                          // Posições 108-110
+    nossoNumero: linha.substring(62, 70).trim(),                  // Posições 063-070 (com DV)
+    digitoNossoNumero: linha.substring(69, 70).trim(),            // Posição 070
+    carteira: '',                                                 // Não gravada pelo Delphi no Santander
     codigoOcorrencia: linha.substring(108, 110),                  // Posições 109-110
     dataOcorrencia: converterData(linha.substring(110, 116)),     // Posições 111-116
     numeroDocumento: linha.substring(116, 126).trim(),            // Posições 117-126
@@ -209,10 +213,10 @@ function parseDetalheSantander(linha: string): RetornoDetalhe {
     valorPago: converterValor(linha.substring(253, 266), 2),
     jurosMulta: converterValor(linha.substring(266, 279), 2),
     outrosCreditos: converterValor(linha.substring(279, 292), 2),
-    motivoOcorrencia: linha.substring(318, 328).trim(),
+    motivoOcorrencia: '',                                         // Não gravado pelo Delphi no Santander
     numeroCartorio: '',
     numeroProtocolo: '',
-    nomeSacado: linha.substring(18, 62).trim(),
+    nomeSacado: '',
   };
 }
 

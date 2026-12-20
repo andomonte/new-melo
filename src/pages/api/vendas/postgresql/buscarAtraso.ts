@@ -25,7 +25,8 @@ export default async function Sec(
 
     const querySql = `
       SELECT
-          MIN(dt_venc) AS dt_min
+          MIN(dt_venc) AS dt_min,
+          GREATEST(COALESCE(EXTRACT(DAY FROM NOW() - MIN(dt_venc))::int, 0), 0) AS dias_atraso
       FROM dbreceb             -- Table name in lowercase
       WHERE rec ILIKE $1         -- Column name in lowercase
         AND cancel ILIKE $2      -- Column name in lowercase

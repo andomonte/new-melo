@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { totalItemVenda } from '@/lib/vendas/descontoVista';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { parseCookies } from 'nookies';
@@ -240,7 +241,7 @@ export default async function handler(
       const qtd = Number(item.qtd || item.quantidade || 0);
       const prunit = Number(item.prunit || item.precoItemEditado || item.preco || 0);
       const desconto = Number(item.desconto || 0);
-      const totalItem = qtd * prunit * (1 - desconto / 100);
+      const totalItem = totalItemVenda(qtd, prunit, desconto);
 
       // Usar impostos JÁ CALCULADOS do draft (campos ou impostos)
       const aliqIcms = Number(item.aliquotas?.icms || item.campos?.icms || item.icms || 0);

@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 // Readonly interfaces for immutability and type safety
 interface ReadonlyPedidoParaConferencia {
@@ -178,7 +179,8 @@ export default async function handler(
         LEFT JOIN dbfunc_estoque ven ON v.codvend = ven.matricula
         LEFT JOIN dbfunc_estoque sep ON v.separador = sep.matricula
         LEFT JOIN dbfunc_estoque conf ON v.conferente = conf.matricula
-        WHERE v.statuspedido = '4' 
+        WHERE v.statuspedido = '4'
+          AND ${sqlNaoCancelada('v')}
           AND (v.conferente IS NULL OR v.conferente = '')
       ),
       pedidos_formatados AS (
@@ -228,7 +230,8 @@ export default async function handler(
         LEFT JOIN dbfunc_estoque ven ON v.codvend = ven.matricula
         LEFT JOIN dbfunc_estoque sep ON v.separador = sep.matricula
         LEFT JOIN dbfunc_estoque conf ON v.conferente = conf.matricula
-        WHERE v.statuspedido = '4' 
+        WHERE v.statuspedido = '4'
+          AND ${sqlNaoCancelada('v')}
           AND v.conferente = $1
       ),
       pedidos_formatados AS (

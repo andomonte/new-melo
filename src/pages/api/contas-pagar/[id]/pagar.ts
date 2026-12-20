@@ -3,6 +3,7 @@ import { sincronizarCreditoAposBaixa } from '@/lib/compras/creditoFornecedor';
 import { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 interface DadosPagamento {
   valor_pago: number;
@@ -13,6 +14,9 @@ interface DadosPagamento {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res as NextApiResponse, '/admin/financeiro/contasAPagar', ['pagar', 'pagar-em-lote', 'pagar-esta-parcela', 'conciliacao']))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({
       success: false,

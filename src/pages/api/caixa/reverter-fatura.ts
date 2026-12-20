@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { desfazerEntregaEstoque } from '@/lib/vendas/estoqueVenda';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 /**
  * POST /api/caixa/reverter-fatura   { codfat }
@@ -17,6 +18,9 @@ import { desfazerEntregaEstoque } from '@/lib/vendas/estoqueVenda';
  * autorizada só sai por cancelamento na SEFAZ, nunca por delete.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/admin/financeiro/caixa', 'faturar-e-emitir-nota'))) return;
+
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido.' });
   const codfat = String(req.body?.codfat || '').trim();
   if (!codfat) return res.status(400).json({ erro: 'Informe codfat.' });

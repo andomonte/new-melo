@@ -14,7 +14,7 @@ export function TelaSelecao({ onSelecionarRemessa, onSelecionarImportacao }: Tel
           O que você deseja fazer?
         </h2>
         <p className="text-gray-600 dark:text-gray-400">
-          Escolha entre gerar uma nova remessa ou importar um arquivo de retorno DDA
+          Escolha entre gerar uma nova remessa ou importar o retorno do banco
         </p>
       </div>
 
@@ -37,7 +37,7 @@ export function TelaSelecao({ onSelecionarRemessa, onSelecionarImportacao }: Tel
           </div>
         </div>
 
-        {/* Opção Importar Retorno DDA */}
+        {/* Opção Importar Retorno */}
         <div
           onClick={onSelecionarImportacao}
           className="cursor-pointer bg-gradient-to-br from-green-50 to-green-100 dark:from-green-900/20 dark:to-green-800/20 border-2 border-green-200 dark:border-green-700 rounded-lg p-8 hover:border-green-300 dark:hover:border-green-600 hover:shadow-lg transition-all duration-200"
@@ -50,7 +50,7 @@ export function TelaSelecao({ onSelecionarRemessa, onSelecionarImportacao }: Tel
               Importar Retorno Cobrança
             </h3>
             <p className="text-green-700 dark:text-green-300 text-sm text-center">
-              Processar arquivo de retorno bancário e importar títulos para contas a pagar
+              Ler o arquivo do banco e dar baixa dos boletos pagos no Contas a Receber
             </p>
           </div>
         </div>

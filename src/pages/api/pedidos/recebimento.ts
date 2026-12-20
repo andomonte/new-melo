@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 interface PedidoRecebimento {
   NrVenda: string;
@@ -77,7 +78,7 @@ export default async function handler(
     } else {
       // Quando NÃO há pesquisa: aplicar filtro de status
       if (statusFiltro && statusFiltro !== '') {
-        whereConditions.push(`v.statuspedido = $${paramIndex}`);
+        whereConditions.push(`v.statuspedido = $${paramIndex} AND ${sqlNaoCancelada('v')}`);
         queryParams.push(statusFiltro);
         paramIndex++;
       }
@@ -114,6 +115,7 @@ export default async function handler(
         COALESCE(v.nome, '') as Vendedor,
         v.data as horario,
         COALESCE(v.statuspedido, '1') as statuspedido,
+        NOT ${sqlNaoCancelada('v')} as cancelada,
         EXISTS(SELECT 1 FROM dbservimp s WHERE s."CODIGO" = v.codvenda AND s."IMPRESSO" = 'N') as na_fila
       FROM dbvenda v
       LEFT JOIN dbclien c ON v.codcli = c.codcli
@@ -139,7 +141,7 @@ export default async function handler(
       Cliente: row.cliente,
       Vendedor: row.vendedor,
       horario: row.horario,
-      status: getStatusDescription(row.statuspedido),
+      status: row.cancelada ? 'Cancelada' : getStatusDescription(row.statuspedido),
       naFilaImpressao: row.na_fila,
     }));
 

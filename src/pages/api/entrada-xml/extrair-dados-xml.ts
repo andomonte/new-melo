@@ -56,38 +56,6 @@ export default async function handler(
     });
   }
 
-  // Fallback para dados mock apenas para NFes de teste
-  if (typeof nfe_id === 'string' && (nfe_id.startsWith('MOCK') || nfe_id.startsWith('99'))) {
-    console.log('Usando dados mock para NFe de teste:', nfe_id);
-    const mockItens: NFeItemXML[] = [
-      {
-        id: '1',
-        codigo_produto: '',
-        descricao: 'ALTO-FALANTE P4X 69 TOYOTA',
-        codigo_barras: '85182100',
-        ncm: '85182100',
-        cfop: '6949',
-        unidade: 'P',
-        quantidade: 2,
-        valor_unitario: 84.90,
-        valor_total: 169.80
-      },
-      {
-        id: '2',
-        codigo_produto: '',
-        descricao: 'PRODUTO TESTE 2',
-        codigo_barras: '12345678',
-        ncm: '84159000',
-        cfop: '6949',
-        unidade: 'P',
-        quantidade: 5,
-        valor_unitario: 45.00,
-        valor_total: 225.00
-      }
-    ];
-    return res.status(200).json({ success: true, data: { itens: mockItens } });
-  }
-
   let client;
 
   try {

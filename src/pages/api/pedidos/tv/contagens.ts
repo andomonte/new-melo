@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 interface ContagensPedidos {
   aguardando: number;
@@ -33,6 +34,7 @@ export default async function handler(
         COUNT(*) as total
       FROM dbvenda v
       WHERE v.statuspedido IN ('1', '2', '3', '4')
+        AND ${sqlNaoCancelada('v')}
     `;
 
     const result = await client.query(contagensQuery);

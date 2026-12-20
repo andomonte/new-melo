@@ -1,14 +1,2 @@
-//import Home from '@/components/home';
-import React from 'react';
-import Faturamento from '@/components/menus/comprador';
-import withAuth from '@/utils/withAuth';
-
-const Page = () => {
-  if (typeof window !== 'undefined') {
-    window.history.replaceState(window.history.state, '', '/compras/historicoCompra');
-  }
-
-  return <Faturamento tela={'historicoCompra'} />;
-};
-
-export default withAuth(Page, ['COMPRAS']);
+// Endereço usado pelo menu e pela permissão; a página é a mesma de /compras/historicoCompra.
+export { default } from '@/pages/compras/historicoCompra';

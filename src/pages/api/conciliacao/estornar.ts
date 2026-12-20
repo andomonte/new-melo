@@ -1,12 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { estornarBaixaTitulo } from '@/lib/financeiro/estornarBaixa';
 
 /**
  * POST /api/conciliacao/estornar { lin_id, usuario }
  *
- * Estorna a conciliação de UMA linha: reverte a baixa dos títulos (rec/dt_pgto/valor_rec + 'E'
- * em dbfreceb, igual ao Retirar Baixa), cancela o comprovante (aut_cancel=1) e volta a linha
+ * Estorna a conciliação de UMA linha: reverte a baixa dos títulos (mesma regra do
+ * Retirar Baixa, lib/financeiro/estornarBaixa.ts), cancela o comprovante (aut_cancel=1) e volta a linha
  * para 'pendente' (ou 'a_identificar' se não havia cliente). Transação única.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -31,20 +32,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     await client.query('BEGIN');
     try {
-      for (const codReceb of codRecebs) {
-        const t = await client.query(`SELECT cancel FROM dbreceb WHERE cod_receb = $1 FOR UPDATE`, [codReceb]);
-        if (t.rows.length === 0 || t.rows[0].cancel === 'S') continue;
-        await client.query(
-          `UPDATE dbreceb SET rec = NULL, dt_pgto = NULL, valor_rec = 0 WHERE cod_receb = $1`,
-          [codReceb],
-        );
-        await client.query(
-          `INSERT INTO dbfreceb (cod_freceb, cod_receb, valor, dt_pgto, dt_emissao, tipo, sf, nome)
-           VALUES ((SELECT COALESCE(MAX(CAST(cod_freceb AS INTEGER)),0)+1 FROM dbfreceb WHERE cod_receb=$1),
-                   $1, 0, CURRENT_DATE, CURRENT_DATE, 'E', 'N', 'Estorno conciliação')`,
-          [codReceb],
-        );
-      }
+      for (const codReceb of codRecebs) await estornarBaixaTitulo(client, codReceb, 'Estorno conciliação');
 
       if (linha.lin_aut_id) {
         await client.query(`UPDATE fin_autenticacao SET aut_cancel = 1 WHERE aut_id = $1::numeric`, [String(linha.lin_aut_id)]);

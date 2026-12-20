@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { sqlNaoCancelada, motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Conferência — iniciar conferência por MATRÍCULA + CÓDIGO + Nº DO PEDIDO.
@@ -12,6 +13,7 @@ import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
  *  - primeiro acesso (codigoacesso===matricula) → exige criar código antes
  *  - pedido localizado por nrovenda (ignora zeros à esquerda)
  *  - venda precisa estar em statuspedido='3' (separação finalizada)
+ *  - venda bloqueada ou cancelada não é conferida
  *  - 1 conferência ativa por conferente (bloqueia se já tem statuspedido='4')
  *  - grava statuspedido='4', conferente=matricula, inicioconferencia=NOW()
  */
@@ -39,7 +41,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // 1 conferência ativa por conferente
     const ativa = await client.query(
-      `SELECT nrovenda FROM dbvenda WHERE conferente = $1 AND statuspedido = '4' LIMIT 1`,
+      `SELECT nrovenda FROM dbvenda WHERE conferente = $1 AND statuspedido = '4' AND ${sqlNaoCancelada('')} LIMIT 1`,
       [func.matricula],
     );
     if (ativa.rows.length > 0) {
@@ -51,7 +53,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // localizar venda por nrovenda (ignora zeros à esquerda)
     const v = await client.query(
-      `SELECT codvenda, nrovenda, statuspedido, conferente
+      `SELECT codvenda, nrovenda, statuspedido, conferente, status, cancel
          FROM dbvenda
         WHERE regexp_replace(COALESCE(nrovenda,''), '^0+', '') = regexp_replace($1, '^0+', '')
         ORDER BY data DESC NULLS LAST LIMIT 1`,
@@ -61,6 +63,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(404).json({ error: `Pedido ${nroPedido} não encontrado.`, code: 'PEDIDO_NAO_ENCONTRADO' });
     }
     const venda = v.rows[0];
+
+    const parada = motivoVendaParada(venda);
+    if (parada) {
+      return res.status(409).json({
+        error: `${parada}. Não confira o pedido ${venda.nrovenda}.`,
+        code: 'VENDA_PARADA',
+      });
+    }
 
     if (venda.statuspedido !== '3') {
       if (venda.statuspedido === '4') {
@@ -82,7 +92,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `UPDATE dbvenda
           SET statuspedido='4', conferente=$2, inicioconferencia=NOW(),
               finalizadopedido=NULL, dtupdate=NOW()
-        WHERE codvenda=$1 AND statuspedido='3' AND (conferente IS NULL OR conferente='' OR conferente=$2)
+        WHERE codvenda=$1 AND statuspedido='3' AND ${SQL_VENDA_LIBERADA} AND (conferente IS NULL OR conferente='' OR conferente=$2)
         RETURNING codvenda, nrovenda, inicioconferencia AS inicio`,
       [venda.codvenda, func.matricula],
     );

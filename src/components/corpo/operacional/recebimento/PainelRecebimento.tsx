@@ -7,6 +7,7 @@ import DataTable from '@/components/common/DataTablePadrao';
 import { DefaultButton } from '@/components/common/Buttons';
 import { useToast } from '@/hooks/use-toast';
 import { Meta } from '@/data/common/meta';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import PrintReasonModal from '@/components/common/PrintReasonModal';
 
 interface Operador {
@@ -38,6 +39,7 @@ const PainelRecebimento: React.FC<PainelRecebimentoProps> = ({
   const [modalMotivoAberto, setModalMotivoAberto] = useState(false);
   const [enviandoImpressora, setEnviandoImpressora] = useState(false);
   const { toast } = useToast();
+  const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
 
   const handlePageChange = (page: number) => setPage(page);
   const handlePerPageChange = (perPage: number) => setPerPage(perPage);
@@ -90,16 +92,24 @@ const PainelRecebimento: React.FC<PainelRecebimentoProps> = ({
 
   // Baixa do supervisor: finaliza separação (2→3) ou conferência (4→5) pendente.
   const [baixando, setBaixando] = useState<string>('');
-  const darBaixa = async (nrVenda: string, statusLabel: string) => {
+  const pedirBaixa = (nrVenda: string, statusLabel: string) => {
     const ehSep = statusLabel === '2' || statusLabel === 'Em Separação';
-    const oQ = ehSep ? 'separação' : 'conferência';
-    if (!window.confirm(`Dar baixa (finalizar) a ${oQ} do pedido ${nrVenda}?\nA ação fica registrada no seu nome.`)) return;
+    pedirConfirmacao(() => darBaixa(nrVenda), {
+      title: ehSep ? 'Dar baixa na separação' : 'Dar baixa na conferência',
+      message: ehSep
+        ? `Finalizar a separação do pedido ${nrVenda}? As peças saem da prateleira e vão para a expedição. A ação fica registrada no seu nome.`
+        : `Finalizar a conferência do pedido ${nrVenda}? A ação fica registrada no seu nome.`,
+      type: 'warning',
+      confirmText: 'Sim, dar baixa',
+    });
+  };
+  const darBaixa = async (nrVenda: string) => {
     setBaixando(nrVenda);
     try {
       const resp = await fetch('/api/recebimento/baixa-supervisor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nrovenda: nrVenda, username: operador.nome }),
+        body: JSON.stringify({ codvenda: nrVenda, username: operador.nome }),
       });
       const d = await resp.json();
       if (!resp.ok) throw new Error(d.erro || 'Falha ao dar baixa');
@@ -327,7 +337,7 @@ const PainelRecebimento: React.FC<PainelRecebimentoProps> = ({
         <button
           type="button"
           disabled={baixando === pedido.NrVenda}
-          onClick={() => darBaixa(pedido.NrVenda, String(pedido.status))}
+          onClick={() => pedirBaixa(pedido.NrVenda, String(pedido.status))}
           title="Dar baixa (supervisor) — finaliza a separação/conferência pendente"
           className="px-3 py-1 text-xs h-8 flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium disabled:opacity-50"
         >
@@ -400,6 +410,7 @@ const PainelRecebimento: React.FC<PainelRecebimentoProps> = ({
         loading={enviandoImpressora}
         nrVenda={pedidoSelecionado}
       />
+      {ConfirmacaoSalvarModal}
     </div>
   );
 };

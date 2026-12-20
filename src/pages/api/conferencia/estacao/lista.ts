@@ -2,10 +2,11 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Conferência — painel ao vivo.
- *  - emConferencia: TODAS em conferência (statuspedido='4') na filial
+ *  - emConferencia: TODAS em conferência (statuspedido='4') na filial, de qualquer dia
  *  - finalizadas: conferidas HOJE (statuspedido='5', finalizadopedido = hoje)
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -25,8 +26,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               COALESCE(f.nome, v.conferente, '—') AS nome
          FROM dbvenda v
          LEFT JOIN dbfunc_estoque f ON v.conferente = f.matricula
-        WHERE v.statuspedido = '4'
-          AND v.inicioconferencia::date = CURRENT_DATE
+        WHERE v.statuspedido = '4' AND COALESCE(v.status, '') <> 'F'
+          AND ${sqlNaoCancelada('v')}
         ORDER BY v.inicioconferencia ASC`,
     );
 
@@ -36,6 +37,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
          FROM dbvenda v
          LEFT JOIN dbfunc_estoque f ON v.conferente = f.matricula
         WHERE v.statuspedido = '5'
+          AND ${sqlNaoCancelada('v')}
           AND v.finalizadopedido::date = CURRENT_DATE
         ORDER BY v.finalizadopedido DESC`,
     );

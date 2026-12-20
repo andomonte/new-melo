@@ -67,38 +67,22 @@ export default async function handler(
     // Iniciar transação
     await client.query('BEGIN');
 
-    // Para NFes de teste, usar ID 1 (que existe na tabela nfe_entrada)
-    let nfeIdFinal: string;
-    let isTestMode = false;
+    const nfeIdFinal: string = String(nfeId);
     let fornecedorNFe: string | null = null;
 
-    // Verificar se é um NFe de teste
-    if (typeof nfeId === 'string' && (nfeId.startsWith('MOCK') || nfeId.startsWith('99'))) {
-      console.log(`NFe de teste detectada: ${nfeId}, usando ID 1 para testes`);
-      isTestMode = true;
-      nfeIdFinal = '1'; // Usar ID 1 que existe na tabela nfe_entrada
-    } else {
-      // Para NFes reais do Oracle
-      console.log(`NFe real detectada: ${nfeId}`);
-      isTestMode = false;
-      nfeIdFinal = nfeId; // Usar o ID real como string
-    }
-
     // 🔒 MELHORIA 1: Buscar fornecedor da NFe para validação
-    if (!isTestMode) {
-      const nfeResult = await client.query(`
-        SELECT fornecedor_id
-        FROM nfe_entrada
-        WHERE numero_nf = $1
-        LIMIT 1
-      `, [nfeIdFinal]);
+    const nfeResult = await client.query(`
+      SELECT fornecedor_id
+      FROM nfe_entrada
+      WHERE numero_nf = $1
+      LIMIT 1
+    `, [nfeIdFinal]);
 
-      if (nfeResult.rows.length > 0) {
-        fornecedorNFe = nfeResult.rows[0].fornecedor_id;
-        console.log(`📋 Fornecedor da NFe ${nfeId}: ${fornecedorNFe}`);
-      } else {
-        console.log(`⚠️ NFe ${nfeId} não encontrada na tabela nfe_entrada`);
-      }
+    if (nfeResult.rows.length > 0) {
+      fornecedorNFe = nfeResult.rows[0].fornecedor_id;
+      console.log(`📋 Fornecedor da NFe ${nfeId}: ${fornecedorNFe}`);
+    } else {
+      console.log(`⚠️ NFe ${nfeId} não encontrada na tabela nfe_entrada`);
     }
 
     // REMOVIDO: Código que resetava flag de pagamento das ordens
@@ -240,7 +224,7 @@ export default async function handler(
         }
 
         // 🔒 MELHORIA 1: Validar fornecedor (NFe vs OC) - AGORA BLOQUEANDO!
-        if (!isTestMode && fornecedorNFe && oc.fornecedor_oc) {
+        if (fornecedorNFe && oc.fornecedor_oc) {
           if (fornecedorNFe !== oc.fornecedor_oc) {
             console.error(`❌ ERRO: Fornecedor divergente! NFe: ${fornecedorNFe}, OC: ${oc.fornecedor_oc}`);
             // Agora bloqueando associações com fornecedores divergentes
@@ -284,17 +268,8 @@ export default async function handler(
         ? item.associacoes.reduce((sum, assoc) => sum + assoc.valorUnitario, 0) / item.associacoes.length
         : 0;
 
-      // Para modo teste, usar IDs válidos que existem no banco
-      let nfeItemIdFinal = parseInt(item.nfeItemId);
-      let produtoIdFinal = item.produtoId;
-
-      console.log('produtoIdFinal recebido:', produtoIdFinal);
-
-      if (isTestMode) {
-        // Para teste, usar ID genérico para nfe_item mas manter produto real
-        nfeItemIdFinal = 1; // Existe na tabela nfe_itens
-        // Manter produtoIdFinal como fornecido para preservar produto real
-      }
+      const nfeItemIdFinal = parseInt(item.nfeItemId);
+      const produtoIdFinal = item.produtoId;
 
       // Inserir o item principal
       console.log('Inserindo item principal:', {
@@ -303,7 +278,7 @@ export default async function handler(
         produtoIdFinal,
         quantidadeTotal,
         valorUnitarioMedio,
-        status: isTestMode ? 'ASSOCIADO_TESTE' : 'ASSOCIADO'
+        status: 'ASSOCIADO'
       });
 
       const itemResult = await client.query(`
@@ -329,7 +304,7 @@ export default async function handler(
         produtoIdFinal,
         quantidadeTotal,
         valorUnitarioMedio,
-        isTestMode ? 'ASSOCIADO_TESTE' : 'ASSOCIADO',
+        'ASSOCIADO',
         item.meianota || false,
         item.precoReal || null,
         item.meianota ? (item.precoUnitarioNF || null) : null,   // ⭐ Só salva preço se meia_nota = true
@@ -412,7 +387,7 @@ export default async function handler(
       console.log(`✅ Historico registrado para usuario ${quem.userName}`);
     }
 
-    console.log(`Associação de itens concluída para NFe ${nfeId} -> ID ${nfeIdFinal} (Modo: ${isTestMode ? 'TESTE' : 'REAL'}): ${associatedItems.length} itens associados`);
+    console.log(`Associação de itens concluída para NFe ${nfeId} -> ID ${nfeIdFinal}: ${associatedItems.length} itens associados`);
 
     // Commit da transação principal (associações)
     await client.query('COMMIT');

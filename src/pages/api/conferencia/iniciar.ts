@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 // Readonly interfaces for immutability and type safety
 interface ReadonlyIniciarConferenciaRequest {
@@ -37,6 +38,8 @@ interface ReadonlyVendaInfo {
   readonly codvenda: string;
   readonly statuspedido: string;
   readonly conferente: string | null;
+  readonly status: string | null;
+  readonly cancel: string | null;
 }
 
 // Audit logging interface
@@ -141,7 +144,7 @@ export default async function handler(
 
     // Verificar se a venda existe e está no estado correto com lock
     const checkQuery = `
-      SELECT codvenda, statuspedido, conferente
+      SELECT codvenda, statuspedido, conferente, status, cancel
       FROM dbvenda 
       WHERE codvenda = $1
       FOR UPDATE
@@ -159,6 +162,13 @@ export default async function handler(
     }
 
     const venda = checkResult.rows[0] as ReadonlyVendaInfo;
+
+    // Venda bloqueada ou cancelada não é conferida
+    const parada = motivoVendaParada(venda);
+    if (parada) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `${parada}. Não confira esta venda.`, code: 'VENDA_PARADA' });
+    }
 
     // Verificar se status permite iniciar conferência
     if (venda.statuspedido !== '3') {
@@ -213,7 +223,7 @@ export default async function handler(
           statuspedido = '4',
           inicioconferencia = NOW(),
           dtupdate = NOW()
-      WHERE codvenda = $2 AND statuspedido = '3' AND (conferente IS NULL OR conferente = '' OR conferente = $1)
+      WHERE codvenda = $2 AND statuspedido = '3' AND ${SQL_VENDA_LIBERADA} AND (conferente IS NULL OR conferente = '' OR conferente = $1)
       RETURNING codvenda, statuspedido, inicioconferencia
     `;
 

@@ -116,6 +116,8 @@ export interface LinhaDbitent {
   totalicmsdesconto: number;
   fis_icmsdeson: number;
   prtransf: number;
+  /** 'S' quando o preço real foi declarado na associação (Meia Nota) */
+  meianota: 'S' | 'N';
 }
 
 /**
@@ -144,6 +146,7 @@ export function juntarLinhasDbitent(linhas: LinhaDbitent[]): LinhaDbitent[] {
     ac.cofins = c2(ac.cofins + ln.cofins);
     ac.totalicmsdesconto = c2(ac.totalicmsdesconto + ln.totalicmsdesconto);
     ac.fis_icmsdeson = c2(ac.fis_icmsdeson + ln.fis_icmsdeson);
+    if (ln.meianota === 'S') ac.meianota = 'S';
   }
   return [...porChave.values()];
 }
@@ -210,6 +213,7 @@ export function montarLinhasDbitent(
       totalicmsdesconto: c2(totalicmsdesconto),
       fis_icmsdeson: c2(N(det?.vicmsdeson) * fator),
       prtransf: 0,
+      meianota: meia ? 'S' : 'N',
     };
   });
 }

@@ -2,7 +2,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/pgClient';
-import { getUserOrDefault } from '@/lib/authHelper';
+import { autorDaRequisicao } from '@/lib/compras/autorDaRequisicao';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 interface RejectRequest {
   requisitionId: string;
@@ -16,6 +17,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', ['reprovar', 'reprovar-selecionadas']))) return;
+
   if (req.method !== 'PUT') {
     res.setHeader('Allow', ['PUT']);
     return res.status(405).end(`Method ${req.method} Not Allowed`);
@@ -33,10 +37,10 @@ export default async function handler(
   const pool = getPgPool('manaus');
   let client: PoolClient | null = null;
 
-  // Obter dados do usuário autenticado (prioriza body, depois helper)
-  const helperUser = getUserOrDefault(req);
-  const finalUserId = userId || helperUser.login_user_login;
-  const finalUserName = userName || helperUser.login_user_name;
+  // Quem fez sai da sessão; o corpo só completa o código do mesmo usuário.
+  const autor = autorDaRequisicao(req, userId, userName);
+  const finalUserId = autor.userId;
+  const finalUserName = autor.userName;
   console.log('🔍 Usuário capturado para histórico (reject):', { finalUserId, finalUserName });
 
   try {
@@ -50,7 +54,6 @@ export default async function handler(
     );
     
     if (checkResult.rows.length === 0) {
-      client.release();
       return res.status(404).json({ 
         success: false, 
         message: 'Requisição não encontrada' 
@@ -61,7 +64,6 @@ export default async function handler(
     
     // Só pode reprovar se estiver submetida (S)
     if (currentStatus !== 'S') {
-      client.release();
       return res.status(400).json({ 
         success: false, 
         message: `Não é possível reprovar requisição com status ${currentStatus}. Deve estar submetida.` 

@@ -2,6 +2,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { gerarDetalhesAdicaoItensEmLote, type ProdutoInfo } from '@/lib/compras/historicoHelper';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 interface BatchItemRequest {
   req_id: number | string;
@@ -20,6 +21,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', ['nova-requisicao', 'incluir', 'editar']))) return;
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
     return res.status(405).end(`Method ${req.method} Not Allowed`);

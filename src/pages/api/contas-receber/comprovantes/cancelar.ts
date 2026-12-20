@@ -1,13 +1,14 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { estornarBaixaTitulo } from '@/lib/financeiro/estornarBaixa';
 
 /**
  * POST /api/contas-receber/comprovantes/cancelar  { aut_id, usuario, motivo? }
  *
  * Espelha spComprovante_Cancelar do Delphi: cancela o comprovante (aut_cancel=1) e ESTORNA
- * os títulos dele — reverte rec/dt_pgto/valor_rec e grava lançamento 'E' em dbfreceb
- * (mesma reversão do "Retirar Baixa"). Bloqueia se já cancelado.
+ * os títulos dele com a mesma regra do "Retirar Baixa" (lib/financeiro/estornarBaixa.ts).
+ * Bloqueia se já cancelado.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
@@ -38,24 +39,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       let estornados = 0;
       for (const codReceb of codRecebs) {
-        const t = await client.query(
-          `SELECT rec, cancel FROM dbreceb WHERE cod_receb = $1 FOR UPDATE`,
-          [codReceb],
-        );
-        if (t.rows.length === 0) continue;
-        if (t.rows[0].cancel === 'S') continue; // título já cancelado — pula
-        // Reverte o recebimento (igual ao Retirar Baixa).
-        await client.query(
-          `UPDATE dbreceb SET rec = NULL, dt_pgto = NULL, valor_rec = 0 WHERE cod_receb = $1`,
-          [codReceb],
-        );
-        await client.query(
-          `INSERT INTO dbfreceb (cod_freceb, cod_receb, valor, dt_pgto, dt_emissao, tipo, sf, nome)
-           VALUES ((SELECT COALESCE(MAX(CAST(cod_freceb AS INTEGER)),0)+1 FROM dbfreceb WHERE cod_receb=$1),
-                   $1, 0, CURRENT_DATE, CURRENT_DATE, 'E', 'N', $2)`,
-          [codReceb, `Estorno comprovante ${aut_id}${motivo ? ' — ' + motivo : ''}`.substring(0, 60)],
-        );
-        estornados++;
+        // Título cancelado ou já sem baixa é pulado.
+        const r = await estornarBaixaTitulo(client, codReceb, `Estorno comprovante ${aut_id}${motivo ? ' — ' + motivo : ''}`);
+        if (r.estornado) estornados++;
       }
 
       await client.query(`UPDATE fin_autenticacao SET aut_cancel = 1 WHERE aut_id = $1::numeric`, [String(aut_id)]);

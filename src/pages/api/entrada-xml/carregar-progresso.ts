@@ -15,6 +15,11 @@ interface ItemProgresso {
   associacoes: ItemAssociation[];
   status: 'associated' | 'partial';
   quantidadeTotal: number;
+  meiaNota: boolean;
+  precoUnitarioNF?: number; // Meia Nota: preço real declarado
+  rateio?: string;
+  criterioRateio?: string;
+  centroCusto?: string;
 }
 
 interface CarregarProgressoResponse {
@@ -72,6 +77,11 @@ export default async function handler(
         nia.quantidade_associada,
         nia.valor_unitario,
         nia.status,
+        nia.meia_nota,
+        nia.preco_unitario_nf,
+        nia.rateio,
+        nia.criterio_rateio,
+        nia.centro_custo,
         p.descr as produto_descricao,
         p.ref as produto_referencia,
         COALESCE(
@@ -88,7 +98,8 @@ export default async function handler(
       LEFT JOIN nfe_item_pedido_associacao nipa ON nia.id = nipa.nfe_associacao_id
       LEFT JOIN dbprod p ON nia.produto_cod = p.codprod
       WHERE nia.nfe_id = $1
-      GROUP BY nia.nfe_item_id, nia.produto_cod, nia.quantidade_associada, nia.valor_unitario, nia.status, p.descr, p.ref
+      GROUP BY nia.nfe_item_id, nia.produto_cod, nia.quantidade_associada, nia.valor_unitario, nia.status,
+               nia.meia_nota, nia.preco_unitario_nf, nia.rateio, nia.criterio_rateio, nia.centro_custo, p.descr, p.ref
       ORDER BY nia.nfe_item_id
     `, [nfeId]);
 
@@ -99,7 +110,12 @@ export default async function handler(
       produtoReferencia: row.produto_referencia || undefined,
       associacoes: row.associacoes,
       status: row.status === 'ASSOCIADO' ? 'associated' : 'partial',
-      quantidadeTotal: parseFloat(row.quantidade_associada || 0)
+      quantidadeTotal: parseFloat(row.quantidade_associada || 0),
+      meiaNota: row.meia_nota === true,
+      precoUnitarioNF: row.preco_unitario_nf == null ? undefined : Number(row.preco_unitario_nf),
+      rateio: row.rateio || undefined,
+      criterioRateio: row.criterio_rateio || undefined,
+      centroCusto: row.centro_custo || undefined
     }));
 
     const itensAssociados = items.length;

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Venda, ItemVenda, ItemVendaSalva } from '@/data/vendas/vendas';
+import { totalItemVenda } from '@/lib/vendas/descontoVista';
 import { X, User, CreditCard, Truck, FileText, Package, Calendar, DollarSign } from 'lucide-react';
 
 interface ModalVerItensVendaProps {
@@ -75,9 +76,8 @@ const ModalVerItensVenda: React.FC<ModalVerItensVendaProps> = ({
   const limite = Number(cli.limite) || 0;
   const saldo = limite - debito;
 
-  const totalItens = itens.reduce((acc, item) => {
-    return acc + (Number(item.prunit) * Number(item.qtd) - Number(item.desconto || 0));
-  }, 0);
+  // Na venda o preço já tem o desconto à vista (desconto = 1 é só a marca); no orçamento é o percentual.
+  const ehOrcamento = String((venda as any).tipoOrigem || '').startsWith('SALVA');
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex justify-center items-center p-4">
@@ -177,7 +177,7 @@ const ModalVerItensVenda: React.FC<ModalVerItensVendaProps> = ({
                     const qtd = Number(item.qtd);
                     const prunit = Number(item.prunit);
                     const desconto = Number(item.desconto || 0);
-                    const totalItem = prunit * qtd - desconto;
+                    const totalItem = totalItemVenda(qtd, prunit, ehOrcamento ? desconto : 0);
                     const produto = item.dbprod;
                     const ref = (item as any).ref || produto?.codprod || item.codprod || '';
 
@@ -195,7 +195,7 @@ const ModalVerItensVenda: React.FC<ModalVerItensVendaProps> = ({
                         <td className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">{(produto as any)?.dbmarcas?.descr || '-'}</td>
                         <td className="px-3 py-2 text-sm text-center font-semibold text-gray-800 dark:text-gray-200">{qtd}</td>
                         <td className="px-3 py-2 text-sm text-right text-gray-700 dark:text-gray-300">{formatCurrency(prunit)}</td>
-                        <td className="px-3 py-2 text-sm text-right text-gray-500 dark:text-gray-400">{desconto > 0 ? formatCurrency(desconto) : '-'}</td>
+                        <td className="px-3 py-2 text-sm text-right text-gray-500 dark:text-gray-400">{desconto > 0 ? (ehOrcamento ? `${desconto.toLocaleString('pt-BR')}%` : 'À vista') : '-'}</td>
                         <td className="px-3 py-2 text-sm text-right font-bold text-blue-600 dark:text-blue-400">{formatCurrency(totalItem)}</td>
                       </tr>
                     );

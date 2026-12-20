@@ -142,7 +142,7 @@ async function adicionaDebitoCliente(c: PoolClient, codcli: string, valor: numbe
 }
 
 /** Insere um movimento em dbfreceb (porte de INC_CONTASFR) e reduz o débito do cliente. */
-async function incContasFr(
+export async function incContasFr(
   c: PoolClient,
   args: {
     codReceb: string;

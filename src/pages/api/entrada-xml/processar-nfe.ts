@@ -62,29 +62,6 @@ export default async function handler(
     });
   }
 
-  // Mock data para NFes de teste
-  if (typeof nfeId === 'string' && (nfeId.startsWith('MOCK') || nfeId.startsWith('99'))) {
-    const mockItens: NFeItemXML[] = [
-      {
-        id: '1',
-        codigo_produto: '',
-        descricao: 'ALTO-FALANTE P4X 69 TOYOTA',
-        codigo_barras: '85182100',
-        ncm: '85182100',
-        cfop: '6949',
-        unidade: 'P',
-        quantidade: 2,
-        valor_unitario: 84.90,
-        valor_total: 169.80
-      }
-    ];
-    return res.status(200).json({
-      success: true,
-      jaAssumida: true,
-      data: { itens: mockItens }
-    });
-  }
-
   let client;
 
   try {

@@ -1,7 +1,11 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', 'cancelar'))) return;
+
   const { id } = req.query;
 
   if (req.method !== 'DELETE') {

@@ -8,7 +8,7 @@ import {
   validarInicioSeparacao,
   formatarErroValidacao,
 } from '@/lib/validationHelpers';
-import { motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
+import { sqlNaoCancelada, motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 // Strict typing for better type safety
 interface IniciarSeparacaoRequest {
@@ -62,7 +62,7 @@ const COMBINED_VALIDATION_QUERY = `
       COALESCE(v.total, 0) as total
     FROM dbvenda v
     LEFT JOIN dbclien c ON v.codcli = c.codcli
-    WHERE v.separador = $2 AND v.statuspedido = '2'
+    WHERE v.separador = $2 AND v.statuspedido = '2' AND ${sqlNaoCancelada('v')}
     ORDER BY v.data ASC
     LIMIT 1
   ),

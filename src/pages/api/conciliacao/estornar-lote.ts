@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { estornarBaixaTitulo } from '@/lib/financeiro/estornarBaixa';
 
 /**
  * POST /api/conciliacao/estornar-lote { lote_id, usuario }
@@ -31,17 +32,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       let estornadas = 0;
       for (const linha of linRes.rows) {
         const codRecebs: string[] = String(linha.lin_titulo || '').split(',').map((s) => s.trim()).filter(Boolean);
-        for (const codReceb of codRecebs) {
-          const t = await client.query(`SELECT cancel FROM dbreceb WHERE cod_receb = $1 FOR UPDATE`, [codReceb]);
-          if (t.rows.length === 0 || t.rows[0].cancel === 'S') continue;
-          await client.query(`UPDATE dbreceb SET rec = NULL, dt_pgto = NULL, valor_rec = 0 WHERE cod_receb = $1`, [codReceb]);
-          await client.query(
-            `INSERT INTO dbfreceb (cod_freceb, cod_receb, valor, dt_pgto, dt_emissao, tipo, sf, nome)
-             VALUES ((SELECT COALESCE(MAX(CAST(cod_freceb AS INTEGER)),0)+1 FROM dbfreceb WHERE cod_receb=$1),
-                     $1, 0, CURRENT_DATE, CURRENT_DATE, 'E', 'N', 'Estorno conciliação (lote)')`,
-            [codReceb],
-          );
-        }
+        for (const codReceb of codRecebs) await estornarBaixaTitulo(client, codReceb, 'Estorno conciliação (lote)');
         if (linha.lin_aut_id) {
           await client.query(`UPDATE fin_autenticacao SET aut_cancel = 1 WHERE aut_id = $1::numeric`, [String(linha.lin_aut_id)]);
         }

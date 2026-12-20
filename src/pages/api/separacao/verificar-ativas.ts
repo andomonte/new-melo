@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pgClient';
 import { PoolClient } from 'pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 // Strict typing with readonly interfaces
 interface SeparacaoAtiva {
@@ -45,7 +46,8 @@ const VERIFICAR_ATIVAS_QUERY = `
       'by_matricula' as match_type
     FROM dbvenda v
     LEFT JOIN dbclien c ON v.codcli = c.codcli
-    WHERE v.statuspedido = '2' 
+    WHERE v.statuspedido = '2'
+      AND ${sqlNaoCancelada('v')}
       AND v.separador = $1
     
     UNION ALL
@@ -60,7 +62,8 @@ const VERIFICAR_ATIVAS_QUERY = `
     FROM dbvenda v
     LEFT JOIN dbclien c ON v.codcli = c.codcli
     CROSS JOIN funcionario_info f
-    WHERE v.statuspedido = '2' 
+    WHERE v.statuspedido = '2'
+      AND ${sqlNaoCancelada('v')}
       AND v.separador = f.nome
       AND v.separador != $1  -- Avoid duplicates from matricula match
     
@@ -75,7 +78,8 @@ const VERIFICAR_ATIVAS_QUERY = `
       'orphan' as match_type
     FROM dbvenda v
     LEFT JOIN dbclien c ON v.codcli = c.codcli
-    WHERE v.statuspedido = '2' 
+    WHERE v.statuspedido = '2'
+      AND ${sqlNaoCancelada('v')}
       AND (v.separador IS NULL OR v.separador = '')
   )
   SELECT 

@@ -153,14 +153,14 @@ export async function gerarEntradaDbent(client: any, opts: GerarEntradaOpts): Pr
       `insert into dbitent
          (codent, codprod, codreq, quant, quantnf, prunit, prunitnf,
           valor_icms, valor_ipi, valor_icms_subst, pis, cofins,
-          totalicmsdesconto, fis_icmsdeson, prtransf, qtd_transferido,
+          totalicmsdesconto, fis_icmsdeson, prtransf, meianota, qtd_transferido,
           prcusto, prcusto_zf, prcusto_fe, prcusto_contabil,
           prtransferencia_liquido, prtransferencia_bruto)
-       values ($1,$2,$3,$4,$5,$6,$7, $8,$9,$10,$11,$12, $13,$14,$15, 0,
+       values ($1,$2,$3,$4,$5,$6,$7, $8,$9,$10,$11,$12, $13,$14,$15,$16, 0,
                0,0,0,0,0,0)`,
       [codent, ln.codprod, ln.codreq, ln.quant, ln.quantnf, ln.prunit, ln.prunitnf,
        ln.valor_icms, ln.valor_ipi, ln.valor_icms_subst, ln.pis, ln.cofins,
-       ln.totalicmsdesconto, ln.fis_icmsdeson, ln.prtransf]);
+       ln.totalicmsdesconto, ln.fis_icmsdeson, ln.prtransf, ln.meianota]);
   }
 
   return { codent, itens: itensOut };

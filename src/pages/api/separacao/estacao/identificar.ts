@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Separação — autentica por MATRÍCULA + CÓDIGO e retorna a
@@ -34,7 +35,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const a = await client.query(
       `SELECT codvenda, nrovenda, inicioseparacao
          FROM dbvenda
-        WHERE separador = $1 AND statuspedido = '2'
+        WHERE separador = $1 AND statuspedido = '2' AND ${sqlNaoCancelada('')}
         ORDER BY inicioseparacao ASC LIMIT 1`,
       [auth.matricula],
     );

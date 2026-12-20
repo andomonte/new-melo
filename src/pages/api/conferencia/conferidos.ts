@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPoolPorNomeFilial } from '@/lib/pg';
 import { PoolClient } from 'pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 // Strict typing with readonly interfaces
 interface PedidoConferido {
@@ -49,6 +50,7 @@ const LISTAR_CONFERIDOS_QUERY = `
   LEFT JOIN dbfunc_estoque ven ON v.codvend = ven.matricula
   LEFT JOIN dbfunc_estoque conf ON v.conferente = conf.matricula
   WHERE v.statuspedido = '5'
+    AND ${sqlNaoCancelada('v')}
   ORDER BY v.data DESC
 `;
 

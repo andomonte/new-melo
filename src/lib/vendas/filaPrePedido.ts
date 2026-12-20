@@ -20,6 +20,15 @@ interface SituacaoVenda {
 /** Condição SQL: a venda (tabela dbvenda, sem alias) pode ser impressa e separada. */
 export const SQL_VENDA_LIBERADA = `COALESCE(btrim(status), '') NOT IN ('B', 'C') AND COALESCE(cancel, 'N') <> 'S'`;
 
+/**
+ * Condição SQL das filas do armazém (separação, conferência, TV): venda cancelada não aparece
+ * nem prende quem estava com ela. `alias` é o da dbvenda na consulta ('' = sem alias).
+ */
+export function sqlNaoCancelada(alias: string): string {
+  const a = alias ? `${alias}.` : '';
+  return `(COALESCE(btrim(${a}status), '') <> 'C' AND COALESCE(${a}cancel, 'N') <> 'S')`;
+}
+
 /** Por que a venda não pode ser impressa nem separada (null = pode). */
 export function motivoVendaParada(v: SituacaoVenda): string | null {
   const status = String(v.status ?? '').trim();

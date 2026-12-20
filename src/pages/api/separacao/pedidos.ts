@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool } from '@/lib/pgClient';
 import { parseCookies } from 'nookies';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 // Readonly interfaces for immutability and type safety
 interface ReadonlyPedidoEmSeparacao {
@@ -192,7 +193,8 @@ export default async function handler(
       LEFT JOIN dbclien c ON v.codcli = c.codcli
       LEFT JOIN dbfunc_estoque ven ON v.codvend = ven.matricula
       LEFT JOIN dbfunc_estoque sep ON v.separador = sep.matricula
-      WHERE v.statuspedido = '2' 
+      WHERE v.statuspedido = '2'
+        AND ${sqlNaoCancelada('v')}
         AND (v.separador IS NULL OR v.separador = '')
       ORDER BY 
         CASE 
@@ -222,7 +224,8 @@ export default async function handler(
       LEFT JOIN dbclien c ON v.codcli = c.codcli
       LEFT JOIN dbfunc_estoque ven ON v.codvend = ven.matricula
       LEFT JOIN dbfunc_estoque sep ON v.separador = sep.matricula
-      WHERE v.statuspedido = '2' 
+      WHERE v.statuspedido = '2'
+        AND ${sqlNaoCancelada('v')}
         AND (v.separador = $1 OR v.separador = $2)
       ORDER BY 
         CASE 

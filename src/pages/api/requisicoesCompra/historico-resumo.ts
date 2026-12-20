@@ -12,13 +12,14 @@ interface HistoricoResumo {
   status_atual: string;
   status_label: string;
   total_mudancas: number;
-  ultima_mudanca: string;
-  data_criacao: string;
+  ultima_mudanca: string | null;
+  data_criacao: string | null;
 }
 
 interface HistoricoResumoResponse {
   success: boolean;
   data?: HistoricoResumo[];
+  total?: number;
   message?: string;
 }
 
@@ -31,8 +32,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
   }
 
   const { limit = '50', page = '1' } = req.query;
-  const pageSize = parseInt(limit as string);
-  const pageNumber = parseInt(page as string);
+  const pageSize = Math.min(Math.max(parseInt(limit as string) || 50, 1), 200);
+  const pageNumber = Math.max(parseInt(page as string) || 1, 1);
   const offset = (pageNumber - 1) * pageSize;
 
   const pool = getPgPool('manaus');
@@ -41,50 +42,51 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
   try {
     client = await pool.connect();
 
-    // Query complexa que une requisições com seu histórico
+    // Busca no servidor: são milhares de requisições e a tela mostra uma página por vez.
+    const termo = String(req.query.busca ?? '').trim();
+    const params: unknown[] = [];
+    let filtro = '';
+    if (termo) {
+      params.push(`%${termo}%`);
+      filtro = `WHERE r.req_id::text ILIKE $1 OR r.req_id_composto ILIKE $1 OR f.nome ILIKE $1 OR c.nome ILIKE $1`;
+    }
+    params.push(pageSize, offset);
+
     const query = `
-      WITH historico_resumo AS (
-        SELECT 
-          r.req_id,
-          r.req_versao,
-          COALESCE(r.req_numero, CONCAT('REQ-', r.req_id)) as req_numero,
-          COALESCE(f.nome, r.fornecedor_nome, 'Fornecedor não informado') as fornecedor_nome,
-          COALESCE(c.nome, r.comprador_nome, 'Comprador não informado') as comprador_nome,
-          r.req_status as status_atual,
-          CASE r.req_status
-            WHEN 'P' THEN 'Pendente'
-            WHEN 'S' THEN 'Submetida'
-            WHEN 'A' THEN 'Aprovada'
-            WHEN 'R' THEN 'Rejeitada'
-            WHEN 'C' THEN 'Cancelada'
-            ELSE COALESCE(r.req_status, 'Desconhecido')
-          END as status_label,
-          COALESCE(h.total_mudancas, 0) as total_mudancas,
-          COALESCE(h.ultima_mudanca, r.req_data_criacao, NOW()) as ultima_mudanca,
-          COALESCE(r.req_data_criacao, NOW()) as data_criacao
-        FROM cmp_requisicao r
-        LEFT JOIN (
-          SELECT 
-            req_id,
-            req_versao,
-            COUNT(*) as total_mudancas,
-            MAX(created_at) as ultima_mudanca
+      WITH h AS (
+        SELECT req_id, req_versao, COUNT(*) AS total_mudancas, MAX(created_at) AS ultima_mudanca
           FROM cmp_requisicao_historico
-          GROUP BY req_id, req_versao
-        ) h ON r.req_id = h.req_id AND r.req_versao = h.req_versao
-        LEFT JOIN fornecedores f ON r.fornecedor_id = f.id
-        LEFT JOIN compradores c ON r.comprador_id = c.id
-        WHERE r.req_id IS NOT NULL
+         GROUP BY req_id, req_versao
       )
-      SELECT *
-      FROM historico_resumo
-      ORDER BY ultima_mudanca DESC, req_id DESC
-      LIMIT $1 OFFSET $2
+      SELECT r.req_id, r.req_versao,
+             COALESCE(NULLIF(btrim(r.req_id_composto), ''), r.req_id::text) AS req_numero,
+             COALESCE(f.nome, 'Fornecedor não informado') AS fornecedor_nome,
+             COALESCE(c.nome, 'Comprador não informado') AS comprador_nome,
+             r.req_status AS status_atual,
+             CASE r.req_status
+               WHEN 'P' THEN 'Pendente'
+               WHEN 'S' THEN 'Submetida'
+               WHEN 'A' THEN 'Aprovada'
+               WHEN 'R' THEN 'Reprovada'
+               WHEN 'C' THEN 'Cancelada'
+               WHEN 'L' THEN 'Liberada'
+               ELSE COALESCE(r.req_status, 'Desconhecido')
+             END AS status_label,
+             COALESCE(h.total_mudancas, 0) AS total_mudancas,
+             COALESCE(h.ultima_mudanca, r.req_data) AS ultima_mudanca,
+             r.req_data AS data_criacao,
+             COUNT(*) OVER () AS total_geral
+        FROM cmp_requisicao r
+        LEFT JOIN h ON h.req_id = r.req_id AND h.req_versao = r.req_versao
+        LEFT JOIN dbcredor f ON f.cod_credor = r.req_cod_credor
+        LEFT JOIN dbcompradores c ON c.codcomprador = r.req_codcomprador
+        ${filtro}
+       ORDER BY COALESCE(h.ultima_mudanca, r.req_data) DESC NULLS LAST, r.req_id DESC, r.req_versao DESC
+       LIMIT $${params.length - 1} OFFSET $${params.length}
     `;
 
-    const result = await client.query(query, [pageSize, offset]);
+    const result = await client.query(query, params);
 
-    console.log(`📊 Histórico resumo encontrado: ${result.rows.length} registros`);
 
     const historicos: HistoricoResumo[] = result.rows.map(row => ({
       req_id: row.req_id,
@@ -101,7 +103,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
 
     res.status(200).json(serializeBigInt({
       success: true,
-      data: historicos
+      data: historicos,
+      total: Number(result.rows[0]?.total_geral ?? 0)
     }));
 
   } catch (error) {

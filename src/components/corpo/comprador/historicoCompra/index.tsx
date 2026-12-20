@@ -12,50 +12,63 @@ interface HistoricoResumo {
   status_atual: string;
   status_label: string;
   total_mudancas: number;
-  ultima_mudanca: string;
-  data_criacao: string;
+  ultima_mudanca: string | null;
+  data_criacao: string | null;
 }
+
+const POR_PAGINA = 50;
 
 export default function HistoricoComprasPage() {
   const [historicos, setHistoricos] = useState<HistoricoResumo[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filteredHistoricos, setFilteredHistoricos] = useState<HistoricoResumo[]>([]);
+  const [busca, setBusca] = useState('');
+  const [pagina, setPagina] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [erro, setErro] = useState<string | null>(null);
   const [selectedHistorico, setSelectedHistorico] = useState<HistoricoResumo | null>(null);
   const [historicoModalOpen, setHistoricoModalOpen] = useState(false);
-  const [expandedCard, setExpandedCard] = useState<number | null>(null);
+  const [expandedCard, setExpandedCard] = useState<string | null>(null);
+
+  // Busca no servidor, depois que a pessoa para de digitar.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setBusca(searchTerm.trim());
+      setPagina(1);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
 
   useEffect(() => {
-    loadHistoricoResumo();
-  }, []);
-
-  useEffect(() => {
-    const filtered = historicos.filter(item =>
-      item.req_numero.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.fornecedor_nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.comprador_nome.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-    setFilteredHistoricos(filtered);
-  }, [searchTerm, historicos]);
-
-  const loadHistoricoResumo = async () => {
+    let atual = true;
     setLoading(true);
-    try {
-      // API simulada - você pode ajustar para usar a API real
-      const response = await api.get('/api/requisicoesCompra/historico-resumo');
-      
-      if (response.data.success) {
-        setHistoricos(response.data.data || []);
-      }
-    } catch (error) {
-      console.error('Erro ao carregar histórico resumo:', error);
-      setHistoricos([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+    setErro(null);
+    api
+      .get('/api/requisicoesCompra/historico-resumo', { params: { busca, page: pagina, limit: POR_PAGINA } })
+      .then((r) => {
+        if (!atual) return;
+        setHistoricos(r.data.data || []);
+        setTotal(Number(r.data.total || 0));
+      })
+      .catch((e) => {
+        if (!atual) return;
+        console.error('Erro ao carregar histórico de compras:', e);
+        setHistoricos([]);
+        setTotal(0);
+        setErro('Não foi possível carregar o histórico. Tente de novo em instantes.');
+      })
+      .finally(() => {
+        if (atual) setLoading(false);
+      });
+    return () => {
+      atual = false;
+    };
+  }, [busca, pagina]);
 
-  const formatDate = (dateString: string) => {
+  const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
+
+  const formatDate = (dateString: string | null) => {
+    if (!dateString) return 'Não informada';
     return new Date(dateString).toLocaleString('pt-BR', {
       day: '2-digit',
       month: '2-digit',
@@ -72,6 +85,7 @@ export default function HistoricoComprasPage() {
       case 'A': return 'bg-green-500';
       case 'R': return 'bg-red-500';
       case 'C': return 'bg-gray-500';
+      case 'L': return 'bg-teal-600';
       default: return 'bg-gray-400';
     }
   };
@@ -81,8 +95,9 @@ export default function HistoricoComprasPage() {
     setHistoricoModalOpen(true);
   };
 
-  const toggleExpand = (reqId: number) => {
-    setExpandedCard(expandedCard === reqId ? null : reqId);
+  const chave = (h: HistoricoResumo) => `${h.req_id}-${h.req_versao}`;
+  const toggleExpand = (h: HistoricoResumo) => {
+    setExpandedCard(expandedCard === chave(h) ? null : chave(h));
   };
 
   return (
@@ -123,23 +138,24 @@ export default function HistoricoComprasPage() {
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
                 <span className="ml-3 text-gray-600 dark:text-gray-400">Carregando histórico...</span>
               </div>
-            ) : filteredHistoricos.length === 0 ? (
+            ) : historicos.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-64 text-gray-500 dark:text-gray-400">
                 <History className="h-16 w-16 mb-4 opacity-50" />
                 <p className="text-lg font-medium">
-                  {searchTerm ? 'Nenhum resultado encontrado' : 'Nenhum histórico disponível'}
+                  {erro ?? (busca ? 'Nenhum resultado encontrado' : 'Nenhum histórico disponível')}
                 </p>
-                <p className="text-sm">
-                  {searchTerm 
-                    ? 'Tente ajustar os termos de busca'
-                    : 'O histórico será exibido conforme as requisições forem processadas.'
-                  }
-                </p>
+                {!erro && (
+                  <p className="text-sm">
+                    {busca
+                      ? 'Tente ajustar os termos de busca'
+                      : 'O histórico será exibido conforme as requisições forem processadas.'}
+                  </p>
+                )}
               </div>
             ) : (
               <div className="space-y-4 max-h-[calc(100vh-350px)] overflow-y-auto">
-                {filteredHistoricos.map((historico) => (
-                  <div key={`${historico.req_id}-${historico.req_versao}`} 
+                {historicos.map((historico) => (
+                  <div key={chave(historico)} 
                        className="bg-white dark:bg-gray-700 rounded-lg shadow border border-gray-200 dark:border-gray-600">
                     {/* Card Header */}
                     <div className="p-4 border-b border-gray-200 dark:border-gray-600">
@@ -166,10 +182,10 @@ export default function HistoricoComprasPage() {
                             Ver Histórico
                           </button>
                           <button
-                            onClick={() => toggleExpand(historico.req_id)}
+                            onClick={() => toggleExpand(historico)}
                             className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300"
                           >
-                            {expandedCard === historico.req_id ? 
+                            {expandedCard === chave(historico) ? 
                               <ChevronUp className="h-4 w-4" /> : 
                               <ChevronDown className="h-4 w-4" />
                             }
@@ -199,7 +215,7 @@ export default function HistoricoComprasPage() {
                       </div>
 
                       {/* Expanded Details */}
-                      {expandedCard === historico.req_id && (
+                      {expandedCard === chave(historico) && (
                         <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-600">
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                             <div>
@@ -225,6 +241,31 @@ export default function HistoricoComprasPage() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {!loading && total > 0 && (
+              <div className="mt-4 flex items-center justify-between text-sm text-gray-600 dark:text-gray-400">
+                <span>
+                  {(pagina - 1) * POR_PAGINA + 1} a {Math.min(pagina * POR_PAGINA, total)} de {total.toLocaleString('pt-BR')} requisições
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPagina((p) => p - 1)}
+                    disabled={pagina <= 1}
+                    className="px-3 py-1 rounded-md border border-gray-300 dark:border-gray-600 disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <span>Página {pagina} de {totalPaginas.toLocaleString('pt-BR')}</span>
+                  <button
+                    onClick={() => setPagina((p) => p + 1)}
+                    disabled={pagina >= totalPaginas}
+                    className="px-3 py-1 rounded-md border border-gray-300 dark:border-gray-600 disabled:opacity-40"
+                  >
+                    Próxima
+                  </button>
+                </div>
               </div>
             )}
           </div>

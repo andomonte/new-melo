@@ -3,6 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Conferência — autentica por MATRÍCULA + CÓDIGO (dbfunc_estoque,
@@ -29,7 +30,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const a = await client.query(
       `SELECT codvenda, nrovenda, inicioconferencia AS inicio
          FROM dbvenda
-        WHERE conferente = $1 AND statuspedido = '4'
+        WHERE conferente = $1 AND statuspedido = '4' AND ${sqlNaoCancelada('')}
         ORDER BY inicioconferencia ASC LIMIT 1`,
       [auth.matricula],
     );

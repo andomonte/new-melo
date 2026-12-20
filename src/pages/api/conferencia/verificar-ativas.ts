@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { getPgPool } from '@/lib/pgClient';
 import { PoolClient } from 'pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 // Strict typing with readonly interfaces
 interface ConferenciaAtiva {
@@ -41,6 +42,7 @@ const VERIFICAR_CONFERENCIAS_ATIVAS_QUERY = `
   LEFT JOIN dbclien c ON v.codcli = c.codcli
   WHERE v.conferente = $1 
     AND v.statuspedido = '4'
+    AND ${sqlNaoCancelada('v')}
   ORDER BY v.inicioconferencia DESC NULLS LAST
 `;
 

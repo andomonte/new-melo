@@ -1,5 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPool, getPgPoolFilial, filialDaRequisicao } from '@/lib/pg';
+import { semNenhumaAcaoDasTelas } from '@/lib/acessos/exigirAcao';
+import { getUserFromRequest } from '@/lib/authHelper';
 
 /**
  * POST /api/contas-receber/liberar-juros
@@ -12,7 +14,17 @@ import { getPgPool, getPgPoolFilial, filialDaRequisicao } from '@/lib/pg';
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
-  const { cod_receb, taxa, motivo, usuario, codusr: codusrBody } = req.body || {};
+  // Usada pelo Contas a Receber (Baixar Juros, no título ou em lote) e pelo Caixa.
+  if (await semNenhumaAcaoDasTelas(req, res, [
+    ['/admin/financeiro/contasAReceber', 'liberar-juros'],
+    ['/admin/financeiro/contasAReceber', 'baixar-juros'],
+    ['/admin/financeiro/contasAReceber', 'baixar-juros-em-lote'],
+    ['/admin/financeiro/caixa', 'liberar-juros'],
+  ])) return;
+
+  const { cod_receb, taxa, motivo, codusr: codusrBody } = req.body || {};
+  // Quem libera é quem está logado (o corpo só vale se a chamada vier sem sessão).
+  const usuario = getUserFromRequest(req)?.login_user_login?.trim() || req.body?.usuario;
   const ids: string[] = Array.isArray(cod_receb) ? cod_receb.map(String).filter(Boolean) : cod_receb ? [String(cod_receb)] : [];
   if (ids.length === 0) return res.status(400).json({ erro: 'Informe cod_receb.' });
 

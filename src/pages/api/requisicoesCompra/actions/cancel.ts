@@ -1,7 +1,8 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/pgClient';
-import { getUserOrDefault } from '@/lib/authHelper';
+import { autorDaRequisicao } from '@/lib/compras/autorDaRequisicao';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 interface CancelRequestBody {
   requisitionId: string;
@@ -12,6 +13,9 @@ interface CancelRequestBody {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', 'cancelar'))) return;
+
   if (req.method !== 'PUT') {
     return res.status(405).json({
       success: false,
@@ -25,10 +29,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const { requisitionId, version, userId, userName, comments }: CancelRequestBody = req.body;
 
-    // Obter dados do usuário autenticado (prioriza body, depois helper)
-    const helperUser = getUserOrDefault(req);
-    const finalUserId = userId || helperUser.login_user_login;
-    const finalUserName = userName || helperUser.login_user_name;
+    // Quem fez sai da sessão; o corpo só completa o código do mesmo usuário.
+    const autor = autorDaRequisicao(req, userId, userName);
+    const finalUserId = autor.userId;
+    const finalUserName = autor.userName;
 
     // Validate required fields
     if (!requisitionId || !version) {
@@ -51,7 +55,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const existingResult = await client.query(checkQuery, [requisitionId.toString(), version]);
 
     if (existingResult.rows.length === 0) {
-      if (client) client.release();
       return res.status(404).json({
         success: false,
         message: 'Requisição não encontrada'
@@ -63,7 +66,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // Validate that requisition can be cancelled
     if (!['P', 'S'].includes(currentStatus)) {
-      if (client) client.release();
       return res.status(400).json({
         success: false,
         message: 'Apenas requisições Pendentes ou Submetidas podem ser canceladas'

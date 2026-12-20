@@ -3,7 +3,7 @@ import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
 import { autenticarSeparador } from '@/lib/separacao/estacaoAuth';
-import { motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
+import { sqlNaoCancelada, motivoVendaParada, SQL_VENDA_LIBERADA } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Separação — iniciar separação por MATRÍCULA + CÓDIGO + Nº DO PEDIDO (nrovenda).
@@ -42,7 +42,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // 2) 1 separação ativa por separador
     const ativa = await client.query(
-      `SELECT nrovenda FROM dbvenda WHERE separador = $1 AND statuspedido = '2' LIMIT 1`,
+      `SELECT nrovenda FROM dbvenda WHERE separador = $1 AND statuspedido = '2' AND ${sqlNaoCancelada('')} LIMIT 1`,
       [func.matricula],
     );
     if (ativa.rows.length > 0) {

@@ -1,107 +1,56 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { semAcao } from '@/lib/acessos/exigirAcao';
+import { getUserFromRequest } from '@/lib/authHelper';
+import { estornarBaixaTitulo } from '@/lib/financeiro/estornarBaixa';
 
-
+/**
+ * POST /api/contas-receber/retirar-baixa  { cod_receb, motivo? }
+ *
+ * Desfaz a baixa (total ou parcial) do título: volta a em aberto, cancela os lançamentos no
+ * histórico e devolve o valor ao débito do cliente. Regra em lib/financeiro/estornarBaixa.ts.
+ */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
-  if (req.method !== 'GET' && (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'retirar-baixa'))) return;
-
-  const pool = await getPgPoolFilial(req);
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (await semAcao(req, res, '/admin/financeiro/contasAReceber', 'retirar-baixa')) return;
 
+  const codReceb = String(req.body?.cod_receb ?? '').trim();
+  const motivo = String(req.body?.motivo ?? '').trim() || 'Reversão de baixa via sistema';
+  if (!codReceb) return res.status(400).json({ erro: 'cod_receb é obrigatório' });
+  const login = getUserFromRequest(req)?.login_user_login?.trim() || 'DESCONHECIDO';
+
+  const pool = await getPgPoolFilial(req);
   const client = await pool.connect();
-
   try {
-    const { cod_receb, motivo } = req.body;
-
-    if (!cod_receb) {
-      return res.status(400).json({ erro: 'cod_receb é obrigatório' });
-    }
-
-    // Validar se o título existe e está recebido
-    const verificarQuery = `
-      SELECT 
-        cod_receb, 
-        rec,
-        cancel,
-        valor_rec
-      FROM dbreceb
-      WHERE cod_receb = $1
-    `;
-    
-    const verificarResult = await client.query(verificarQuery, [cod_receb]);
-
-    if (verificarResult.rows.length === 0) {
-      return res.status(404).json({ erro: 'Título não encontrado' });
-    }
-
-    const titulo = verificarResult.rows[0];
-
-    if (titulo.cancel === 'S') {
-      return res.status(400).json({ erro: 'Não é possível retirar baixa de título cancelado' });
-    }
-
-    if (titulo.rec !== 'S') {
-      return res.status(400).json({ erro: 'Título não está marcado como recebido' });
-    }
-
-    // Iniciar transação
     await client.query('BEGIN');
+    const r = await estornarBaixaTitulo(client, codReceb, motivo);
+    if (!r.estornado) {
+      await client.query('ROLLBACK');
+      return res.status(r.motivo === 'Título não encontrado' ? 404 : 400).json({ erro: r.motivo });
+    }
 
-    // Reverter recebimento
-    const updateQuery = `
-      UPDATE dbreceb
-      SET 
-        rec = NULL,
-        dt_pgto = NULL,
-        valor_rec = 0
-      WHERE cod_receb = $1
-      RETURNING *
-    `;
-
-    const updateResult = await client.query(updateQuery, [cod_receb]);
-
-    // Opcional: registrar no histórico a reversão
-    const historicoQuery = `
-      INSERT INTO dbfreceb (
-        cod_freceb,
-        cod_receb,
-        valor,
-        dt_pgto,
-        dt_emissao,
-        tipo,
-        sf,
-        nome
-      ) VALUES (
-        (SELECT COALESCE(MAX(CAST(cod_freceb AS INTEGER)), 0) + 1 FROM dbfreceb WHERE cod_receb = $1),
-        $1,
-        0,
-        CURRENT_DATE,
-        CURRENT_DATE,
-        'E',
-        'N',
-        $2
+    await client.query('SAVEPOINT log_acao');
+    await client
+      .query(
+        `INSERT INTO dbacao (codusr, acao, tabela, obs, data) VALUES ($1, 'RETIRAR BAIXA', 'DBRECEB', $2, now())`,
+        [login.slice(0, 60), `COD:${codReceb} | VALOR:${r.valorDevolvido.toFixed(2)} | MOTIVO:${motivo}`.slice(0, 255)],
       )
-    `;
-
-    await client.query(historicoQuery, [
-      cod_receb,
-      motivo || 'Reversão de baixa via sistema'
-    ]);
+      .catch(() => client.query('ROLLBACK TO SAVEPOINT log_acao'));
 
     await client.query('COMMIT');
-
     return res.status(200).json({
       sucesso: true,
       mensagem: 'Baixa retirada com sucesso',
-      titulo: updateResult.rows[0]
+      valorDevolvido: r.valorDevolvido,
+      aviso: r.temCartao
+        ? 'O recebimento foi em cartão: as parcelas da operadora continuam em aberto no Contas a Receber e precisam ser canceladas.'
+        : undefined,
     });
-
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Erro ao retirar baixa:', error);
     return res.status(500).json({
       erro: 'Erro interno do servidor',

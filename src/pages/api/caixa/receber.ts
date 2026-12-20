@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { codusrPorLogin } from '@/lib/usuario/codusrDelphi';
 import { getPgPoolFilial } from '@/lib/pg';
+import { semNenhumaAcaoDasTelas } from '@/lib/acessos/exigirAcao';
+import { getUserFromRequest } from '@/lib/authHelper';
 import {
   executarRecebimento,
   executarRecebimentoMulti,
@@ -21,7 +23,17 @@ import { enfileirarImpressaoDanfe } from '@/lib/impressao/filaImpressao';
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
 
-  const body = req.body || {};
+  // Usada pelo Caixa e pelo Contas a Receber (Dar Baixa, Conciliação e A Identificar).
+  if (await semNenhumaAcaoDasTelas(req, res, [
+    ['/admin/financeiro/caixa', 'receber-dar-baixa'],
+    ['/admin/financeiro/contasAReceber', 'dar-baixa'],
+    ['/admin/financeiro/contasAReceber', 'conciliacao'],
+    ['/admin/financeiro/contasAReceber', 'a-identificar'],
+  ])) return;
+
+  const body = { ...(req.body || {}) };
+  // Quem recebe é quem está logado (o corpo só vale se a chamada vier sem sessão).
+  body.username = getUserFromRequest(req)?.login_user_login?.trim() || body.username;
   const dryRun = Boolean(body.dryRun);
   const dataPgto = body.dataPgto || new Date().toISOString().slice(0, 10);
   const ehMulti = Array.isArray(body.titulos) && body.titulos.length > 0;

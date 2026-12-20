@@ -1253,7 +1253,8 @@ const VendasPage = () => {
           codprod: it.codprod || it.codigo, ref: it.ref || '', descr: it.descr || it.descricao || it['descrição'] || '',
           qtd: Number(it.qtd || it.quantidade || 0), prunit: Number(it.prunit || it.precoItemEditado || it['preço'] || 0),
           prvenda_original: Number(it.prvenda_original || it.prunit || 0),
-          desconto_percentual: Number(it.desconto || it.desconto_percentual || 0), total_item: Number(it.total_item || 0),
+          // na venda, desconto = 1 é só a marca do desconto à vista (não é percentual)
+          desconto_percentual: vendaItem?.tipoOrigem === 'VENDA' ? 0 : Number(it.desconto || it.desconto_percentual || 0), total_item: Number(it.total_item || 0),
           prcompra: Number(it.prcompra || 0), codmarca: it.codmarca || '', marca_nome: it.marca_nome || it.marca || '',
           origem: it.origem || 'N', estoque: Number(it.estoque || 0),
         })),

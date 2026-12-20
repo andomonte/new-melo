@@ -9,6 +9,7 @@ import {
   gerarDetalhesEdicaoItem,
   type ProdutoInfo
 } from '@/lib/compras/historicoHelper';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 interface RawRequisitionItem {
   id?: number;
@@ -53,6 +54,9 @@ export default async function handler(
     | { error: string }
   >,
 ) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semNenhumaAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', ['nova-requisicao', 'incluir', 'editar']))) return;
+
   try {
     if (req.method === 'GET') {
       return await handleGet(req, res);

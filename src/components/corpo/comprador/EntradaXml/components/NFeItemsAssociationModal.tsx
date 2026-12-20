@@ -224,6 +224,8 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
   const [showProductDetails, setShowProductDetails] = useState(false);
   const [showPedidosModal, setShowPedidosModal] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
+  // Falha ao ler o XML: a tela avisa em vez de abrir sem itens.
+  const [erroXml, setErroXml] = useState<string | null>(null);
   // Item aguardando confirmação de "Desassociar" (null = nenhum).
   const [itemParaDesassociar, setItemParaDesassociar] = useState<NFeItem | null>(null);
   const [confirmarDesassociarTodos, setConfirmarDesassociarTodos] = useState(false);
@@ -296,6 +298,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
   }, [isOpen]);
 
   const carregarDadosXML = async () => {
+    setErroXml(null);
     try {
       // 1. Carregar dados do XML
       const xmlResponse = await fetch('/api/entrada-xml/extrair-dados-xml', {
@@ -359,7 +362,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
               referencia: (progressoItem as any).produtoReferencia || (progressoItem as any).produtoId,
               descricao: progressoItem.produtoDescricao || 'Produto associado',
               codigoBarras: item.codigo_barras,
-              marca: 'TOYOTA',
+              marca: '',
               estoque: 0,
               tipo: 'P'
             },
@@ -385,7 +388,7 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
             referencia: item.produto_sugerido.referencia,
             descricao: item.produto_sugerido.descricao,
             codigoBarras: item.codigo_barras,
-            marca: 'TOYOTA',
+            marca: '',
             estoque: 0,
             tipo: 'P'
           } : undefined,
@@ -394,6 +397,21 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
       });
 
       setItems(itensXML);
+      // Meia Nota e rateio também voltam do progresso salvo
+      setTempRateioData(
+        new Map(
+          (progressoSalvo?.items ?? []).map((p: any) => [
+            p.nfeItemId,
+            {
+              rateio: p.rateio,
+              criterioRateio: p.criterioRateio,
+              centroCusto: p.centroCusto,
+              meiaNota: !!p.meiaNota,
+              precoUnitarioNF: p.precoUnitarioNF
+            }
+          ])
+        )
+      );
 
       // ⚡ 4. BUSCAR ORDEM AUTOMATICAMENTE (xPed / infCpl / sugestão)
       // Guardar dados de compra do XML para exibição
@@ -406,8 +424,8 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
 
     } catch (error) {
       console.error('Erro ao carregar dados do XML:', error);
-      // Fallback para dados mockados em caso de erro
-      carregarDadosMock();
+      setItems([]);
+      setErroXml(error instanceof Error ? error.message : 'Erro ao ler o XML da nota');
     }
   };
 
@@ -482,27 +500,6 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
     } finally {
       setLoadingOrdemAutomatica(false);
     }
-  };
-
-  // Fallback com dados mock para testes
-  const carregarDadosMock = () => {
-    const mockItems: NFeItem[] = [
-      {
-        id: '1',
-        referencia: '',
-        descricao: 'ALTO-FALANTE P4X 69 TOYOTA',
-        codigoBarras: '85182100', // Código de barras real do produto
-        ncm: '85182100', // NCM do produto
-        cfop: '6949',
-        unidade: 'P',
-        quantidade: 2,
-        valorUnitario: 84.90,
-        valorTotal: 169.80,
-        status: 'pending',
-        associacoes: []
-      }
-    ];
-    setItems(mockItems);
   };
 
   const getStatusColor = (status: NFeItem['status']) => {
@@ -1122,14 +1119,22 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
           nfeId: nfe.id,
           userId,
           userName,
-          items: items.map(item => ({
-            nfeItemId: item.id,
-            produtoId: item.produtoAssociado?.id || '',
-            associacoes: item.associacoes,
-            status: item.status,
-            referenciaNFe: item.referencia,
-            codMarca: item.produtoAssociado?.marca
-          }))
+          items: items.map(item => {
+            const cfg = tempRateioData.get(item.id);
+            return {
+              nfeItemId: item.id,
+              produtoId: item.produtoAssociado?.id || '',
+              associacoes: item.associacoes,
+              status: item.status,
+              meianota: cfg?.meiaNota || false,
+              precoUnitarioNF: cfg?.meiaNota ? cfg.precoUnitarioNF : undefined,
+              rateio: cfg?.rateio,
+              criterioRateio: cfg?.criterioRateio,
+              centroCusto: cfg?.centroCusto,
+              referenciaNFe: item.referencia,
+              codMarca: item.produtoAssociado?.marca
+            };
+          })
         })
       });
 
@@ -1352,6 +1357,13 @@ export const NFeItemsAssociationModal: React.FC<NFeItemsAssociationModalProps> =
             </button>
           </div>
         </div>
+
+        {erroXml && (
+          <div className="mx-6 mt-4 flex items-center justify-between gap-4 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
+            <span>Não foi possível carregar os itens desta nota: {erroXml}</span>
+            <Button size="sm" variant="outline" onClick={carregarDadosXML}>Tentar de novo</Button>
+          </div>
+        )}
 
         {/* Alerta de Divergências de Preço - movido para dentro da área com scroll */}
 
@@ -2441,18 +2453,8 @@ const ProductSearchModal: React.FC<ProductSearchModalProps> = ({
       }
     } catch (error) {
       console.error('Erro ao buscar produtos:', error);
-      // Fallback para alguns produtos mock em caso de erro
-      setProdutos([
-        {
-          id: '999',
-          referencia: 'ERRO',
-          descricao: 'Erro ao conectar com banco - Produto de teste',
-          codigoBarras: termo,
-          marca: 'TESTE',
-          estoque: 1,
-          tipo: 'PRODUTO TESTE'
-        }
-      ]);
+      setProdutos([]);
+      toast.error('Não foi possível buscar os produtos. Tente de novo em instantes.');
     } finally {
       setLoading(false);
     }
@@ -2743,19 +2745,8 @@ const PedidosDisponiveisModal: React.FC<PedidosDisponiveisModalInternalProps> = 
           }
         } catch (error) {
           console.error('Erro ao carregar pedidos:', error);
-          // Fallback em caso de erro
-          setPedidos([
-            {
-              id: 'erro-1',
-              codigoRequisicao: 'ERRO-001',
-              filial: 'TESTE',
-              fornecedor: 'ERRO - FALLBACK',
-              quantidadeDisponivel: item.quantidade,
-              quantidadeAssociar: 0,
-              valorUnitario: item.valorUnitario,
-              dataPrevisao: '2024-09-15'
-            }
-          ]);
+          setPedidos([]);
+          toast.error('Não foi possível carregar os pedidos de compra deste item. Feche e abra de novo.');
         } finally {
           setLoading(false);
         }
@@ -3035,12 +3026,12 @@ const PedidosDisponiveisModal: React.FC<PedidosDisponiveisModalInternalProps> = 
                   onChangeValue={(v) => setPrecoUnitarioNF(v)}
                 />
                 <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
-                  Valor mínimo permitido (preço da NF): R$ {precoNfXml.toFixed(4)}
+                  Valor mínimo permitido (preço da NF): {precoNfXml.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 4 })}
                 </p>
                 {precoUnitarioNF !== undefined && precoUnitarioNF < precoNfXml && (
                   <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 border border-red-300 dark:border-red-800 rounded text-xs text-red-700 dark:text-red-200">
                     <strong>❌ PREÇO UNITÁRIO INVÁLIDO</strong><br />
-                    Deve ser maior ou igual ao valor da NF (R$ {precoNfXml.toFixed(4)})
+                    Deve ser maior ou igual ao valor da NF ({precoNfXml.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 4 })})
                   </div>
                 )}
               </div>

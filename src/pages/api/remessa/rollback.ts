@@ -3,6 +3,7 @@ import { getPgPool } from '@/lib/pg';
 import fs from 'fs';
 import path from 'path';
 import { DIR_ARQUIVOS, DIR_REMESSA_BANCARIA_LEGADO, SUB_REMESSA_BANCARIA, nomeArquivoSeguro } from '@/lib/arquivosServidor';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 const pool = getPgPool();
 
@@ -17,6 +18,9 @@ const pool = getPgPool();
  * - Deleta arquivo físico (opcional)
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/admin/financeiro/remessa', 'gerar-remessa'))) return;
+
   if (req.method !== 'DELETE') {
     return res.status(405).json({ erro: 'Método não permitido. Use DELETE.' });
   }

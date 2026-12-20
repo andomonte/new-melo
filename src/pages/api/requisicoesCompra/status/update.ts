@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { RequisitionWorkflow } from '@/lib/compras/workflow';
 import { RequisitionStatus, UpdateStatusPayload } from '@/types/compras';
+import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
 
 interface UpdateStatusRequest extends NextApiRequest {
   body: UpdateStatusPayload;
@@ -50,6 +51,15 @@ export default async function handler(
       message: 'Status inválido'
     });
   }
+
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  const ACAO_DO_STATUS: Record<string, string[]> = {
+    S: ['submeter', 'submeter-selecionadas'],
+    A: ['aprovar', 'aprovar-selecionadas'],
+    R: ['reprovar', 'reprovar-selecionadas'],
+    C: ['cancelar'],
+  };
+  if (await semNenhumaAcao(req, res as NextApiResponse, '/compras/requisicoes-compra', ACAO_DO_STATUS[status] ?? ['editar'])) return;
 
   let client;
   try {

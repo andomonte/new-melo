@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { Pool } from 'pg';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 // Configuração do banco de dados
 const pool = new Pool({
@@ -25,6 +26,9 @@ interface TituloImportacao {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/admin/financeiro/remessa', 'processar-baixas-automaticas'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido' });
   }

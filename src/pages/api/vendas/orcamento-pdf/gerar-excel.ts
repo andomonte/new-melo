@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { totalItemVenda } from '@/lib/vendas/descontoVista';
 import { parseCookies } from 'nookies';
 import ExcelJS from 'exceljs';
 
@@ -86,7 +87,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const qtd = Number(item.qtd || item.quantidade || 0);
       const prunit = Number(item.prunit || item.precoItemEditado || item.preco || 0);
       const desconto = Number(item.desconto || 0);
-      const totalItem = qtd * prunit * (1 - desconto / 100);
+      const totalItem = totalItemVenda(qtd, prunit, desconto);
 
       // Impostos já calculados na tela: item.impostos (V1), item.campos, ou os campos
       // fiscais soltos no item (Nova Venda V2: totalicms, totalipi, totalsubst_trib...).

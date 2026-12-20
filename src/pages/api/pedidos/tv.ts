@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 interface PedidoTV {
   NrVenda: string;
@@ -48,6 +49,7 @@ export default async function handler(
       FROM dbvenda v
       LEFT JOIN dbclien c ON v.codcli = c.codcli
       WHERE v.statuspedido IN ('1', '2', '3', '4')
+        AND ${sqlNaoCancelada('v')}
         AND (
           $1 = '' OR 
           v.codvenda::text ILIKE $1 OR 
@@ -118,6 +120,7 @@ export default async function handler(
       FROM dbvenda v
       LEFT JOIN dbclien c ON v.codcli = c.codcli
       WHERE v.statuspedido IN ('1', '2', '3', '4')
+        AND ${sqlNaoCancelada('v')}
         AND (
           $1 = '' OR 
           v.codvenda::text ILIKE $1 OR 

@@ -246,22 +246,9 @@ export default async function handler(
   } catch (err) {
     console.error('Erro ao buscar produtos:', err);
 
-    // Em caso de erro, retornar produto mock para não quebrar o fluxo
-    const fallbackProdutos: Produto[] = [
-      {
-        id: 'ERRO',
-        referencia: 'ERRO',
-        descricao: 'Erro ao conectar com banco - Produto de teste',
-        codigoBarras: search,
-        marca: 'TESTE',
-        estoque: 1,
-        tipo: 'PRODUTO TESTE'
-      }
-    ];
-
-    return res.status(200).json({
-      success: true,
-      data: fallbackProdutos
+    return res.status(500).json({
+      success: false,
+      message: 'Não foi possível buscar os produtos. Tente de novo em instantes.'
     });
   } finally {
     if (client) {

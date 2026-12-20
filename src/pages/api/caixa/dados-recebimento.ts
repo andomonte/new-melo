@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
-import { calcularJurosCaixa, type TituloJurosInput, type Feriados } from '@/lib/caixa/calcularJuros';
+import { calcularJurosCaixa, type TituloJurosInput } from '@/lib/caixa/calcularJuros';
+import { getFeriados, getTaxaJuros, TIPOS_JUROS, TXCART_FALLBACK } from '@/lib/caixa/jurosTitulo';
 import { sqlUltimoErroEmissao } from '@/lib/fiscal/erroEmissao';
 
 /**
@@ -10,41 +11,6 @@ import { sqlUltimoErroEmissao } from '@/lib/fiscal/erroEmissao';
  *
  * POST { cod_receb: string | string[], dataPgto?: 'YYYY-MM-DD' }
  */
-
-// dbcalc.TXCART ainda não foi migrado para o Postgres — valor validado no Oracle.
-const TXCART_FALLBACK = 8;
-
-// tipos de juros em dbfreceb (JUROS_RECEBIDO). Inclui 43 = JUROS PIX (o Oracle CAIXA.JUROS_RECEBIDO
-// esqueceu o 43 quando criaram o PIX; aqui contamos p/ não recalcular juros já pago em recebimento pix).
-const TIPOS_JUROS = ['18', '20', '21', '22', '23', '25', '26', '43'];
-
-async function getTaxaJuros(client: any): Promise<number> {
-  try {
-    const r = await client.query('SELECT txcart FROM dbcalc LIMIT 1');
-    const v = Number(r.rows?.[0]?.txcart);
-    return Number.isFinite(v) && v > 0 ? v : TXCART_FALLBACK;
-  } catch {
-    return TXCART_FALLBACK;
-  }
-}
-
-/** Feriados nacionais de DBFERIADO: fixos por dia/mês ('MM-DD'), móveis por data ('YYYY-MM-DD'). */
-async function getFeriados(client: any): Promise<Feriados> {
-  const fixos = new Set<string>();
-  const moveis = new Set<string>();
-  try {
-    const r = await client.query(
-      "SELECT fixo, to_char(data,'MM-DD') AS md, to_char(data,'YYYY-MM-DD') AS ymd FROM dbferiado WHERE tipo='N'",
-    );
-    for (const x of r.rows) {
-      if (x.fixo === 'S') fixos.add(x.md);
-      else moveis.add(x.ymd);
-    }
-  } catch {
-    /* dbferiado ausente — carência só por fim de semana */
-  }
-  return { fixos, moveis };
-}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {

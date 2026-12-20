@@ -20,7 +20,7 @@ export function useImportacaoRetorno() {
   // Processar arquivo de retorno
   const handleProcessarArquivoDDA = async () => {
     if (!arquivoDDA) {
-      toast.error('Selecione um arquivo DDA para processar');
+      toast.error('Selecione o arquivo de retorno');
       return;
     }
 
@@ -30,7 +30,6 @@ export function useImportacaoRetorno() {
     try {
       const formData = new FormData();
       formData.append('file', arquivoDDA);
-      formData.append('usuario', 'SYSTEM');
 
       const response = await fetch('/api/remessa/retorno/processar', {
         method: 'POST',
@@ -62,7 +61,7 @@ export function useImportacaoRetorno() {
       
       setDadosDDA(dadosProcessados);
 
-      toast.success('Arquivo de retorno processado!', {
+      toast.success(result.message || 'Arquivo de retorno processado!', {
         description: `Processados: ${result.data.totalTitulos} títulos. Baixa automática: ${result.data.titulosParaBaixaAutomatica.length}, Manual: ${result.data.titulosParaBaixaManual.length}`
       });
 

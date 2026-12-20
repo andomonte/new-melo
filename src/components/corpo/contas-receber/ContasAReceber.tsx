@@ -922,8 +922,9 @@ export default function ContasAReceber() {
     pedirConfirmacao(
       async () => {
         try {
-          await retirarBaixa(conta.cod_receb, 'Reversão solicitada pelo usuário');
+          const r = await retirarBaixa(conta.cod_receb, 'Reversão solicitada pelo usuário');
           toast.success('Baixa retirada com sucesso!');
+          if (r?.aviso) toast.warning(r.aviso, { duration: 12000 });
           // Recarregar dados
           await consultarContasReceber(paginaAtual, itensPorPagina, filtros);
         } catch (error: any) {
@@ -932,7 +933,7 @@ export default function ContasAReceber() {
       },
       {
         title: 'Retirar baixa',
-        message: `Deseja realmente retirar a baixa do título ${conta.cod_receb}?`,
+        message: `Retirar a baixa do título ${conta.cod_receb}? Ele volta a ficar em aberto e o valor retorna ao débito do cliente.`,
         type: 'warning',
         confirmText: 'Sim, retirar',
         cancelText: 'Cancelar',

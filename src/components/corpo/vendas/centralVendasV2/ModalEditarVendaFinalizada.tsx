@@ -227,8 +227,8 @@ const ModalEditarVendaFinalizada: React.FC<ModalEditarVendaFinalizadaProps> = ({
       }
 
       // Recalcular total
-      const desc = Number(row.desconto_percentual) || 0;
-      row.total_item = row.qtd * row.prunit * (1 - desc / 100);
+      // prunit já é o preço vendido; desconto_percentual só compara com a tabela
+      row.total_item = row.qtd * row.prunit;
 
       novos[rowIndex] = row;
       return novos;

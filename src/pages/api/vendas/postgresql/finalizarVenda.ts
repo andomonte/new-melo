@@ -15,6 +15,8 @@ import {
   registrarExcecoesPreco,
 } from '@/lib/vendas/regraPrecoServidor';
 import { conferirPromocoesDaVenda } from '@/lib/vendas/promocaoCliente';
+import { podeAcao } from '@/lib/acessos/exigirAcao';
+import { MAX_DESCONTO_VISTA, precoComDescontoVista } from '@/lib/vendas/descontoVista';
 import { clienteDoImposto, LocalEntregaInvalido, validarLocalEntrega } from '@/lib/vendas/localEntrega';
 
 /* ------------------------------------------------
@@ -880,6 +882,27 @@ export default async function handler(
       h.bloqueada = 'S';
     }
 
+    // Desconto à vista: exige a permissão e respeita o limite e a margem mínima. Como no Delphi,
+    // o preço gravado já sai com o desconto e dbitvenda.desconto = 1 só marca o item.
+    const comDesconto = body.itens.filter((it) => Number(it.desconto) > 0);
+    if (comDesconto.length) {
+      const recusa = (error: string) => res.status(400).json({ ok: false, error, traceId });
+      if (!(await podeAcao(req, '/vendas/centralVendasV2', 'desc-a-vista'))) return recusa('Sem permissão para desconto à vista.');
+      if (/BOLETO/i.test(String(h.formaPagamento || ''))) return recusa('Desconto à vista não vale para boleto.');
+      for (let i = 0; i < body.itens.length; i++) {
+        const it = body.itens[i];
+        const pct = Number(it.desconto) || 0;
+        if (pct <= 0) continue;
+        const c = conferencia.itens[i];
+        if (pct > MAX_DESCONTO_VISTA + 0.001) return recusa(`${c.ref}: desconto à vista acima de ${MAX_DESCONTO_VISTA}%.`);
+        const preco = precoComDescontoVista(Number(it.prunit), pct);
+        const margem = c.avaliacao.precoMargem;
+        if (permissao !== 'MPV' && margem !== null && preco < margem - 0.005) return recusa(`${c.ref}: o desconto à vista deixa o preço abaixo da margem mínima.`);
+        it.prunit = preco;
+        it.desconto = 1;
+      }
+    }
+
     // Local de entrega: só para cliente habilitado; grava apenas o código, como o Delphi.
     try {
       h.localentregacliente = await validarLocalEntrega(pgClient, h.codcli, h.localentregacliente);
@@ -905,22 +928,13 @@ export default async function handler(
       return res.status(400).json({ ok: false, error: erroPromo, traceId });
     }
 
-    // IDs + status + total (com acréscimo de cartão se aplicável)
-    const ACRESCIMO_CARTAO: Record<number, number> = {
-      1: 1.0270, 2: 1.0517, 3: 1.0694, 4: 1.0875, 5: 1.1057,
-      6: 1.1246, 7: 1.1434, 8: 1.1620, 9: 1.1800, 10: 1.2000,
-    };
+    // IDs + status + total. Cartão de crédito não tem acréscimo: o total é a soma dos itens, como
+    // no Delphi e na nota (o acréscimo saiu da tela em 17/08/2026 e tinha ficado só aqui).
     const ids = await nextPgIds(pgClient, h.tipo);
-    let total = body.itens.reduce(
+    const total = Math.round(body.itens.reduce(
       (acc, it) => acc + Number(it.prunit) * Number(it.qtd),
       0,
-    );
-    // Acréscimo cartão de crédito
-    const parcCartao = Number(h.parcelasCartao) || 0;
-    if (parcCartao > 0 && ACRESCIMO_CARTAO[parcCartao]) {
-      total = Math.round(total * ACRESCIMO_CARTAO[parcCartao] * 100) / 100;
-      log('acréscimo cartão', parcCartao, 'x — fator:', ACRESCIMO_CARTAO[parcCartao], '— total ajustado:', total);
-    }
+    ) * 100) / 100;
 
     // Buscar UF da empresa no Postgres
     const qUF = await pgClient.query('SELECT uf FROM dadosempresa LIMIT 1');
@@ -969,12 +983,12 @@ export default async function handler(
     log('promo deltas:', JSON.stringify(Array.from(promoDeltas.entries())));
     await updatePgPromocaoVendido(pgClient, promoDeltas);
 
-    // Se a venda veio de um draft real (não é "atualizar"), exclui da tabela venda_draft
+    // Orçamento que virou venda sai da lista. "atualizar" é aviso da tela antiga, não um número.
     if (h?.draft_id && h.draft_id !== 'atualizar') {
-      await pgClient.query(`DELETE FROM venda_draft WHERE draft_id = $1`, [
-        h.draft_id,
+      const d = await pgClient.query(`DELETE FROM dbvenda_draft WHERE draft_id = $1 AND filial = $2`, [
+        h.draft_id, filial,
       ]);
-      log('Draft excluído da tabela venda_draft:', h.draft_id);
+      log('orçamento finalizado:', h.draft_id, 'removidos:', d.rowCount);
     }
 
     // Crédito temporário: venda a prazo consome o crédito do cliente (como VENDAS.Inc_ItVenda

@@ -16,6 +16,7 @@ interface ItemProgresso {
   status: 'pending' | 'associated' | 'partial' | 'error';
   meianota?: boolean;
   precoReal?: number;
+  precoUnitarioNF?: number; // Meia Nota: preço real declarado
   rateio?: string;
   criterioRateio?: string;
   centroCusto?: string;
@@ -80,6 +81,9 @@ export default async function handler(
         // Calcular quantidade total associada
         const quantidadeTotal = item.associacoes.reduce((sum, a) => sum + a.quantidade, 0);
 
+        // Meia Nota só vale com o preço (o banco recusa uma sem o outro)
+        const meia = !!item.meianota && Number(item.precoUnitarioNF) > 0;
+
         // Salvar associação principal
         const assocResult = await client.query(`
           INSERT INTO nfe_item_associacao (
@@ -91,11 +95,12 @@ export default async function handler(
             status,
             meia_nota,
             preco_real,
+            preco_unitario_nf,
             rateio,
             criterio_rateio,
             centro_custo,
             created_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
           RETURNING id
         `, [
           nfeId,
@@ -104,8 +109,9 @@ export default async function handler(
           quantidadeTotal, // Quantidade associada
           item.associacoes[0]?.valorUnitario || 0,
           item.status === 'associated' ? 'ASSOCIADO' : 'PARCIAL',
-          item.meianota || false,
+          meia,
           item.precoReal || null,
+          meia ? item.precoUnitarioNF : null,
           item.rateio || 'N',
           item.criterioRateio || null,
           item.centroCusto || null

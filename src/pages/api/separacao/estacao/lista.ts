@@ -2,10 +2,11 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { parseCookies } from 'nookies';
 import { poolDaFilial } from '@/lib/estacaoDb';
 import { PoolClient } from 'pg';
+import { sqlNaoCancelada } from '@/lib/vendas/filaPrePedido';
 
 /**
  * Estação de Separação — painel ao vivo.
- *  - emSeparacao: TODAS as separações em andamento (statuspedido='2') na filial
+ *  - emSeparacao: TODAS as separações em andamento (statuspedido='2') na filial, de qualquer dia
  *  - finalizadas: finalizadas HOJE (statuspedido='3', fimseparacao = data de hoje)
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -25,8 +26,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               COALESCE(f.nome, v.separador, '—') AS nome
          FROM dbvenda v
          LEFT JOIN dbfunc_estoque f ON v.separador = f.matricula
-        WHERE v.statuspedido = '2'
-          AND v.inicioseparacao::date = CURRENT_DATE
+        WHERE v.statuspedido = '2' AND COALESCE(v.status, '') <> 'F'
+          AND ${sqlNaoCancelada('v')}
         ORDER BY v.inicioseparacao ASC`,
     );
 
@@ -36,6 +37,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
          FROM dbvenda v
          LEFT JOIN dbfunc_estoque f ON v.separador = f.matricula
         WHERE v.statuspedido = '3'
+          AND ${sqlNaoCancelada('v')}
           AND v.fimseparacao::date = CURRENT_DATE
         ORDER BY v.fimseparacao DESC`,
     );

@@ -306,31 +306,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   } catch (error) {
     console.error('Erro ao buscar NFes processadas:', error);
 
-    // Fallback com dados mock se houver erro
-    const mockData = [
-      {
-        id: 'MOCK003',
-        chave_nfe: '352401144',
-        numero_nfe: '999003',
-        serie_nfe: '3',
-        data_emissao: new Date('2024-12-02'),
-        fornecedor_nome: 'FORNECEDOR PROCESSADO LTDA',
-        fornecedor_cnpj: '12.345.678/0001-99',
-        valor_total: 3200.00,
-        status: 'PROCESSADA',
-        created_at: new Date(),
-        total_itens: 2,
-        itens_associados: 2,
-        pode_gerar_entrada: true,
-        ordensCompra: [],
-        statusDisplay: 'Pronto para gerar entrada'
-      }
-    ];
-
-    res.status(200).json({
-      success: true,
-      data: mockData,
-      total: mockData.length
+    res.status(500).json({
+      success: false,
+      message: 'Não foi possível carregar as NF-es. Tente de novo em instantes.'
     });
   } finally {
     if (client) {

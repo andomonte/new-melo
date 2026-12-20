@@ -23,12 +23,6 @@ export default async function handler(
     return res.status(400).json({ error: 'NFE ID é obrigatório' });
   }
 
-  const isTestNfe = typeof nfeId === 'string' && (
-    nfeId.startsWith('MOCK') ||
-    nfeId.startsWith('99') ||
-    isNaN(parseInt(nfeId))
-  );
-
   let client;
 
   try {
@@ -36,51 +30,49 @@ export default async function handler(
     client = await pool.connect();
     await client.query('BEGIN');
 
-    if (!isTestNfe) {
-      // Lock para prevenir concorrência
-      const lockResult = await client.query(`
-        SELECT codnfe_ent, exec as status, nnf as numero_nf
-        FROM dbnfe_ent
-        WHERE codnfe_ent = $1
-        FOR UPDATE NOWAIT
-      `, [nfeId]);
+    // Lock para prevenir concorrência
+    const lockResult = await client.query(`
+      SELECT codnfe_ent, exec as status, nnf as numero_nf
+      FROM dbnfe_ent
+      WHERE codnfe_ent = $1
+      FOR UPDATE NOWAIT
+    `, [nfeId]);
 
-      if (lockResult.rows.length === 0) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ error: 'NFe não encontrada' });
-      }
-
-      const nfeStatus = lockResult.rows[0].status;
-      if (nfeStatus === 'S') {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          error: `Esta NFe já foi processada (NF: ${lockResult.rows[0].numero_nf})`
-        });
-      }
-
-      // Verificar se existem associações salvas
-      const associacoesCount = await client.query(`
-        SELECT COUNT(*) as count
-        FROM nfe_item_associacao
-        WHERE nfe_id = $1 AND status != 'ASSOCIADO_TESTE'
-      `, [nfeId]);
-
-      if (Number(associacoesCount.rows[0].count) === 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          error: 'Nenhuma associação encontrada para esta NFe. Execute a associação de itens primeiro.'
-        });
-      }
-
-      // Marcar NFe como processada
-      await client.query(`
-        UPDATE dbnfe_ent
-        SET exec = 'S'
-        WHERE codnfe_ent = $1
-      `, [nfeId]);
-
-      console.log(`✅ NFe ${nfeId} marcada como PROCESSADA (exec='S')`);
+    if (lockResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'NFe não encontrada' });
     }
+
+    const nfeStatus = lockResult.rows[0].status;
+    if (nfeStatus === 'S') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `Esta NFe já foi processada (NF: ${lockResult.rows[0].numero_nf})`
+      });
+    }
+
+    // Verificar se existem associações salvas
+    const associacoesCount = await client.query(`
+      SELECT COUNT(*) as count
+      FROM nfe_item_associacao
+      WHERE nfe_id = $1 AND status != 'ASSOCIADO_TESTE'
+    `, [nfeId]);
+
+    if (Number(associacoesCount.rows[0].count) === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Nenhuma associação encontrada para esta NFe. Execute a associação de itens primeiro.'
+      });
+    }
+
+    // Marcar NFe como processada
+    await client.query(`
+      UPDATE dbnfe_ent
+      SET exec = 'S'
+      WHERE codnfe_ent = $1
+    `, [nfeId]);
+
+    console.log(`✅ NFe ${nfeId} marcada como PROCESSADA (exec='S')`);
 
     await client.query('COMMIT');
 

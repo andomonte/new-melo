@@ -4,6 +4,7 @@ import { formatTexto, formatDateDDMMYYYY, notChar } from '@/utils/formatTexto';
 import fs from 'fs';
 import path from 'path';
 import { dirArquivos } from '@/lib/arquivosServidor';
+import { semAcao } from '@/lib/acessos/exigirAcao';
 
 const pool = getPgPool();
 
@@ -203,6 +204,9 @@ async function salvarRemessaAutomaticamente(
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
+  if (req.method !== 'GET' && (await semAcao(req, res as NextApiResponse, '/admin/financeiro/remessa', 'gerar-remessa'))) return;
+
   if (req.method !== 'POST') {
     return res.status(405).json({ erro: 'Método não permitido. Use POST.' });
   }
