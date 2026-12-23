@@ -314,7 +314,7 @@ const GruposDeProdutosPage = () => {
         const todasAsColunasDoBackend = Object.keys(data.data[0]);
 
         const colunasAExibirNoDataTable = todasAsColunasDoBackend.filter(
-          (coluna) => !['action', 'ações'].includes(coluna.toLowerCase()),
+          (coluna) => !['action', 'ações', 'comprador_nome', 'vendedor_nome'].includes(coluna.toLowerCase()),
         );
 
         setColunasDbGpp(colunasAExibirNoDataTable);
@@ -634,6 +634,16 @@ const GruposDeProdutosPage = () => {
       const valor = (grupoProdutoItem as any)[coluna];
       linha[coluna] = valor ?? '';
     });
+    // Comprador e vendedor: mostra o nome junto do código
+    const comNome = (codigo: unknown, nome: unknown) => {
+      const c = String(codigo ?? '').trim();
+      const n = String(nome ?? '').trim();
+      return c && n ? `${c} - ${n}` : null;
+    };
+    const comprador = comNome((grupoProdutoItem as any).codcomprador, (grupoProdutoItem as any).comprador_nome);
+    if (comprador) linha.codcomprador = comprador;
+    const vendedor = comNome((grupoProdutoItem as any).codvend, (grupoProdutoItem as any).vendedor_nome);
+    if (vendedor) linha.codvend = vendedor;
 
     return linha;
   });
