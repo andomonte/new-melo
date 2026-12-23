@@ -8,13 +8,15 @@
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Ban, CheckSquare, Loader2, PackageSearch, RefreshCw, Settings2, ShoppingCart, Square, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckSquare, Loader2, Mail, PackageSearch, RefreshCw, Settings2, ShoppingCart, Square, X } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import DataTable from '@/components/common/DataTablePadrao';
 import DetalheProduto from './DetalheProduto';
 import GerarRequisicoes from './GerarRequisicoes';
 import Parametros from './Parametros';
+import EnvioEmail from './EnvioEmail';
+import { MenuArquivos, QuadroPerda } from './Arquivos';
 import {
   ABAS, api, COMPRAVEIS, dataHora, dataHoraTz, Historico, impedimento, inteiro, moeda, paraSelecao, primario, secundario,
   type ItemSel, type Linha,
@@ -71,6 +73,8 @@ export default function ReposicaoEstoque() {
   const [detalhe, setDetalhe] = useState<string | null>(null);
   const [gerarAberto, setGerarAberto] = useState(false);
   const [paramAberto, setParamAberto] = useState(false);
+  const [envioAberto, setEnvioAberto] = useState(false);
+  const [versaoPerda, setVersaoPerda] = useState(0);
   const [marcandoTodos, setMarcandoTodos] = useState(false);
   const [recalculando, setRecalculando] = useState(false);
   const [progresso, setProgresso] = useState('');
@@ -135,6 +139,7 @@ export default function ReposicaoEstoque() {
   const recarregar = () => {
     carregarPainel();
     carregarLista();
+    setVersaoPerda((v) => v + 1);
   };
 
   // ── seleção
@@ -398,6 +403,10 @@ export default function ReposicaoEstoque() {
             <button className={secundario} onClick={recarregar} disabled={carregando || carregandoPainel} title="Atualizar">
               <RefreshCw className={`h-4 w-4 ${carregandoPainel ? 'animate-spin' : ''}`} />
             </button>
+            <MenuArquivos comprador={comprador} />
+            <button className={secundario} onClick={() => setEnvioAberto(true)} title="Agendar o e-mail com as planilhas e o PDF">
+              <Mail className="h-4 w-4" /> Envio por e-mail
+            </button>
             {escopo?.podeParametros && (
               <>
                 <button className={secundario} onClick={() => setParamAberto(true)}>
@@ -448,10 +457,16 @@ export default function ReposicaoEstoque() {
           })}
         </div>
 
-        <div className="mb-3 grid grid-cols-1 gap-2 lg:grid-cols-3">
+        <div className="mb-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
           {quebras('Segmento', 'codseg', painel?.segmentos)}
           {quebras('Marca', 'codmarca', painel?.marcas)}
           {quebras('Grupo', 'codgpp', painel?.grupos)}
+          <QuadroPerda
+            comprador={comprador}
+            versao={versaoPerda}
+            grupoAtivo={quebra?.tipo === 'codgpp' ? quebra.codigo : null}
+            onGrupo={(g) => escolherQuebra(g ? { tipo: 'codgpp', ...g } : null)}
+          />
         </div>
 
         <div className="mb-2 flex flex-wrap items-center gap-3 px-1 text-xs text-gray-600 dark:text-gray-300">
@@ -466,9 +481,9 @@ export default function ReposicaoEstoque() {
               </button>
             </span>
           )}
-          <label className="inline-flex items-center gap-1" title="Mostra também iminentes/em breve sem nada a comprar (produtos parados)">
+          <label className="inline-flex items-center gap-1" title="Mostra também os produtos sem estoque, sem pedido, sem venda nos 16 meses e sem compra a fazer (o SAV também não mostra)">
             <input type="checkbox" checked={todos} onChange={(e) => { setTodos(e.target.checked); setPagina(1); }} />
-            incluir produtos sem compra
+            incluir produtos parados
           </label>
           {ok && <span className="text-gray-400">Produto ok: {inteiro(ok.itens)}</span>}
           {itensSel.length > 0 && (
@@ -542,6 +557,7 @@ export default function ReposicaoEstoque() {
         onRemover={desmarcar}
         onConcluido={recarregar}
       />
+      <EnvioEmail aberto={envioAberto} verTodos={!!escopo?.verTodos} onFechar={() => setEnvioAberto(false)} />
       {escopo?.podeParametros && (
         <Parametros
           aberto={paramAberto}

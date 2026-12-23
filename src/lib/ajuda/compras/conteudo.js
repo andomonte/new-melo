@@ -87,12 +87,32 @@ ol('Marque os produtos na lista, ou use **Marcar todos do filtro** (até 3.000).
 'Clique em **Confirmar e gerar**.');
 img('repo-gerar','Conferência antes de gerar as requisições',560);
 p('O sistema cria **uma requisição por fornecedor**, do tipo Reposição e na situação Pendente. Depois, siga o capítulo 4 para submeter.');
+h2('Perda prevista');
+p('O quadro **Perda prevista 30 dias** mostra, por grupo, quanto a empresa deixa de vender nos próximos 30 dias por falta de estoque. A barra é proporcional à perda. Clique em um grupo para filtrar a lista por ele.');
+h2('Baixar os arquivos');
+p('O botão **Baixar** gera, com a posição atual, os mesmos arquivos do e-mail. Quem não vê todos os compradores recebe só os grupos dos quais é comprador.');
+tab(['Arquivo','O que traz'],[
+['Produtos faltando','Um zip com uma planilha por grupo: produto, o que fazer e quanto a empresa deixa de vender'],
+['Produtos sobrando','Um zip com uma planilha por grupo: produto, o que fazer e o valor parado'],
+['Comprar em breve','Uma planilha com os produtos e quanto comprar'],
+['Reposição iminente','Uma planilha com os produtos e quanto comprar'],
+['Perda prevista 30 dias','Um PDF com a demanda, as vendas e as perdas por grupo']],[28,72]);
+h2('Envio por e-mail');
+ol('Clique em **Envio por e-mail**.',
+'Clique em **Novo agendamento** e dê um nome.',
+'Escolha os dias da semana e os horários, na hora de Manaus.',
+'Digite os e-mails em **Para** e em **Cópia**, um por linha, e marque os arquivos.',
+'Marque **Envio ligado** e clique em **Gravar**.');
+p('Antes de enviar, o sistema recalcula a reposição da filial, se a opção estiver marcada. Para conferir, digite o seu e-mail em **Enviar teste para**: o teste vai só para esse endereço.');
+p('Cada envio fica em **Últimos envios**, com a situação e os anexos para baixar de novo durante 90 dias.');
+aten('Um horário que já passou quando o envio é ligado não dispara. Alterar o envio pede a função RPPA.');
 h2('Regras');
 ul('O fornecedor sugerido é o da última entrada do produto. Se não houver, é o da última requisição.',
 'O prazo de reposição é de 45 dias para produto nacional e 150 para importado, salvo mudança nos parâmetros.',
 'A quantidade fica destacada quando não respeita o múltiplo de compra.',
 'Produto que já está em pedido aberto, sem preço de compra ou de outro comprador não entra na requisição.',
 'O triângulo laranja avisa que o produto já está em pedido aberto. O sinal de proibido avisa que ele está bloqueado.',
+'A lista esconde os produtos sem estoque, sem pedido, sem venda nos 16 meses e sem compra a fazer. Para vê-los, marque **incluir produtos parados**.',
 'O cálculo está disponível para a filial Manaus.');
 p('Quem tem permissão pode mudar os **Parâmetros** e usar **Recalcular filial**. O cálculo da filial leva alguns minutos: mantenha a tela aberta até o fim.');
 
@@ -381,7 +401,7 @@ tab(['Código ou tela','Permite'],[
 ['APROVAR_ORDENS_COMPRA','Aprovar, reprovar e cancelar requisições'],
 ['SUBMETER_REQUISICOES_COMPRA','Submeter requisições'],
 ['RPTD','Ver todos os compradores na Reposição de Estoque'],
-['RPPA','Mudar os parâmetros e recalcular a filial na Reposição'],
+['RPPA','Mudar os parâmetros, recalcular a filial e agendar o e-mail na Reposição'],
 ['Requisições (ações)','Nova requisição, submeter, aprovar, reprovar, cancelar e budget'],
 ['Ordens (ações)','Pagamento antecipado, substituir, fechar, baixar pendência e cancelar'],
 ['Entrada por XML de NFe (ações)','Upload, cobrança, reabrir associação e gerar entrada'],

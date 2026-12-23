@@ -74,7 +74,7 @@ export type FiltrosTela = {
   codmarca?: string;
   codgpp?: string;
   busca?: string;
-  /** esconde iminente/breve sem nada a comprar (produtos parados, sem venda nem estoque) */
+  /** esconde os produtos parados: sem estoque, pedido, venda nos 16 meses nem compra a fazer */
   soComAcao?: boolean;
   colunas?: Filtro[];
 };
@@ -173,7 +173,9 @@ function onde(e: Escopo, f: FiltrosTela, args: unknown[], comSituacao = true): s
     }
   }
   if (f.soComAcao !== false) {
-    w.push(`NOT (rp.situacao IN ('Reposição iminente', 'Comprar em breve') AND rp.compra <= 0)`);
+    // como o SAV (conferido com o e-mail de 20/12/2026): só produto com estoque, pedido, venda nos 16 meses
+    // ou compra a fazer; os ~300 mil parados ficam no "mostrar todos"
+    w.push(`(rp.estoque <> 0 OR rp.pendente > 0 OR rp.compra > 0 OR 0 < ANY (rp.vendas))`);
   }
   const b = String(f.busca || '').trim();
   if (b) {
