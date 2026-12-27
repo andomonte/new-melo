@@ -98,11 +98,14 @@ type PerdaGrupo = { codgpp: string | null; grupo: string; demanda: number; venda
 /** Quadro "Perda prevista 30 dias" por grupo: barra proporcional à perda; clique filtra o grupo. */
 export function QuadroPerda({
   comprador,
+  situacao,
   versao,
   grupoAtivo,
   onGrupo,
 }: {
   comprador: string;
+  /** situação do cartão escolhido: a perda considera só os produtos dela */
+  situacao?: string;
   versao: number;
   grupoAtivo: string | null;
   onGrupo: (g: { codigo: string; nome: string } | null) => void;
@@ -112,13 +115,14 @@ export function QuadroPerda({
     let vivo = true;
     const p = new URLSearchParams();
     if (comprador) p.set('comprador', comprador);
+    if (situacao) p.set('situacao', situacao);
     api<{ grupos: PerdaGrupo[] }>(`/api/compras/reposicao/perda?${p}`)
       .then((r) => vivo && setGrupos(r.grupos))
       .catch((e) => vivo && (setGrupos([]), toast.error(e.message)));
     return () => {
       vivo = false;
     };
-  }, [comprador, versao]);
+  }, [comprador, situacao, versao]);
 
   const comPerda = (grupos || []).filter((g) => g.perdas > 0);
   const total = comPerda.reduce((s, g) => s + g.perdas, 0);
@@ -128,7 +132,7 @@ export function QuadroPerda({
   return (
     <div className="min-w-0 rounded-md border border-red-200 dark:border-red-900/60">
       <div className="border-b border-red-100 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:text-red-300">
-        Perda prevista 30 dias: {moeda(total, 0)}
+        Perda prevista 30 dias: {moeda(total)}
         <span className="font-normal text-gray-400">
           {' '}
           ({demanda > 0 ? `${Math.round((total * 100) / demanda)}% da demanda` : 'sem demanda'} · clique para filtrar)
@@ -148,7 +152,7 @@ export function QuadroPerda({
                   <tr
                     key={g.codgpp ?? g.grupo}
                     className={`cursor-pointer border-b border-gray-100 hover:bg-red-50 dark:border-zinc-800 dark:hover:bg-zinc-800 ${ativo ? 'bg-red-100 dark:bg-zinc-700' : ''}`}
-                    title={`Demanda ${moeda(g.demanda, 0)} · vendas possíveis ${moeda(g.vendas, 0)} · ${inteiro(g.itens_falta)} produto(s) sem estoque para a demanda`}
+                    title={`Demanda ${moeda(g.demanda)} · vendas possíveis ${moeda(g.vendas)} · ${inteiro(g.itens_falta)} produto(s) sem estoque para a demanda`}
                     onClick={() => g.codgpp && onGrupo(ativo ? null : { codigo: g.codgpp, nome: g.grupo })}
                   >
                     <td className="max-w-[120px] truncate px-2 py-0.5" title={g.grupo}>
@@ -157,7 +161,7 @@ export function QuadroPerda({
                     <td className="w-1/3 px-1">
                       <div className="h-2 rounded bg-red-400/80" style={{ width: `${Math.max(2, (g.perdas * 100) / max)}%` }} />
                     </td>
-                    <td className="px-2 text-right tabular-nums">{moeda(g.perdas, 0)}</td>
+                    <td className="px-2 text-right tabular-nums">{moeda(g.perdas)}</td>
                   </tr>
                 );
               })}

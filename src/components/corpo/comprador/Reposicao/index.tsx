@@ -52,6 +52,61 @@ const ROTULOS: Record<string, string> = {
 const SEM_FILTRO = ['equiv', 'equiv_estoque', 'equiv_media3', 'historico', 'fornecedor', 'mensagem'];
 const direita = 'whitespace-nowrap text-right tabular-nums';
 
+/** Legenda das cores e selos da grade, no padrão do rodapé do DataTable (botão + lista). */
+function LegendaReposicao({ compravel }: { compravel: boolean }) {
+  const [aberta, setAberta] = useState(false);
+  const selo = 'whitespace-nowrap rounded px-1 text-[11px]';
+  const itens: { marca: React.ReactNode; texto: string }[] = [
+    ...(compravel
+      ? [
+          {
+            marca: <span className="inline-block h-3 w-5 rounded-sm border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40" />,
+            texto: 'Linha rosa: vai faltar estoque antes de uma compra feita hoje chegar (veja Dias em falta e Perda até a chegada)',
+          },
+          {
+            marca: <span className="rounded border border-blue-300 px-1 text-[11px] text-blue-700">Requisição</span>,
+            texto: 'Adiciona o produto à requisição; azul cheio (Na req.) = já marcado',
+          },
+          { marca: <AlertTriangle className="h-4 w-4 text-amber-600" />, texto: 'Já está em requisição ou ordem de compra aberta' },
+          { marca: <Ban className="h-4 w-4 text-amber-600" />, texto: 'Não pode ir para requisição (desativado, excluído ou nada a comprar); passe o mouse para ver o motivo' },
+          { marca: <span className={`${selo} bg-green-100 text-green-800`}>cobrem</span>, texto: 'O estoque dos equivalentes já cobre a compra sugerida' },
+        ]
+      : []),
+    { marca: <span className={`${selo} bg-amber-100 text-amber-800`}>parado(s)</span>, texto: 'Equivalentes com estoque e sem venda nos últimos 3 meses' },
+    { marca: <span className={`${selo} bg-blue-100 text-blue-800`}>vende mais</span>, texto: 'Um equivalente vende pelo menos o dobro deste produto' },
+  ];
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setAberta((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 transition-colors hover:border-gray-400 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-200"
+        title="Legenda das cores e selos da grade"
+      >
+        <span className="flex items-center gap-0.5">
+          <span className="h-2 w-2 rounded-full bg-red-300" />
+          <span className="h-2 w-2 rounded-full bg-amber-400" />
+          <span className="h-2 w-2 rounded-full bg-blue-400" />
+        </span>
+        <span className="hidden lg:inline">Legenda</span>
+      </button>
+      {aberta && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setAberta(false)} />
+          <div className="absolute bottom-full left-0 z-50 mb-2 w-96 rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-zinc-700 dark:bg-zinc-800">
+            {itens.map((i, k) => (
+              <div key={k} className="flex items-start gap-2 px-2 py-1.5 text-xs text-gray-700 dark:text-gray-200">
+                <span className="flex w-20 shrink-0 justify-center">{i.marca}</span>
+                <span>{i.texto}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Resumo dos equivalentes na linha: quantos, avisos de parados, de quem vende mais e se cobrem a compra. */
 function Equivalentes({ r, compravel }: { r: Linha; compravel: boolean }) {
   const q = r.equiv;
@@ -133,19 +188,23 @@ export default function ReposicaoEstoque() {
     [comprador, todos, quebra, buscaAplicada, filtros],
   );
 
+  // Cartões sempre com as quatro situações; os quadros (segmento/marca/grupo) seguem o cartão escolhido.
+  const versaoPainel = useRef(0);
   const carregarPainel = useCallback(async () => {
+    const v = ++versaoPainel.current;
     setCarregandoPainel(true);
     try {
-      const p = await api<Painel>(`/api/compras/reposicao/painel?${qs()}`);
+      const p = await api<Painel>(`/api/compras/reposicao/painel?${qs({ situacaoQuebras: aba })}`);
+      if (v !== versaoPainel.current) return null;
       setPainel(p);
       return p;
     } catch (e: any) {
-      toast.error(e.message);
+      if (v === versaoPainel.current) toast.error(e.message);
       return null;
     } finally {
-      setCarregandoPainel(false);
+      if (v === versaoPainel.current) setCarregandoPainel(false);
     }
-  }, [qs]);
+  }, [qs, aba]);
 
   const carregarLista = useCallback(async () => {
     const v = ++versaoLista.current;
@@ -346,13 +405,13 @@ export default function ReposicaoEstoque() {
           equiv_media3: <div className={direita}>{r.equiv ? inteiro(r.equiv.media3) : '-'}</div>,
           perda_chegada: (
             <div className={`${direita} ${r.dias_falta > 0 ? 'text-red-700 dark:text-red-400' : ''}`}>
-              {Number(r.perda_chegada) > 0 ? moeda(r.perda_chegada, 0) : '-'}
+              {Number(r.perda_chegada) > 0 ? moeda(r.perda_chegada) : '-'}
             </div>
           ),
           custo: <div className={direita}>{moeda(r.custo)}</div>,
           preco: <div className={direita}>{moeda(r.preco)}</div>,
-          valor_custo: <div className={direita}>{moeda(r.valor_custo, 0)}</div>,
-          valor_venda: <div className={direita}>{moeda(r.valor_venda, 0)}</div>,
+          valor_custo: <div className={direita}>{moeda(r.valor_custo)}</div>,
+          valor_venda: <div className={direita}>{moeda(r.valor_venda)}</div>,
           historico: <Historico vendas={r.vendas} instante={r.instante} />,
           fornecedor: r.fornecedor ? (
             <div className="max-w-[180px] truncate" title={`${r.fornecedor} ${r.fornecedor_nome || ''} (última ${r.fornecedor_origem})`}>
@@ -406,7 +465,10 @@ export default function ReposicaoEstoque() {
   const quebras = (titulo: string, tipo: 'codseg' | 'codmarca' | 'codgpp', dados?: LinhaQuebra[]) => (
     <div className="min-w-0 rounded-md border border-gray-200 dark:border-zinc-700">
       <div className="border-b border-gray-200 px-2 py-1 text-xs font-semibold text-gray-600 dark:border-zinc-700 dark:text-gray-300">
-        {titulo} <span className="font-normal text-gray-400">(valor a venda · clique para filtrar)</span>
+        {titulo}{' '}
+        <span className="font-normal text-gray-400">
+          ({ABAS.find((a) => a.situacao === aba)?.nome} · valor a venda · clique para filtrar)
+        </span>
       </div>
       <div className="max-h-24 overflow-y-auto">
         <table className="w-full text-xs">
@@ -421,7 +483,7 @@ export default function ReposicaoEstoque() {
                   {q.nome}
                 </td>
                 <td className="px-1 text-right tabular-nums text-gray-500">{inteiro(q.itens)}</td>
-                <td className="px-2 text-right tabular-nums">{moeda(q.valor_venda, 0)}</td>
+                <td className="px-2 text-right tabular-nums">{moeda(q.valor_venda)}</td>
               </tr>
             ))}
             {!dados?.length && (
@@ -519,8 +581,8 @@ export default function ReposicaoEstoque() {
                     {inteiro(s?.unidades)} un {a.situacao === 'Produto sobrando' ? 'sobrando' : 'a comprar'}
                   </span>
                   <span>
-                    venda <b className="tabular-nums">{moeda(s?.valor_venda, 0)}</b> · custo{' '}
-                    <b className="tabular-nums">{moeda(s?.valor_custo, 0)}</b>
+                    venda <b className="tabular-nums">{moeda(s?.valor_venda)}</b> · custo{' '}
+                    <b className="tabular-nums">{moeda(s?.valor_custo)}</b>
                   </span>
                 </div>
               </button>
@@ -535,6 +597,7 @@ export default function ReposicaoEstoque() {
           {quebras('Grupo', 'codgpp', painel?.grupos)}
           <QuadroPerda
             comprador={comprador}
+            situacao={aba}
             versao={versaoPerda}
             grupoAtivo={quebra?.tipo === 'codgpp' ? quebra.codigo : null}
             onGrupo={(g) => escolherQuebra(g ? { tipo: 'codgpp', ...g } : null)}
@@ -569,7 +632,7 @@ export default function ReposicaoEstoque() {
           {itensSel.length > 0 && (
             <span className="ml-auto inline-flex items-center gap-2">
               <b>{itensSel.length}</b> marcado(s) ·{' '}
-              {moeda(itensSel.reduce((t, i) => t + i.qtd * i.custo, 0), 0)} a custo
+              {moeda(itensSel.reduce((t, i) => t + i.qtd * i.custo, 0))} a custo
               <button className="text-blue-600 hover:underline" onClick={() => setSel({})}>
                 limpar
               </button>
@@ -604,6 +667,7 @@ export default function ReposicaoEstoque() {
             searchCompacto
             filtrarSomenteAoConfirmar
             onRowClick={(r: any) => setDetalhe(String(r.__codprod))}
+            footerLeftSlot={<LegendaReposicao compravel={compravel} />}
             rowClassName={(r: any) => (compravel && r.__diasFalta > 0 ? 'bg-red-50/70 dark:bg-red-950/30' : '')}
             headerLeftSlot={
               podeGerar && compravel ? (

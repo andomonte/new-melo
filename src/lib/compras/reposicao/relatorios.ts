@@ -38,7 +38,7 @@ const SITUACAO: Record<Exclude<TipoArquivo, 'perda'>, string> = {
 };
 
 /** Recorte: quem pede os arquivos pela tela vê só os grupos do seu comprador; o e-mail vai com tudo. */
-export type Recorte = { filial?: string; comprador?: string | null };
+export type Recorte = { filial?: string; comprador?: string | null; situacao?: string | null };
 
 const int = (n: unknown) => Math.round(Number(n || 0)).toLocaleString('pt-BR');
 
@@ -155,12 +155,16 @@ export async function perdaPrevista(pool: Pool, rc: Recorte): Promise<PerdaGrupo
   let extra = '';
   if (rc.comprador) {
     args.push(rc.comprador);
-    extra = ' AND g.codcomprador = $2';
+    extra += ` AND g.codcomprador = $${args.length}`;
+  }
+  if (rc.situacao) {
+    args.push(rc.situacao);
+    extra += ` AND rp.situacao = $${args.length}`;
   }
   const r = await pool.query(
     `SELECT rp.codgpp, COALESCE(trim(g.descr), '(SEM GRUPO)') grupo,
-            round(sum(rp.consumo_valor))::float8 demanda, round(sum(rp.vendas_valor))::float8 vendas,
-            round(sum(rp.perdas_valor))::float8 perdas, count(*) FILTER (WHERE rp.perdas_valor > 0)::int itens_falta
+            sum(rp.consumo_valor)::numeric(16,2)::float8 demanda, sum(rp.vendas_valor)::numeric(16,2)::float8 vendas,
+            sum(rp.perdas_valor)::numeric(16,2)::float8 perdas, count(*) FILTER (WHERE rp.perdas_valor > 0)::int itens_falta
        FROM db_manaus.cmp_reposicao_posicao rp
        LEFT JOIN db_manaus.dbgpprod g ON g.codgpp = rp.codgpp
       WHERE rp.filial = $1${extra}

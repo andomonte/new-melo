@@ -204,7 +204,7 @@ export default function DetalheProduto({
                   Posição {inteiro(p.posicao)} (estoque + pedido) contra necessidade {inteiro(p.necessidade)}{' '}
                   {p.estoque > p.demanda_prazo ? `(demanda do prazo, ${inteiro(p.demanda_prazo)} un)` : '(estoque + consumo do ciclo)'}:
                   acima de {par.pct_sobra ?? 120}% é sobra, abaixo de {par.pct_falta ?? 80}% é falta (quando a diferença vale mais
-                  de {moeda(par.valor_minimo ?? 400, 0)}); comprar em até {par.dias_iminente ?? 3} dias é iminente, até{' '}
+                  de {moeda(par.valor_minimo ?? 400)}); comprar em até {par.dias_iminente ?? 3} dias é iminente, até{' '}
                   {par.dias_breve ?? 10} dias é comprar em breve.
                 </li>
               </ol>

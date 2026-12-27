@@ -15,6 +15,7 @@ export function filtrosDaQuery(q: NextApiRequest['query']): FiltrosTela {
   }
   return {
     situacao: s('situacao'),
+    situacaoQuebras: s('situacaoQuebras'),
     codseg: s('codseg'),
     codmarca: s('codmarca'),
     codgpp: s('codgpp'),

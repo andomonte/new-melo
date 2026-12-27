@@ -70,6 +70,8 @@ export async function escopo(req: NextApiRequest, pedido?: string): Promise<Esco
 export type Filtro = { campo: string; tipo: string; valor: string };
 export type FiltrosTela = {
   situacao?: string;
+  /** situação do cartão escolhido: filtra só os quadros (segmento/marca/grupo), não os cartões */
+  situacaoQuebras?: string;
   codseg?: string;
   codmarca?: string;
   codgpp?: string;
@@ -233,7 +235,8 @@ export async function painel(pool: Pool, e: Escopo, f: FiltrosTela) {
   );
   // quebras: só das situações com ação (a selecionada, ou as quatro)
   const args2: unknown[] = [FILIAL_POSICAO];
-  const w2 = onde(e, f, args2, true) + (f.situacao ? '' : ` AND rp.situacao <> 'Produto ok'`);
+  const fq = { ...f, situacao: f.situacao || f.situacaoQuebras };
+  const w2 = onde(e, fq, args2, true) + (fq.situacao ? '' : ` AND rp.situacao <> 'Produto ok'`);
   const quebra = (cod: string, nome: string) =>
     pool.query(
       `SELECT ${cod} codigo, COALESCE(trim(${nome}), '(sem)') nome, count(*)::int itens,
