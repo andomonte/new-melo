@@ -72,6 +72,13 @@ export type Linha = {
   multiplo: number;
   inf: string;
   unimed: string | null;
+  dias_falta: number;
+  falta_chegada: number;
+  perda_chegada: string;
+  /** soma dos equivalentes (mesmo grupo de equivalência); só informa, não entra no cálculo */
+  equiv: {
+    n: number; estoque: number; media3: number; parados: number; estoque_parado: number; top: string | null; top_media3: number;
+  } | null;
   fornecedor: string | null;
   fornecedor_nome: string | null;
   fornecedor_origem: 'entrada' | 'requisição' | null;

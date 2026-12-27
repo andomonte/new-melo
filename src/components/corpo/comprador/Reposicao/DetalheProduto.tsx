@@ -18,6 +18,10 @@ type Detalhe = {
     tipo: 'OC' | 'REQ'; doc: string | null; req_id: string; credor: string; fornecedor: string | null;
     data: string; prevista: string | null; pedida: number; entregue: number; saldo: number; status: string;
   }[];
+  equivalentes?: {
+    codprod: string; ref: string | null; descr: string | null; marca: string | null; estoque: number; pendente: number;
+    media3: number; media12: number; cobertura: string | null; preco: string | null; situacao: string | null; inf: string;
+  }[];
 };
 
 export default function DetalheProduto({
@@ -237,6 +241,66 @@ export default function DetalheProduto({
                     ))}
                   </tbody>
                 </table>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
+                Equivalentes (mesmo grupo de equivalência; só informa, não muda o cálculo)
+              </div>
+              {!d!.equivalentes?.length ? (
+                <div className="text-xs text-gray-400">Produto sem equivalentes no cadastro.</div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-white text-gray-500 dark:bg-zinc-900">
+                      <tr className="border-b dark:border-zinc-700">
+                        <th className="py-1 text-left">Referência</th>
+                        <th className="text-left">Marca</th>
+                        <th className="text-right">Estoque</th>
+                        <th className="text-right">Em pedido</th>
+                        <th className="text-right">Média 3m</th>
+                        <th className="text-right">Média 12m</th>
+                        <th className="text-right">Cobertura</th>
+                        <th className="text-right">Preço venda</th>
+                        <th className="pl-2 text-left">Situação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        const lista = d!.equivalentes!;
+                        const maior = Math.max(Number(p.media3) || 0, ...lista.map((x) => x.media3));
+                        return lista.map((x) => {
+                          const parado = x.estoque > 0 && x.media3 === 0;
+                          const campeao = maior > 0 && x.media3 === maior;
+                          return (
+                            <tr key={x.codprod} className={`border-b dark:border-zinc-800 ${parado ? 'bg-amber-50 dark:bg-amber-950/30' : ''}`}>
+                              <td className="py-1" title={`${x.codprod} ${x.descr || ''}`}>
+                                {x.ref || x.codprod}
+                                {campeao && <span className="ml-1 rounded bg-blue-100 px-1 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200">mais vende</span>}
+                                {parado && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">parado</span>}
+                                {x.inf === 'D' && <span className="ml-1 text-gray-400">(desativado)</span>}
+                              </td>
+                              <td>{x.marca}</td>
+                              <td className="text-right tabular-nums">{inteiro(x.estoque)}</td>
+                              <td className="text-right tabular-nums">{x.pendente ? inteiro(x.pendente) : '-'}</td>
+                              <td className="text-right tabular-nums">{inteiro(x.media3)}</td>
+                              <td className="text-right tabular-nums">{inteiro(x.media12)}</td>
+                              <td className="text-right tabular-nums">
+                                {x.cobertura == null ? '-' : Number(x.cobertura) >= 30000 ? '30.000+' : inteiro(Math.floor(Number(x.cobertura)))}
+                              </td>
+                              <td className="text-right tabular-nums">{x.preco == null ? '-' : moeda(x.preco)}</td>
+                              <td className="pl-2">{x.situacao ? <SeloSituacao situacao={x.situacao} /> : '-'}</td>
+                            </tr>
+                          );
+                        });
+                      })()}
+                    </tbody>
+                  </table>
+                  <div className="mt-1 text-[11px] text-gray-500">
+                    Este produto: estoque {inteiro(p.estoque)}, média 3m {inteiro(p.media3)}, preço {moeda(p.preco)}.
+                  </div>
+                </div>
               )}
             </div>
 

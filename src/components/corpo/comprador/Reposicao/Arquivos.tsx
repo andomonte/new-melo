@@ -134,7 +134,7 @@ export function QuadroPerda({
           ({demanda > 0 ? `${Math.round((total * 100) / demanda)}% da demanda` : 'sem demanda'} · clique para filtrar)
         </span>
       </div>
-      <div className="max-h-40 overflow-y-auto">
+      <div className="max-h-24 overflow-y-auto">
         {grupos === null ? (
           <div className="flex items-center gap-1 px-2 py-2 text-xs text-gray-400">
             <Loader2 className="h-3 w-3 animate-spin" /> calculando…

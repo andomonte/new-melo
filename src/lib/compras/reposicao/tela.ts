@@ -83,6 +83,15 @@ const CUSTO = `ROUND(COALESCE(p.prcompra, 0) * CASE WHEN p.dolar = 'S' THEN COAL
 /** unidades da ação: o que comprar (faltando/iminente/breve) ou o que sobra (sobrando) */
 const UNIDADES = `CASE WHEN rp.situacao = 'Produto sobrando' THEN rp.posicao - rp.necessidade
                        WHEN rp.situacao = 'Produto ok' THEN 0 ELSE rp.compra END`;
+/**
+ * Falta até a chegada de uma compra feita hoje (caso dos 300 fusíveis do HTML do 4223):
+ * unidades que a demanda do prazo consome além do estoque físico e do que chega em 30 dias.
+ * Dias em falta = essas unidades no ritmo médio do prazo; perda = unidades × preço de venda.
+ */
+const FALTA_UN = `GREATEST(0, COALESCE(rp.demanda_prazo, 0) - (GREATEST(rp.estoque, 0) + COALESCE(rp.chegando30, 0)))`;
+const DIAS_FALTA = `(CASE WHEN rp.demanda_prazo > 0 AND rp.prazo > 0
+    THEN LEAST(rp.prazo, CEIL((${FALTA_UN}) * rp.prazo / rp.demanda_prazo)) ELSE 0 END)`;
+const PERDA_CHEGADA = `ROUND((${FALTA_UN}) * COALESCE(rp.preco, 0), 2)`;
 const DE = `FROM db_manaus.cmp_reposicao_posicao rp
             JOIN db_manaus.dbprod p ON p.codprod = rp.codprod
             LEFT JOIN db_manaus.dbgpprod g ON g.codgpp = rp.codgpp
@@ -109,6 +118,8 @@ const COLUNAS: Record<string, { sql: string; tipo: 'texto' | 'numero' }> = {
   unidades: { sql: `(${UNIDADES})`, tipo: 'numero' },
   espera: { sql: 'rp.espera', tipo: 'numero' },
   cobertura: { sql: 'rp.cobertura', tipo: 'numero' },
+  dias_falta: { sql: DIAS_FALTA, tipo: 'numero' },
+  perda_chegada: { sql: PERDA_CHEGADA, tipo: 'numero' },
   preco: { sql: 'rp.preco', tipo: 'numero' },
   custo: { sql: CUSTO, tipo: 'numero' },
   valor_venda: { sql: `((${UNIDADES}) * rp.preco)`, tipo: 'numero' },
@@ -252,7 +263,8 @@ const CAMPOS_LISTA = `rp.codprod, trim(p.ref) ref, trim(p.descr) descr, trim(ma.
   rp.preco, ${CUSTO} custo, (${UNIDADES}) unidades, ((${UNIDADES}) * rp.preco)::numeric(16,2) valor_venda,
   ((${UNIDADES}) * ${CUSTO})::numeric(16,2) valor_custo, rp.impacto, rp.exposicao, rp.vendas, rp.metodo, rp.variacao,
   rp.internacional, rp.instante, COALESCE(NULLIF(p.multiplocompra, 0), NULLIF(p.multiplo, 0), 1) multiplo,
-  upper(trim(COALESCE(p.inf, ''))) inf, COALESCE(p.excluido, 0) excluido, trim(p.unimed) unimed`;
+  upper(trim(COALESCE(p.inf, ''))) inf, COALESCE(p.excluido, 0) excluido, trim(p.unimed) unimed,
+  ${DIAS_FALTA}::int dias_falta, (${FALTA_UN})::int falta_chegada, ${PERDA_CHEGADA}::numeric(16,2) perda_chegada`;
 
 export async function lista(
   pool: Pool,
@@ -290,15 +302,66 @@ export async function selecao(pool: Pool, e: Escopo, f: FiltrosTela, limite = 30
     args,
   );
   const limitado = r.rows.length > limite;
-  const rows = await complementar(pool, r.rows.slice(0, limite));
+  const rows = await complementar(pool, r.rows.slice(0, limite), false);
   return { rows, limitado };
 }
 
-/** Fornecedor sugerido, requisições/ordens em aberto, bloqueio e mensagem de ação. */
-async function complementar(pool: Pool, rows: any[]) {
+/**
+ * Equivalentes (mesmo dbprod.codgpe, o grupo que a venda usa no F9): soma de estoque e venda dos
+ * OUTROS produtos do grupo, quantos estão parados (estoque sem venda nos 3 meses) e o que mais vende.
+ * Só informa: não entra no cálculo da reposição.
+ */
+async function equivalentesResumo(pool: Pool, cods: string[]) {
+  const m = new Map<string, any>();
+  if (!cods.length) return m;
+  const r = await pool.query(
+    `WITH alvo AS (SELECT codprod, codgpe FROM db_manaus.dbprod WHERE codprod = ANY($2) AND codgpe IS NOT NULL AND trim(codgpe) <> ''),
+          eq AS (SELECT a.codprod alvo, o.codprod, trim(o.ref) ref, trim(ma.descr) marca,
+                        GREATEST(COALESCE(rp.estoque, o.qtest, 0), 0) estoque, COALESCE(rp.media3, 0) media3
+                   FROM alvo a
+                   JOIN db_manaus.dbprod o ON o.codgpe = a.codgpe AND o.codprod <> a.codprod AND COALESCE(o.excluido, 0) <> 1
+                   LEFT JOIN db_manaus.dbmarcas ma ON ma.codmarca = o.codmarca
+                   LEFT JOIN db_manaus.cmp_reposicao_posicao rp ON rp.codprod = o.codprod AND rp.filial = $1)
+     SELECT alvo codprod, count(*)::int n, sum(estoque)::int estoque, sum(media3)::int media3,
+            count(*) FILTER (WHERE estoque > 0 AND media3 = 0)::int parados,
+            COALESCE(sum(estoque) FILTER (WHERE estoque > 0 AND media3 = 0), 0)::int estoque_parado,
+            (array_agg(COALESCE(ref, codprod) || COALESCE(' · ' || marca, '') ORDER BY media3 DESC, estoque DESC))[1] top,
+            max(media3)::int top_media3
+       FROM eq GROUP BY alvo`,
+    [FILIAL_POSICAO, cods],
+  );
+  for (const x of r.rows) m.set(String(x.codprod).trim(), x);
+  return m;
+}
+
+/** Lista dos equivalentes de um produto, para o detalhe. */
+async function equivalentesDetalhe(pool: Pool, codprod: string) {
+  const r = await pool.query(
+    `SELECT o.codprod, trim(o.ref) ref, trim(o.descr) descr, trim(ma.descr) marca,
+            GREATEST(COALESCE(rp.estoque, o.qtest, 0), 0)::int estoque, COALESCE(rp.pendente, 0)::int pendente,
+            COALESCE(rp.media3, 0)::int media3, COALESCE(rp.media12, 0)::int media12, rp.cobertura, rp.preco,
+            rp.situacao, upper(trim(COALESCE(o.inf, ''))) inf
+       FROM db_manaus.dbprod a
+       JOIN db_manaus.dbprod o ON o.codgpe = a.codgpe AND o.codprod <> a.codprod AND COALESCE(o.excluido, 0) <> 1
+       LEFT JOIN db_manaus.dbmarcas ma ON ma.codmarca = o.codmarca
+       LEFT JOIN db_manaus.cmp_reposicao_posicao rp ON rp.codprod = o.codprod AND rp.filial = $1
+      WHERE a.codprod = $2 AND a.codgpe IS NOT NULL AND trim(a.codgpe) <> ''
+      ORDER BY COALESCE(rp.media3, 0) DESC, estoque DESC
+      LIMIT 50`,
+    [FILIAL_POSICAO, codprod],
+  );
+  return r.rows;
+}
+
+/** Fornecedor sugerido, requisições/ordens em aberto, bloqueio, mensagem de ação e equivalentes. */
+async function complementar(pool: Pool, rows: any[], comEquivalentes = true) {
   if (!rows.length) return rows;
   const cods = rows.map((r) => String(r.codprod).trim());
-  const [forn, abertos] = await Promise.all([fornecedoresSugeridos(pool, cods), emAberto(pool, cods)]);
+  const [forn, abertos, equiv] = await Promise.all([
+    fornecedoresSugeridos(pool, cods),
+    emAberto(pool, cods),
+    comEquivalentes ? equivalentesResumo(pool, cods) : Promise.resolve(new Map<string, any>()),
+  ]);
   return rows.map((r) => {
     const c = String(r.codprod).trim();
     const fs = forn.get(c);
@@ -313,6 +376,7 @@ async function complementar(pool: Pool, rows: any[]) {
       bloqueio,
       sugerido: quantidadeSugerida(Number(r.compra), Number(r.multiplo)),
       mensagem: mensagem(r),
+      equiv: equiv.get(c) ?? null,
     };
   });
 }
@@ -467,7 +531,8 @@ export async function detalhe(pool: Pool, e: Escopo, codprod: string) {
       ORDER BY 7 NULLS LAST`,
     [codprod],
   );
-  return { produto: comp, pedidos: pedidos.rows };
+  const equivalentes = await equivalentesDetalhe(pool, codprod);
+  return { produto: comp, pedidos: pedidos.rows, equivalentes };
 }
 
 // ───────────────────────────────────────────── gerar requisição

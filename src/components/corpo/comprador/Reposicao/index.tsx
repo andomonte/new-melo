@@ -8,7 +8,7 @@
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Ban, CheckSquare, Loader2, Mail, PackageSearch, RefreshCw, Settings2, ShoppingCart, Square, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, CheckSquare, Loader2, Mail, PackageSearch, Plus, RefreshCw, Settings2, ShoppingCart, X } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import DataTable from '@/components/common/DataTablePadrao';
@@ -36,25 +36,60 @@ type Painel = {
 };
 type LinhaQuebra = { codigo: string; nome: string; itens: number; valor_venda: string; valor_custo: string; faltando: number; sobrando: number };
 
-const HEADERS_COMPRA = ['sel', 'codprod', 'descr', 'marca', 'grupo', 'estoque', 'pendente', 'media3', 'necessidade', 'compra', 'espera',
-  'prazo', 'custo', 'valor_custo', 'valor_venda', 'historico', 'fornecedor', 'mensagem', 'ref', 'segmento', 'media12', 'preco', 'metodo'];
-const HEADERS_SOBRA = ['codprod', 'descr', 'marca', 'grupo', 'estoque', 'pendente', 'media3', 'necessidade', 'unidades', 'custo',
-  'valor_custo', 'valor_venda', 'historico', 'mensagem', 'ref', 'segmento', 'media12', 'preco', 'metodo'];
+const HEADERS_COMPRA = ['ref', 'codprod', 'descr', 'marca', 'grupo', 'estoque', 'pendente', 'media3', 'necessidade', 'compra', 'espera',
+  'prazo', 'cobertura', 'dias_falta', 'perda_chegada', 'equiv', 'equiv_estoque', 'equiv_media3', 'custo', 'valor_custo', 'valor_venda', 'historico', 'fornecedor', 'mensagem', 'segmento', 'media12', 'preco', 'metodo'];
+const HEADERS_SOBRA = ['ref', 'codprod', 'descr', 'marca', 'grupo', 'estoque', 'pendente', 'media3', 'necessidade', 'unidades',
+  'equiv', 'equiv_estoque', 'equiv_media3', 'custo',
+  'valor_custo', 'valor_venda', 'historico', 'mensagem', 'segmento', 'media12', 'preco', 'metodo'];
 const ROTULOS: Record<string, string> = {
-  sel: '✓', codprod: 'Código', ref: 'Referência', descr: 'Descrição', marca: 'Marca', grupo: 'Grupo', segmento: 'Segmento',
+  codprod: 'Código', ref: 'Referência', descr: 'Descrição', marca: 'Marca', grupo: 'Grupo', segmento: 'Segmento',
   estoque: 'Estoque', pendente: 'Em pedido', media3: 'Média 3m', media12: 'Média 12m', necessidade: 'Necessidade',
   compra: 'Comprar', unidades: 'Sobra', espera: 'Comprar em (dias)', prazo: 'Prazo', custo: 'Custo un.', preco: 'Preço venda',
   valor_custo: 'Valor a custo', valor_venda: 'Valor a venda', historico: 'Vendas 16 meses', fornecedor: 'Fornecedor sugerido',
-  mensagem: 'O que fazer', metodo: 'Método',
+  mensagem: 'O que fazer', metodo: 'Método', cobertura: 'Cobertura (dias)', dias_falta: 'Dias em falta',
+  perda_chegada: 'Perda até a chegada', equiv: 'Equivalentes', equiv_estoque: 'Estoque equiv.', equiv_media3: 'Média 3m equiv.',
 };
-const SEM_FILTRO = ['sel', 'historico', 'fornecedor', 'mensagem'];
+const SEM_FILTRO = ['equiv', 'equiv_estoque', 'equiv_media3', 'historico', 'fornecedor', 'mensagem'];
 const direita = 'whitespace-nowrap text-right tabular-nums';
+
+/** Resumo dos equivalentes na linha: quantos, avisos de parados, de quem vende mais e se cobrem a compra. */
+function Equivalentes({ r, compravel }: { r: Linha; compravel: boolean }) {
+  const q = r.equiv;
+  if (!q) return <span className="text-xs text-gray-400">-</span>;
+  const cobre = compravel && Number(r.compra) > 0 && q.estoque >= Number(r.compra);
+  const vendeMais = q.top_media3 > 0 && q.top_media3 >= 2 * (Number(r.media3) || 0);
+  const dica = [
+    `${q.n} equivalente(s): estoque ${inteiro(q.estoque)}, média 3m ${inteiro(q.media3)}`,
+    q.parados ? `${q.parados} parado(s) com ${inteiro(q.estoque_parado)} un em estoque sem venda em 3 meses` : '',
+    q.top && q.top_media3 > 0 ? `Mais vendido: ${q.top} (${inteiro(q.top_media3)}/mês)` : '',
+    cobre ? 'O estoque dos equivalentes cobre a compra sugerida' : '',
+  ].filter(Boolean).join('\n');
+  const selo = 'whitespace-nowrap rounded px-1 text-[11px]';
+  return (
+    <div className="flex items-center gap-1" title={dica}>
+      <span className="tabular-nums">{q.n}</span>
+      {cobre && <span className={`${selo} bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200`}>cobrem</span>}
+      {q.parados > 0 && <span className={`${selo} bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200`}>{q.parados} parado(s)</span>}
+      {vendeMais && <span className={`${selo} bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200`}>vende mais</span>}
+    </div>
+  );
+}
 
 export default function ReposicaoEstoque() {
   const { user } = useContext(AuthContext) as any;
   const [aba, setAba] = useState<string>('Produto faltando');
   const [comprador, setComprador] = useState<string>('');
   const [todos, setTodos] = useState(false);
+  // quadros de quebra (segmento/marca/grupo/perda): o usuário pode esconder; lembra no navegador
+  const [quadrosVisiveis, setQuadrosVisiveis] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem('reposicao-quadros') === 'ocultos') setQuadrosVisiveis(false);
+  }, []);
+  const alternarQuadros = () =>
+    setQuadrosVisiveis((v) => {
+      localStorage.setItem('reposicao-quadros', v ? 'ocultos' : 'visiveis');
+      return !v;
+    });
   const [quebra, setQuebra] = useState<Quebra>(null);
   const [busca, setBusca] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
@@ -236,26 +271,39 @@ export default function ReposicaoEstoque() {
         return {
           ...r,
           __codprod: r.codprod,
-          sel: podeGerar ? (
-            imp ? (
-              <span title={imp} className="inline-flex text-amber-600">
-                {r.em_aberto ? <AlertTriangle className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
-              </span>
+          __diasFalta: r.dias_falta,
+          // Referência é a 1ª coluna e leva a opção de requisição; o código vem logo depois.
+          codprod: r.codprod,
+          ref:
+            podeGerar && compravel ? (
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                {imp ? (
+                  <span title={imp} className="inline-flex w-[74px] justify-center text-amber-600">
+                    {r.em_aberto ? <AlertTriangle className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+                  </span>
+                ) : (
+                  <button
+                    title={marcado ? 'Está na requisição — clique para tirar' : 'Adicionar este produto à requisição'}
+                    className={`inline-flex w-[74px] items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                      marcado
+                        ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                        : 'border-blue-300 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30'
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (marcado) desmarcar([r.codprod]);
+                      else marcar(r);
+                    }}
+                  >
+                    {marcado ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    {marcado ? 'Na req.' : 'Requisição'}
+                  </button>
+                )}
+                <span className="max-w-[160px] truncate" title={r.ref || ''}>{r.ref}</span>
+              </div>
             ) : (
-              <button
-                title={marcado ? 'Tirar da requisição' : 'Marcar para requisição'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (marcado) desmarcar([r.codprod]);
-                  else marcar(r);
-                }}
-              >
-                {marcado ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4 text-gray-400" />}
-              </button>
-            )
-          ) : (
-            ''
-          ),
+              <div className="max-w-[160px] truncate" title={r.ref || ''}>{r.ref}</div>
+            ),
           descr: (
             <div className="max-w-[280px] truncate text-left" title={r.descr || ''}>
               {r.descr}
@@ -276,6 +324,31 @@ export default function ReposicaoEstoque() {
           unidades: <div className={`${direita} font-semibold`}>{inteiro(r.unidades)}</div>,
           espera: <div className={direita}>{r.compra > 0 ? r.espera : '-'}</div>,
           prazo: <div className={direita}>{r.prazo}</div>,
+          cobertura: (
+            <div className={direita} title="Dias que o estoque físico dura na previsão de vendas">
+              {Number(r.cobertura) >= 30000 ? '30.000+' : inteiro(Math.floor(Number(r.cobertura) || 0))}
+            </div>
+          ),
+          dias_falta: (
+            <div
+              className={`${direita} ${r.dias_falta > 0 ? 'font-semibold text-red-700 dark:text-red-400' : ''}`}
+              title={
+                r.dias_falta > 0
+                  ? `Mesmo comprando hoje, faltam cerca de ${inteiro(r.falta_chegada)} un até a compra chegar (prazo ${r.prazo} dias). Conta o estoque e os pedidos que chegam em até 30 dias.`
+                  : 'O estoque e os pedidos que chegam em até 30 dias cobrem o prazo de entrega'
+              }
+            >
+              {r.dias_falta > 0 ? inteiro(r.dias_falta) : '-'}
+            </div>
+          ),
+          equiv: <Equivalentes r={r} compravel={compravel} />,
+          equiv_estoque: <div className={direita}>{r.equiv ? inteiro(r.equiv.estoque) : '-'}</div>,
+          equiv_media3: <div className={direita}>{r.equiv ? inteiro(r.equiv.media3) : '-'}</div>,
+          perda_chegada: (
+            <div className={`${direita} ${r.dias_falta > 0 ? 'text-red-700 dark:text-red-400' : ''}`}>
+              {Number(r.perda_chegada) > 0 ? moeda(r.perda_chegada, 0) : '-'}
+            </div>
+          ),
           custo: <div className={direita}>{moeda(r.custo)}</div>,
           preco: <div className={direita}>{moeda(r.preco)}</div>,
           valor_custo: <div className={direita}>{moeda(r.valor_custo, 0)}</div>,
@@ -297,7 +370,7 @@ export default function ReposicaoEstoque() {
         };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [linhas, sel, podeGerar],
+    [linhas, sel, podeGerar, compravel],
   );
 
   const meta = { total, currentPage: pagina, perPage: porPagina, lastPage: Math.max(1, Math.ceil(total / porPagina)) };
@@ -335,7 +408,7 @@ export default function ReposicaoEstoque() {
       <div className="border-b border-gray-200 px-2 py-1 text-xs font-semibold text-gray-600 dark:border-zinc-700 dark:text-gray-300">
         {titulo} <span className="font-normal text-gray-400">(valor a venda · clique para filtrar)</span>
       </div>
-      <div className="max-h-40 overflow-y-auto">
+      <div className="max-h-24 overflow-y-auto">
         <table className="w-full text-xs">
           <tbody>
             {(dados || []).map((q) => (
@@ -363,9 +436,9 @@ export default function ReposicaoEstoque() {
   );
 
   return (
-    <div className="flex h-full flex-grow flex-col overflow-auto border border-gray-300 bg-white dark:bg-slate-900">
-      <main className="flex flex-1 flex-col p-4 text-gray-900 dark:text-gray-100">
-        <header className="mb-3 flex flex-wrap items-start justify-between gap-2 px-1">
+    <div className="flex h-full flex-grow flex-col overflow-hidden border border-gray-300 bg-white dark:bg-slate-900">
+      <main className="flex min-h-0 flex-1 flex-col p-4 text-gray-900 dark:text-gray-100">
+        <header className="mb-2 flex shrink-0 flex-wrap items-start justify-between gap-2 px-1">
           <div>
             <h1 className="flex items-center gap-2 text-lg font-bold text-[#347AB6] dark:text-gray-200">
               <PackageSearch className="h-5 w-5" /> Reposição de Estoque
@@ -426,7 +499,7 @@ export default function ReposicaoEstoque() {
         </header>
 
         {/* painel por situação */}
-        <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="mb-2 grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
           {ABAS.map((a) => {
             const s = porSit(a.situacao);
             const ativo = aba === a.situacao;
@@ -434,30 +507,29 @@ export default function ReposicaoEstoque() {
               <button
                 key={a.situacao}
                 onClick={() => trocarAba(a.situacao)}
-                className={`rounded-lg border p-3 text-left transition ${a.fundo} ${ativo ? 'ring-2 ring-blue-500' : 'opacity-90 hover:opacity-100'}`}
+                className={`rounded-lg border px-3 py-1.5 text-left transition ${a.fundo} ${ativo ? 'ring-2 ring-blue-500' : 'opacity-90 hover:opacity-100'}`}
                 title={a.descricao}
               >
-                <div className={`text-sm font-semibold ${a.cor}`}>{a.nome}</div>
-                <div className="mt-1 text-2xl font-bold tabular-nums">{inteiro(s?.itens)}</div>
-                <div className="text-xs text-gray-600 dark:text-gray-300">
-                  {inteiro(s?.unidades)} un {a.situacao === 'Produto sobrando' ? 'sobrando' : 'a comprar'}
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className={`text-sm font-semibold ${a.cor}`}>{a.nome}</span>
+                  <span className="text-xl font-bold tabular-nums">{inteiro(s?.itens)}</span>
                 </div>
-                <div className="mt-1 grid grid-cols-2 gap-1 text-xs">
-                  <div>
-                    <div className="text-gray-500 dark:text-gray-400">a venda</div>
-                    <div className="font-semibold tabular-nums">{moeda(s?.valor_venda, 0)}</div>
-                  </div>
-                  <div>
-                    <div className="text-gray-500 dark:text-gray-400">a custo</div>
-                    <div className="font-semibold tabular-nums">{moeda(s?.valor_custo, 0)}</div>
-                  </div>
+                <div className="flex flex-wrap justify-between gap-x-2 text-[11px] text-gray-600 dark:text-gray-300">
+                  <span>
+                    {inteiro(s?.unidades)} un {a.situacao === 'Produto sobrando' ? 'sobrando' : 'a comprar'}
+                  </span>
+                  <span>
+                    venda <b className="tabular-nums">{moeda(s?.valor_venda, 0)}</b> · custo{' '}
+                    <b className="tabular-nums">{moeda(s?.valor_custo, 0)}</b>
+                  </span>
                 </div>
               </button>
             );
           })}
         </div>
 
-        <div className="mb-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
+        {quadrosVisiveis && (
+        <div className="mb-2 grid shrink-0 grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
           {quebras('Segmento', 'codseg', painel?.segmentos)}
           {quebras('Marca', 'codmarca', painel?.marcas)}
           {quebras('Grupo', 'codgpp', painel?.grupos)}
@@ -468,8 +540,16 @@ export default function ReposicaoEstoque() {
             onGrupo={(g) => escolherQuebra(g ? { tipo: 'codgpp', ...g } : null)}
           />
         </div>
+        )}
 
-        <div className="mb-2 flex flex-wrap items-center gap-3 px-1 text-xs text-gray-600 dark:text-gray-300">
+        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-3 px-1 text-xs text-gray-600 dark:text-gray-300">
+          <button
+            className="text-blue-600 hover:underline dark:text-blue-400"
+            title="Mostra ou esconde os quadros de segmento, marca, grupo e perda prevista para a lista ganhar espaço"
+            onClick={() => alternarQuadros()}
+          >
+            {quadrosVisiveis ? 'Ocultar quadros' : 'Mostrar quadros'}
+          </button>
           <span>
             Lista: <b>{ABAS.find((a) => a.situacao === aba)?.nome}</b> · {inteiro(total)} produto(s)
           </span>
@@ -497,9 +577,9 @@ export default function ReposicaoEstoque() {
           )}
         </div>
 
-        <div className="flex min-h-[420px] flex-1 flex-col">
+        <div className="flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden">
           <DataTable
-            screenKey={`compras-reposicao-${compravel ? 'compra' : 'sobra'}`}
+            screenKey={`compras-reposicao-${compravel ? 'compra' : 'sobra'}-v4`}
             userName={user?.usuario}
             carregando={carregando}
             headers={headers}
@@ -524,6 +604,7 @@ export default function ReposicaoEstoque() {
             searchCompacto
             filtrarSomenteAoConfirmar
             onRowClick={(r: any) => setDetalhe(String(r.__codprod))}
+            rowClassName={(r: any) => (compravel && r.__diasFalta > 0 ? 'bg-red-50/70 dark:bg-red-950/30' : '')}
             headerLeftSlot={
               podeGerar && compravel ? (
                 <button className={`${secundario} h-8 text-xs`} onClick={marcarTodosDoFiltro} disabled={marcandoTodos || !total}>
