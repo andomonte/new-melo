@@ -21,8 +21,6 @@ export default async function handle(
 
   const { codprod } = req.body;
 
-  console.log('🔗 API Equivalentes - Produto:', codprod);
-
   if (!codprod) {
     return res.status(400).json({ error: 'Código do produto é obrigatório' });
   }
@@ -30,51 +28,31 @@ export default async function handle(
   const pool = await getPgPoolFilial(req);
 
   try {
-    // Buscar o grupo de equivalência do produto (CODGPE)
-    const queryGrupo = `
-      SELECT codgpe
-      FROM dbprodequi
-      WHERE codprod = $1
-      LIMIT 1
-    `;
-
-    const resultGrupo = await pool.query(queryGrupo, [codprod]);
-
-    if (resultGrupo.rows.length === 0) {
-      // Produto não tem equivalentes cadastrados
+    // Grupo de equivalência = dbprod.codgpe (o mesmo que a venda usa no F9)
+    const resultGrupo = await pool.query(
+      `SELECT NULLIF(trim(codgpe), '') AS codgpe FROM dbprod WHERE codprod = $1 LIMIT 1`,
+      [codprod],
+    );
+    const codgpe = resultGrupo.rows[0]?.codgpe;
+    if (!codgpe) {
       return res.status(200).json({
         equivalentes: [],
-        message: 'Produto não possui equivalentes cadastrados',
+        message: 'Produto sem grupo de equivalência no cadastro',
       });
     }
 
-    const codgpe = resultGrupo.rows[0].codgpe;
-
-    // Buscar todos os produtos do mesmo grupo de equivalência
-    const queryEquivalentes = `
-      SELECT
-        p.codprod,
-        p.ref,
-        p.descr,
-        m.descr as marca,
-        p.qtest as qtd,
-        p.prvenda,
-        p.prcompra,
-        p.prcustoatual,
-        p.prfabr
-      FROM dbprodequi pe
-      INNER JOIN dbproduto p ON pe.codprod = p.codprod
-      LEFT JOIN dbmarcas m ON p.codmarca = m.codmarca
-      WHERE pe.codgpe = $1
-        AND pe.codprod != $2
-        AND p.excluido = 0
-      ORDER BY p.ref
-    `;
-
-    const resultEquivalentes = await pool.query(queryEquivalentes, [
-      codgpe,
-      codprod,
-    ]);
+    // Todos os outros produtos do mesmo grupo de equivalência
+    const resultEquivalentes = await pool.query(
+      `SELECT p.codprod, p.ref, p.descr, m.descr AS marca, p.qtest AS qtd,
+              p.prvenda, p.prcompra, p.prcustoatual, p.prfabr
+         FROM dbprod p
+         LEFT JOIN dbmarcas m ON p.codmarca = m.codmarca
+        WHERE trim(p.codgpe) = $1
+          AND p.codprod <> $2
+          AND COALESCE(p.excluido, 0) <> 1
+        ORDER BY p.ref`,
+      [codgpe, codprod],
+    );
 
     const equivalentes = resultEquivalentes.rows.map((row) => ({
       codprod: row.codprod,
@@ -88,8 +66,6 @@ export default async function handle(
       prFabr: parseFloat(row.prfabr || 0),
     }));
 
-    console.log(`🔗 API Equivalentes - Retornando ${equivalentes.length} produtos (CODGPE: ${codgpe})`);
-
     return res.status(200).json({
       equivalentes,
       codgpe,
@@ -97,15 +73,6 @@ export default async function handle(
     });
   } catch (error: any) {
     console.error('Erro ao buscar produtos equivalentes:', error);
-
-    // Se a tabela não existir, retornar vazio
-    if (error.code === '42P01') {
-      return res.status(200).json({
-        equivalentes: [],
-        message:
-          'Tabela de equivalentes não encontrada. Funcionalidade não disponível.',
-      });
-    }
 
     return res.status(500).json({
       error: 'Erro ao buscar produtos equivalentes',
