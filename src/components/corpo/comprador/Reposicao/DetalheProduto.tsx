@@ -93,7 +93,12 @@ export default function DetalheProduto({
       ]
     : [];
   const imp = p ? impedimento(p) : null;
-  const par = parametros || {};
+  const geral = parametros || {};
+  // param_origem: só vem quando alguma exceção atingiu o produto (migration 151); senão tudo é do geral
+  const po: Record<string, { v: number; o: string }> | null = (p as any)?.param_origem || null;
+  const par: Record<string, any> = po ? { ...geral, ...Object.fromEntries(Object.entries(po).map(([k, x]) => [k, x.v])) } : geral;
+  const nomeOrigem = (o: string) =>
+    o === 'GERAL' ? 'geral' : o.replace(/^PRODUTO /, 'produto ').replace(/^FORNECEDOR /, 'fornecedor ').replace(/^GRUPO /, 'grupo ');
 
   return (
     <Dialog open={!!codprod} onOpenChange={(o) => !o && onFechar()}>
@@ -206,6 +211,32 @@ export default function DetalheProduto({
                   acima de {par.pct_sobra ?? 120}% é sobra, abaixo de {par.pct_falta ?? 80}% é falta (quando a diferença vale mais
                   de {moeda(par.valor_minimo ?? 400)}); comprar em até {par.dias_iminente ?? 3} dias é iminente, até{' '}
                   {par.dias_breve ?? 10} dias é comprar em breve.
+                </li>
+                <li>
+                  Parâmetros usados:{' '}
+                  {po ? (
+                    <>
+                      {[
+                        ['prazo', 'prazo', ' dias'],
+                        ['pct_sobra', 'sobra', '%'],
+                        ['pct_falta', 'falta', '%'],
+                        ['valor_minimo', 'valor mínimo', ''],
+                        ['dias_iminente', 'iminente', ' dias'],
+                        ['dias_breve', 'em breve', ' dias'],
+                      ].map(([k, nome, un], i) => (
+                        <span key={k}>
+                          {i ? ' · ' : ''}
+                          {nome} {k === 'valor_minimo' ? moeda(po[k]?.v) : `${inteiro(po[k]?.v)}${un}`}{' '}
+                          <span className={po[k]?.o === 'GERAL' ? 'text-gray-500' : 'font-semibold text-blue-700 dark:text-blue-300'}>
+                            ({nomeOrigem(po[k]?.o || 'GERAL')})
+                          </span>
+                        </span>
+                      ))}
+                      .
+                    </>
+                  ) : (
+                    'todos do geral (nenhuma exceção atinge este produto ou a chave "usar exceções" está desligada).'
+                  )}
                 </li>
               </ol>
             </div>

@@ -13,6 +13,7 @@
 import type { Pool, PoolClient } from 'pg';
 import * as m from './motor';
 import { gravarFotoSemFalhar } from './foto';
+import { carregarExcecoes, fornecedorDosProdutos, montarConjunto, resolver, type ConjuntoExcecoes } from './excecoes';
 
 export type OpcoesCalculo = {
   filial?: string;
@@ -48,15 +49,23 @@ export async function carregarParametros(pool: Pool, filial: string) {
     diasIminente: Number(x.dias_iminente),
     diasBreve: Number(x.dias_breve),
   };
-  return { par, mesesPreco: Math.max(16, Number(x.meses_preco) || 16) };
+  return { par, mesesPreco: Math.max(16, Number(x.meses_preco) || 16), usarExcecoes: x.usar_excecoes === true };
+}
+
+/** Exceções ativas da filial, só se a chave "usar exceções" estiver ligada (desligada = cálculo de sempre). */
+async function excecoesDoCalculo(pool: Pool, filial: string, usar: boolean): Promise<ConjuntoExcecoes | null> {
+  if (!usar) return null;
+  const cx = montarConjunto(await carregarExcecoes(pool, filial));
+  return cx.total ? cx : null;
 }
 
 
-/** Quais produtos entram: um só, uma faixa de códigos (cálculo em partes) ou todos. */
-type Recorte = { codprod?: string; de?: string; ate?: string };
+/** Quais produtos entram: um só, uma lista (simulação), uma faixa de códigos (cálculo em partes) ou todos. */
+type Recorte = { codprod?: string; de?: string; ate?: string; cods?: string[] };
 
-function filtroRecorte(r: Recorte, coluna: string, inicio: number): { sql: string; args: string[] } {
+function filtroRecorte(r: Recorte, coluna: string, inicio: number): { sql: string; args: any[] } {
   if (r.codprod) return { sql: `AND ${coluna} = $${inicio}`, args: [r.codprod] };
+  if (r.cods) return { sql: `AND ${coluna} = ANY($${inicio})`, args: [r.cods] };
   if (r.de && r.ate) return { sql: `AND ${coluna} BETWEEN $${inicio} AND $${inicio + 1}`, args: [r.de, r.ate] };
   return { sql: '', args: [] };
 }
@@ -70,6 +79,7 @@ async function calcularLinhas(
   par: m.Parametros,
   mesesPreco: number,
   recorte: Recorte,
+  cx: ConjuntoExcecoes | null = null,
 ) {
   // 1º dia do mês mais antigo que entra (16 meses para a previsão, ou mais se o preço usar mais)
   const ano = agora.getUTCFullYear();
@@ -137,6 +147,11 @@ async function calcularLinhas(
     ]);
   }
 
+  // fornecedor do produto: só quando há exceção por fornecedor
+  const fornecedores = cx && cx.fornecedor.size
+    ? await fornecedorDosProdutos(pool, produtos.rows.map((p) => String(p.codprod).trim()))
+    : new Map<string, string>();
+
   const linhas: Record<string, unknown>[] = [];
   const resultados: m.Resultado[] = [];
   let erros = 0;
@@ -144,19 +159,24 @@ async function calcularLinhas(
   for (const pr of produtos.rows) {
     const codigo = String(pr.codprod).trim();
     try {
+      const origemProd = pr.dolar == null ? null : String(pr.dolar).trim();
+      const peds = pedidosPor.get(codigo) ?? [];
+      const internacional = m.ehInternacional(origemProd, peds.length > 0);
+      // parâmetros do produto pela cascata (sem exceção aplicável = o próprio geral)
+      const rp = resolver(par, cx, { codprod: codigo, codgpp: pr.codgpp, fornecedor: fornecedores.get(codigo) ?? null, internacional });
       const r = m.calcular(
         {
           codigo,
           estoque: pr.qtest == null ? null : Number(pr.qtest),
-          origem: pr.dolar == null ? null : String(pr.dolar).trim(),
+          origem: origemProd,
           vendas: vendasPor.get(codigo) ?? [],
-          pedidos: pedidosPor.get(codigo) ?? [],
+          pedidos: peds,
           segmento: pr.codseg,
           marca: pr.codmarca,
           grupo: pr.codgpp,
         },
         agora,
-        par,
+        rp.par,
       );
       resultados.push(r);
       linhas.push({
@@ -197,7 +217,8 @@ async function calcularLinhas(
         codseg: pr.codseg,
         codmarca: pr.codmarca,
         codgpp: pr.codgpp,
-        internacional: r.L === par.prazoInternacional,
+        internacional,
+        param_origem: rp.origem,
       });
     } catch (e: any) {
       erros++;
@@ -223,7 +244,8 @@ export async function calcularPosicao(pool: Pool, op: OpcoesCalculo = {}) {
   const filial = (op.filial || 'MANAUS').toUpperCase();
   const agora = op.instante ?? agoraManaus();
   const inicio = Date.now();
-  const { par, mesesPreco } = await carregarParametros(pool, filial);
+  const { par, mesesPreco, usarExcecoes } = await carregarParametros(pool, filial);
+  const cx = await excecoesDoCalculo(pool, filial, usarExcecoes);
   const exec = await pool.query(
     `INSERT INTO db_manaus.cmp_reposicao_execucao (filial, codprod, instante, usuario) VALUES ($1, $2, $3, $4) RETURNING id`,
     [filial, op.codprod ?? null, naive(agora), op.usuario ?? null],
@@ -232,7 +254,7 @@ export async function calcularPosicao(pool: Pool, op: OpcoesCalculo = {}) {
 
   try {
     const { linhas, resultados, erros, primeiroErro } = await calcularLinhas(
-      pool, filial, agora, execucaoId, par, mesesPreco, { codprod: op.codprod },
+      pool, filial, agora, execucaoId, par, mesesPreco, { codprod: op.codprod }, cx,
     );
 
     // resumo por situação (como o painel do SAV)
@@ -345,8 +367,9 @@ async function execucaoEmAndamento(pool: Pool, execucaoId: number) {
 /** Calcula uma faixa de códigos [de, ate] e grava no lote da execução. */
 export async function calcularParte(pool: Pool, execucaoId: number, de: string, ate: string) {
   const { filial, agora } = await execucaoEmAndamento(pool, execucaoId);
-  const { par, mesesPreco } = await carregarParametros(pool, filial);
-  const { linhas, erros, primeiroErro } = await calcularLinhas(pool, filial, agora, execucaoId, par, mesesPreco, { de, ate });
+  const { par, mesesPreco, usarExcecoes } = await carregarParametros(pool, filial);
+  const cx = await excecoesDoCalculo(pool, filial, usarExcecoes);
+  const { linhas, erros, primeiroErro } = await calcularLinhas(pool, filial, agora, execucaoId, par, mesesPreco, { de, ate }, cx);
   await pool.query(`DELETE FROM db_manaus.cmp_reposicao_posicao_lote WHERE execucao_id = $1 AND codprod BETWEEN $2 AND $3`, [
     execucaoId, de, ate,
   ]);
@@ -415,3 +438,25 @@ export async function cancelarCalculoEmPartes(pool: Pool, execucaoId: number, mo
   );
   await pool.query(`DELETE FROM db_manaus.cmp_reposicao_posicao_lote WHERE execucao_id = $1`, [execucaoId]);
 }
+
+// ───────────── simulação (não grava) ─────────────
+
+/**
+ * Calcula uma lista de produtos no instante dado, com as exceções informadas (null = só o geral), sem
+ * gravar nada. Usado pela simulação das exceções da tela de Parâmetros.
+ */
+export async function calcularProdutosSemGravar(
+  pool: Pool,
+  filial: string,
+  agora: Date,
+  cods: string[],
+  cx: ConjuntoExcecoes | null,
+) {
+  const f = filial.toUpperCase();
+  const { par, mesesPreco } = await carregarParametros(pool, f);
+  if (!cods.length) return [];
+  const { linhas } = await calcularLinhas(pool, f, agora, 0, par, mesesPreco, { cods }, cx);
+  return linhas;
+}
+
+export { lerInstante };

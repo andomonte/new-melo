@@ -162,6 +162,12 @@ export function prepararVendas(agora: Date, vendas: Venda[]): { m: number[]; p: 
 }
 
 // ───────────── página 12: pedidos ─────────────
+/** Produto importado (prazo internacional): com pedidos, só 'S' maiúsculo; sem linhas, aceita minúscula. */
+export function ehInternacional(origem: string | null, temPedidos: boolean): boolean {
+  const marca = origem || '';
+  return temPedidos ? marca === 'S' : marca.toUpperCase() === 'S';
+}
+
 export function prepararPedidos(
   agora: Date,
   origem: string | null,
@@ -169,8 +175,7 @@ export function prepararPedidos(
   par: Parametros = PARAMETROS_SAV,
 ): { L: number; P: number; R30: number } {
   // Sem linhas, a marca de origem do cadastro aceita minúsculas.
-  const marca = origem || '';
-  const internacional = pedidos.length ? marca === 'S' : marca.toUpperCase() === 'S';
+  const internacional = ehInternacional(origem, pedidos.length > 0);
   const L = internacional ? par.prazoInternacional : par.prazoNacional;
   let P = 0;
   let R30 = 0;

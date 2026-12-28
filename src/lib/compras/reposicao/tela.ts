@@ -503,7 +503,7 @@ export async function detalhe(pool: Pool, e: Escopo, codprod: string) {
   const args: unknown[] = [FILIAL_POSICAO, codprod];
   const r = await pool.query(
     `SELECT ${CAMPOS_LISTA}, rp.d30, rp.d60, rp.d90, rp.d120, rp.d150, rp.d180, rp.demanda_prazo, rp.execucao_id,
-            rp.compra_valor, rp.consumo_valor, rp.vendas_valor, rp.perdas_valor, g.codcomprador, trim(cp.nome) comprador_nome
+            rp.compra_valor, rp.consumo_valor, rp.vendas_valor, rp.perdas_valor, rp.param_origem, g.codcomprador, trim(cp.nome) comprador_nome
        ${DE} LEFT JOIN db_manaus.dbcompradores cp ON cp.codcomprador = g.codcomprador
       WHERE rp.filial = $1 AND rp.codprod = $2`,
     args,
@@ -713,10 +713,12 @@ export async function salvarParametros(pool: Pool, login: string, p: Record<stri
     `UPDATE db_manaus.cmp_reposicao_parametro
         SET prazo_nacional = $2, prazo_internacional = $3, pct_sobra = $4, pct_falta = $5, valor_minimo = $6,
             dias_iminente = $7, dias_breve = $8, meses_preco = $9, atualizado_por = $10, atualizado_em = now(),
-            pct_discrepancia = $11, valor_discrepancia = $12
+            pct_discrepancia = $11, valor_discrepancia = $12,
+            usar_excecoes = COALESCE($13, usar_excecoes)
       WHERE filial = $1`,
     [FILIAL_POSICAO, v.prazo_nacional, v.prazo_internacional, v.pct_sobra, v.pct_falta, v.valor_minimo,
-      v.dias_iminente, v.dias_breve, v.meses_preco, login.slice(0, 60), v.pct_discrepancia, v.valor_discrepancia],
+      v.dias_iminente, v.dias_breve, v.meses_preco, login.slice(0, 60), v.pct_discrepancia, v.valor_discrepancia,
+      typeof p.usar_excecoes === 'boolean' ? p.usar_excecoes : null],
   );
   return v;
 }
