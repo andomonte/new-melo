@@ -22,6 +22,7 @@ import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import FormFooter2 from '@/components/common/FormFooter2';
 import ComboboxInput from '@/components/common/ComboboxInput';
 import { AdicionarProdutosModal } from './AdicionarProdutosModal';
+import { SugestaoReposicao, useSugestoesReposicao } from './SugestaoReposicao';
 import { TiShoppingCart } from 'react-icons/ti';
 import { useRouter } from 'next/router';
 import DatePicker from 'react-datepicker';
@@ -82,6 +83,8 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
   const [showEditProdutosModal, setShowEditProdutosModal] = useState(false);
   const [produtosSelecionados, setProdutosSelecionados] = useState<any[]>([]);
   const [produtosMarcados, setProdutosMarcados] = useState<Set<string>>(new Set());
+  // sugestão da Reposição de Estoque por produto (gravada no item ao salvar; relatório de discrepância)
+  const sugestoes = useSugestoesReposicao(produtosSelecionados.map((p) => p.codprod));
 
   // Carregar dados quando modal abrir
   useEffect(() => {
@@ -821,6 +824,7 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
                               <span className="font-medium">Código:</span> {produto.codprod}
                               {produto.marca && <span className="ml-3"><span className="font-medium">Marca:</span> {produto.marca}</span>}
                             </div>
+                            <SugestaoReposicao s={sugestoes[String(produto.codprod).trim()]} quantidade={produto.quantidade || 1} />
                             {produto.observacao && (
                               <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">
                                 <span className="font-medium">Obs:</span> {produto.observacao}

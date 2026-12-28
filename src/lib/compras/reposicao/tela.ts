@@ -611,7 +611,7 @@ export async function gerarRequisicao(
     }
 
     const recusados: Recusado[] = [];
-    const aceitos: { c: string; q: number; sugerida: number; base: string; preco: number; prazo: number }[] = [];
+    const aceitos: { c: string; q: number; sugerida: number; base: string; preco: number; prazo: number; sit: string }[] = [];
     for (const i of itens) {
       const r = porCod.get(i.c);
       if (!r) { recusados.push({ codprod: i.c, motivo: 'Fora da posição de reposição' }); continue; }
@@ -629,10 +629,12 @@ export async function gerarRequisicao(
       aceitos.push({
         c: i.c,
         q: i.q,
-        sugerida: Math.max(0, Math.trunc(Number(r.compra || 0))),
+        // mesma regra da tela de Requisições (discrepancia.ts): só Faltando/Iminente/Breve têm compra sugerida
+        sugerida: SITUACOES_COMPRA.includes(r.situacao) ? Math.max(0, Math.trunc(Number(r.compra || 0))) : 0,
         base: BASE_INDICACAO[r.situacao] || 'REPOSICAO',
         preco,
         prazo: Number(r.prazo || 0),
+        sit: String(r.situacao || ''),
       });
     }
 
@@ -667,9 +669,11 @@ export async function gerarRequisicao(
     await cli.query(
       `INSERT INTO db_manaus.cmp_it_requisicao
          (itr_req_id, itr_req_versao, itr_codprod, itr_pr_unitario, itr_quantidade, itr_base_indicacao,
-          itr_quantidade_atendida, itr_quantidade_sugerida, itr_data_sugestao, itr_status)
-       SELECT $1, $2, x.c, x.preco, x.q, x.base, 0, x.sugerida, now(), 'P'
-         FROM json_to_recordset($3::json) AS x(c text, preco numeric, q numeric, base text, sugerida numeric)`,
+          itr_quantidade_atendida, itr_quantidade_sugerida, itr_data_sugestao, itr_status,
+          itr_sugestao_origem, itr_sugestao_situacao)
+       SELECT $1, $2, x.c, x.preco, x.q, x.base, 0, x.sugerida, (now() AT TIME ZONE 'America/Manaus'), 'P',
+              'REPOSICAO', x.sit
+         FROM json_to_recordset($3::json) AS x(c text, preco numeric, q numeric, base text, sugerida numeric, sit text)`,
       [reqId, versao, JSON.stringify(aceitos)],
     );
     await cli.query('COMMIT');
@@ -701,15 +705,18 @@ export async function salvarParametros(pool: Pool, login: string, p: Record<stri
     dias_iminente: int('dias_iminente', 0, 90),
     dias_breve: int('dias_breve', 0, 180),
     meses_preco: int('meses_preco', 1, 36),
+    pct_discrepancia: int('pct_discrepancia', 1, 500),
+    valor_discrepancia: int('valor_discrepancia', 0, 1000000),
   };
   if (v.dias_breve < v.dias_iminente) throw new ErroTela('"Comprar em breve" deve ser maior ou igual a "iminente".');
   await pool.query(
     `UPDATE db_manaus.cmp_reposicao_parametro
         SET prazo_nacional = $2, prazo_internacional = $3, pct_sobra = $4, pct_falta = $5, valor_minimo = $6,
-            dias_iminente = $7, dias_breve = $8, meses_preco = $9, atualizado_por = $10, atualizado_em = now()
+            dias_iminente = $7, dias_breve = $8, meses_preco = $9, atualizado_por = $10, atualizado_em = now(),
+            pct_discrepancia = $11, valor_discrepancia = $12
       WHERE filial = $1`,
     [FILIAL_POSICAO, v.prazo_nacional, v.prazo_internacional, v.pct_sobra, v.pct_falta, v.valor_minimo,
-      v.dias_iminente, v.dias_breve, v.meses_preco, login.slice(0, 60)],
+      v.dias_iminente, v.dias_breve, v.meses_preco, login.slice(0, 60), v.pct_discrepancia, v.valor_discrepancia],
   );
   return v;
 }

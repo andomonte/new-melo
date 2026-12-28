@@ -12,6 +12,7 @@ import { ARQUIVOS, baixar } from './Arquivos';
 type Agenda = {
   id: number; filial: string; nome: string; ativo: boolean; dias: number[]; horarios: string[];
   destinatarios: string[]; copia: string[]; arquivos: string[]; recalcular: boolean; assunto: string | null;
+  frequencia: string;
   criado_em: string; alterado_em: string | null; alterado_por: string | null;
 };
 type Envio = {
@@ -24,7 +25,12 @@ type Envio = {
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const NOVA = {
   id: 0, nome: 'Produtos Faltando e Sobrando', ativo: false, dias: [0], horarios: ['19:00'], destinatarios: '', copia: '',
-  arquivos: ['faltando', 'sobrando', 'perda'], recalcular: true, assunto: '',
+  arquivos: ['faltando', 'sobrando', 'perda'], recalcular: true, assunto: '', frequencia: 'SEMANAL',
+};
+const FREQ: Record<string, { nome: string; ajuda: string }> = {
+  SEMANAL: { nome: 'Semanal', ajuda: 'Nos dias da semana escolhidos. Discrepância: os 7 dias até a véspera.' },
+  QUINZENAL: { nome: 'Quinzenal', ajuda: 'Nos dias 1 e 16 do mês. Discrepância: a quinzena anterior.' },
+  MENSAL: { nome: 'Mensal', ajuda: 'No dia 1 do mês. Discrepância: o mês anterior.' },
 };
 type Form = Omit<typeof NOVA, 'dias' | 'horarios' | 'arquivos'> & { dias: number[]; horarios: string[]; arquivos: string[]; horariosTexto?: string };
 
@@ -41,7 +47,7 @@ function paraForm(a: Agenda): Form {
   return {
     id: a.id, nome: a.nome, ativo: a.ativo, dias: a.dias.map(Number), horarios: a.horarios,
     horariosTexto: a.horarios.join(', '), destinatarios: a.destinatarios.join('\n'), copia: a.copia.join('\n'),
-    arquivos: a.arquivos, recalcular: a.recalcular, assunto: a.assunto || '',
+    arquivos: a.arquivos, recalcular: a.recalcular, assunto: a.assunto || '', frequencia: a.frequencia || 'SEMANAL',
   };
 }
 
@@ -154,7 +160,8 @@ export default function EnvioEmail({ aberto, verTodos, onFechar }: { aberto: boo
             <Mail className="h-5 w-5" /> Envio por e-mail
           </DialogTitle>
           <DialogDescription>
-            O e-mail sai nos dias e horários escolhidos (hora de Manaus), com a reposição recalculada e os arquivos no formato do SAV.
+            O e-mail sai na frequência e nos horários escolhidos (hora de Manaus), com a reposição recalculada, os arquivos no formato do SAV e,
+            se marcada, a planilha de discrepância do período.
           </DialogDescription>
         </DialogHeader>
 
@@ -184,7 +191,10 @@ export default function EnvioEmail({ aberto, verTodos, onFechar }: { aberto: boo
                   <div className="font-medium">{a.nome}</div>
                   <div className="text-xs text-gray-500">
                     {a.ativo ? <span className="text-green-700 dark:text-green-400">Ligado</span> : 'Desligado'} ·{' '}
-                    {a.dias.map((d) => DIAS[d]).join(', ')} · {a.horarios.join(', ')}
+                    {a.frequencia && a.frequencia !== 'SEMANAL'
+                      ? FREQ[a.frequencia]?.nome
+                      : a.dias.map((d) => DIAS[d]).join(', ')}{' '}
+                    · {a.horarios.join(', ')}
                   </div>
                 </button>
               ))}
@@ -209,21 +219,36 @@ export default function EnvioEmail({ aberto, verTodos, onFechar }: { aberto: boo
                   Envio ligado
                 </label>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <label className="text-sm">
+                  <div className="font-medium">Frequência</div>
+                  <select className={entrada} value={form.frequencia} onChange={(e) => set({ frequencia: e.target.value })}>
+                    {Object.entries(FREQ).map(([k, f]) => (
+                      <option key={k} value={k}>
+                        {f.nome}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="text-xs text-gray-500">{FREQ[form.frequencia]?.ajuda}</div>
+                </label>
                 <div className="text-sm">
                   <div className="font-medium">Dias da semana</div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {DIAS.map((d, i) => (
-                      <button
-                        type="button"
-                        key={d}
-                        onClick={() => set({ dias: alternar(form.dias, i).sort() })}
-                        className={`rounded border px-2 py-1 text-xs ${form.dias.includes(i) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 dark:border-zinc-600'}`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
+                  {form.frequencia === 'SEMANAL' ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {DIAS.map((d, i) => (
+                        <button
+                          type="button"
+                          key={d}
+                          onClick={() => set({ dias: alternar(form.dias, i).sort() })}
+                          className={`rounded border px-2 py-1 text-xs ${form.dias.includes(i) ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 dark:border-zinc-600'}`}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-xs text-gray-500">Não se aplica: {FREQ[form.frequencia]?.ajuda.split('.')[0].toLowerCase()}.</div>
+                  )}
                 </div>
                 <label className="text-sm">
                   <div className="font-medium">Horários (hora de Manaus)</div>

@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
+import { AGORA_MANAUS, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
@@ -120,6 +121,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await client.query('BEGIN');
 
       try {
+        // sugestão já gravada nos itens (relatório de discrepância): sobrevive à regravação
+        const antes = await client.query(
+          `SELECT trim(itr_codprod) c, itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao
+             FROM cmp_it_requisicao WHERE itr_req_id = $1 AND itr_req_versao = 1`,
+          [requisitionId]
+        );
+        const sugAntes = new Map(antes.rows.map((r: any) => [r.c, r]));
+        const codsNovos = items
+          .map((it: any) => String(it.produtoCodigo || it.codprod || '').trim())
+          .filter((c: string) => c && !sugAntes.has(c));
+        const sugNovas = await sugestoesReposicao(client, codsNovos);
+
         // Delete existing items
         await client.query(
           'DELETE FROM cmp_it_requisicao WHERE itr_req_id = $1',
@@ -130,18 +143,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (items.length > 0) {
           const insertQuery = `
             INSERT INTO cmp_it_requisicao 
-            (itr_req_id, itr_req_versao, itr_codprod, itr_quantidade, itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida)
-            VALUES ($1, 1, $2, $3, $4, $5, 0)
+            (itr_req_id, itr_req_versao, itr_codprod, itr_quantidade, itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida,
+             itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao)
+            VALUES ($1, 1, $2, $3, $4, $5, 0, $6::numeric,
+                    COALESCE($7::timestamp, CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END), $8::text, $9::text)
           `;
 
           for (let i = 0; i < items.length; i++) {
             const item = items[i];
+            const cod = String(item.produtoCodigo || item.codprod || '').trim();
+            const velho: any = sugAntes.get(cod);
+            const nova = sugNovas.get(cod);
             await client.query(insertQuery, [
               requisitionId,
               item.produtoCodigo || item.codprod || '',
               item.quantidade || 1,
               item.preco_unitario || item.valorUnitario || 0,
-              item.observacao || ''
+              item.observacao || '',
+              velho ? velho.itr_quantidade_sugerida : nova ? nova.sugerida : null,
+              velho ? velho.itr_data_sugestao : null,
+              velho ? velho.itr_sugestao_origem : nova ? 'REQUISICAO' : null,
+              velho ? velho.itr_sugestao_situacao : nova ? nova.situacao : null,
             ]);
           }
         }

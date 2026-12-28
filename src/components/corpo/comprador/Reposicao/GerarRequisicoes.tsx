@@ -298,7 +298,10 @@ export default function GerarRequisicoes({
                               min={0}
                               step={i.multiplo > 1 ? i.multiplo : 1}
                               className={`h-7 w-24 rounded border px-1 text-right text-xs dark:bg-zinc-800 ${foraMultiplo ? 'border-amber-500' : 'border-gray-300 dark:border-zinc-600'}`}
-                              value={i.qtd}
+                              // 0 aparece vazio: ao apagar e digitar de novo não fica "050"
+                              value={i.qtd || ''}
+                              placeholder="0"
+                              onFocus={(e) => e.target.select()}
                               title={foraMultiplo ? `Fora do múltiplo de compra (${i.multiplo})` : ''}
                               onChange={(e) => onAlterar(i.codprod, { qtd: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })}
                             />

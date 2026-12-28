@@ -8,7 +8,7 @@
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Ban, Check, CheckSquare, Loader2, Mail, PackageSearch, Plus, RefreshCw, Settings2, ShoppingCart, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, CheckSquare, Loader2, Mail, PackageSearch, Plus, RefreshCw, Scale, Settings2, ShoppingCart, X } from 'lucide-react';
 import { AuthContext } from '@/contexts/authContexts';
 import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import DataTable from '@/components/common/DataTablePadrao';
@@ -16,6 +16,7 @@ import DetalheProduto from './DetalheProduto';
 import GerarRequisicoes from './GerarRequisicoes';
 import Parametros from './Parametros';
 import EnvioEmail from './EnvioEmail';
+import Discrepancias from './Discrepancias';
 import { MenuArquivos, QuadroPerda } from './Arquivos';
 import {
   ABAS, api, COMPRAVEIS, dataHora, dataHoraTz, Historico, impedimento, inteiro, moeda, paraSelecao, primario, secundario,
@@ -164,6 +165,7 @@ export default function ReposicaoEstoque() {
   const [gerarAberto, setGerarAberto] = useState(false);
   const [paramAberto, setParamAberto] = useState(false);
   const [envioAberto, setEnvioAberto] = useState(false);
+  const [discAberto, setDiscAberto] = useState(false);
   const [versaoPerda, setVersaoPerda] = useState(0);
   const [marcandoTodos, setMarcandoTodos] = useState(false);
   const [recalculando, setRecalculando] = useState(false);
@@ -539,6 +541,9 @@ export default function ReposicaoEstoque() {
               <RefreshCw className={`h-4 w-4 ${carregandoPainel ? 'animate-spin' : ''}`} />
             </button>
             <MenuArquivos comprador={comprador} />
+            <button className={secundario} onClick={() => setDiscAberto(true)} title="Comprou a mais, a menos ou não comprou o sugerido no período">
+              <Scale className="h-4 w-4" /> Discrepâncias
+            </button>
             <button className={secundario} onClick={() => setEnvioAberto(true)} title="Agendar o e-mail com as planilhas e o PDF">
               <Mail className="h-4 w-4" /> Envio por e-mail
             </button>
@@ -703,6 +708,7 @@ export default function ReposicaoEstoque() {
         onConcluido={recarregar}
       />
       <EnvioEmail aberto={envioAberto} verTodos={!!escopo?.verTodos} onFechar={() => setEnvioAberto(false)} />
+      <Discrepancias aberto={discAberto} comprador={comprador} onFechar={() => setDiscAberto(false)} />
       {escopo?.podeParametros && (
         <Parametros
           aberto={paramAberto}

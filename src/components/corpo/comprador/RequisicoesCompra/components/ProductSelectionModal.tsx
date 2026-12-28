@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import type { Produto, ItemFormData } from '../types';
+import { SugestaoReposicao, useSugestoesReposicao } from './SugestaoReposicao';
 
 interface ProductSelectionModalProps {
   isOpen: boolean;
@@ -33,6 +34,8 @@ export const ProductSelectionModal: React.FC<ProductSelectionModalProps> = ({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // sugestão da Reposição de Estoque (gravada no item ao salvar; relatório de discrepância)
+  const sugestoes = useSugestoesReposicao(isOpen && produto?.codprod && !isEditing ? [produto.codprod] : []);
 
   // Update form when produto changes
   useEffect(() => {
@@ -150,6 +153,7 @@ export const ProductSelectionModal: React.FC<ProductSelectionModalProps> = ({
                     Ref: {produto.ref}
                   </p>
                 )}
+                {!isEditing && <SugestaoReposicao s={sugestoes[String(produto.codprod).trim()]} quantidade={formData.quantidade} />}
               </div>
             </div>
 

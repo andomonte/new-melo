@@ -15,9 +15,10 @@ import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import autoTableImport from 'jspdf-autotable';
 import { FILIAL_POSICAO, mensagem } from './tela';
+import { hojeManaus, periodoDaFrequencia, planilhaDiscrepancia, relatorioDiscrepancia } from './discrepancia';
 
-export type TipoArquivo = 'faltando' | 'sobrando' | 'breve' | 'iminente' | 'perda';
-export const TIPOS_ARQUIVO: TipoArquivo[] = ['faltando', 'sobrando', 'breve', 'iminente', 'perda'];
+export type TipoArquivo = 'faltando' | 'sobrando' | 'breve' | 'iminente' | 'perda' | 'discrepancia';
+export const TIPOS_ARQUIVO: TipoArquivo[] = ['faltando', 'sobrando', 'breve', 'iminente', 'perda', 'discrepancia'];
 
 export const ROTULO_ARQUIVO: Record<TipoArquivo, string> = {
   faltando: 'Produtos faltando (zip, uma planilha por grupo)',
@@ -25,12 +26,13 @@ export const ROTULO_ARQUIVO: Record<TipoArquivo, string> = {
   breve: 'Comprar em breve (planilha)',
   iminente: 'Reposição iminente (planilha)',
   perda: 'Perda prevista nos próximos 30 dias (PDF)',
+  discrepancia: 'Discrepância: comprou a mais, a menos ou não comprou no período (planilha)',
 };
 
 // default do CommonJS: no Next vem direto, no tsx vem em .default
 const autoTable: typeof autoTableImport = ((autoTableImport as any).default ?? autoTableImport) as any;
 
-const SITUACAO: Record<Exclude<TipoArquivo, 'perda'>, string> = {
+const SITUACAO: Record<Exclude<TipoArquivo, 'perda' | 'discrepancia'>, string> = {
   faltando: 'Produto faltando',
   sobrando: 'Produto sobrando',
   breve: 'Comprar em breve',
@@ -38,7 +40,13 @@ const SITUACAO: Record<Exclude<TipoArquivo, 'perda'>, string> = {
 };
 
 /** Recorte: quem pede os arquivos pela tela vê só os grupos do seu comprador; o e-mail vai com tudo. */
-export type Recorte = { filial?: string; comprador?: string | null; situacao?: string | null };
+export type Recorte = {
+  filial?: string;
+  comprador?: string | null;
+  situacao?: string | null;
+  /** período da discrepância (padrão: 7 dias até ontem) */
+  periodo?: { de: string; ate: string };
+};
 
 const int = (n: unknown) => Math.round(Number(n || 0)).toLocaleString('pt-BR');
 
@@ -150,7 +158,15 @@ async function zipPorGrupo(rows: LinhaPosicao[]): Promise<Buffer> {
 
 export type PerdaGrupo = { codgpp: string | null; grupo: string; demanda: number; vendas: number; perdas: number; itens_falta: number };
 
-export async function perdaPrevista(pool: Pool, rc: Recorte): Promise<PerdaGrupo[]> {
+/**
+ * Perda por grupo nos próximos 30 dias. Regra do SAV (PDF do e-mail): (demanda 30d − estoque) × preço,
+ * sem contar o que chega. comChegada (tela): desconta também o que chega em até 30 dias, como a
+ * coluna "Perda até a chegada" — evita perda num item com pedido grande chegando dentro do mês.
+ */
+export async function perdaPrevista(pool: Pool, rc: Recorte, comChegada = false): Promise<PerdaGrupo[]> {
+  const perdaItem = comChegada
+    ? 'GREATEST(0, COALESCE(rp.d30, 0) - GREATEST(rp.estoque, 0) - rp.chegando30) * rp.preco'
+    : 'rp.perdas_valor';
   const args: unknown[] = [rc.filial || FILIAL_POSICAO];
   let extra = '';
   if (rc.comprador) {
@@ -164,12 +180,12 @@ export async function perdaPrevista(pool: Pool, rc: Recorte): Promise<PerdaGrupo
   const r = await pool.query(
     `SELECT rp.codgpp, COALESCE(trim(g.descr), '(SEM GRUPO)') grupo,
             sum(rp.consumo_valor)::numeric(16,2)::float8 demanda, sum(rp.vendas_valor)::numeric(16,2)::float8 vendas,
-            sum(rp.perdas_valor)::numeric(16,2)::float8 perdas, count(*) FILTER (WHERE rp.perdas_valor > 0)::int itens_falta
+            sum(${perdaItem})::numeric(16,2)::float8 perdas, count(*) FILTER (WHERE ${perdaItem} > 0)::int itens_falta
        FROM db_manaus.cmp_reposicao_posicao rp
        LEFT JOIN db_manaus.dbgpprod g ON g.codgpp = rp.codgpp
       WHERE rp.filial = $1${extra}
       GROUP BY 1, 2
-     HAVING sum(rp.consumo_valor) > 0 OR sum(rp.perdas_valor) > 0
+     HAVING sum(rp.consumo_valor) > 0 OR sum(${perdaItem}) > 0
       ORDER BY 5 DESC, 3 DESC`,
     args,
   );
@@ -220,6 +236,16 @@ export async function gerarArquivo(pool: Pool, tipo: TipoArquivo, rc: Recorte): 
   if (tipo === 'perda') {
     const conteudo = await pdfPerdaPrevista(pool, rc);
     return { nome: 'Perda_Prevista.pdf', tipo, contentType: 'application/pdf', conteudo, linhas: 0 };
+  }
+  if (tipo === 'discrepancia') {
+    const per = rc.periodo ?? periodoDaFrequencia('SEMANAL', hojeManaus());
+    const rel = await relatorioDiscrepancia(pool, { filial: rc.filial, de: per.de, ate: per.ate, comprador: rc.comprador });
+    const conteudo = await planilhaDiscrepancia(rel);
+    const linhas = rel.linhas.filter((l) => !['DENTRO', 'AGUARDANDO'].includes(l.caso)).length;
+    return {
+      nome: `Discrepancia_${per.de}_a_${per.ate}.xlsx`,
+      tipo, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', conteudo, linhas,
+    };
   }
   const rows = await linhas(pool, SITUACAO[tipo], rc);
   if (tipo === 'faltando' || tipo === 'sobrando') {

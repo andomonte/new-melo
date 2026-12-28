@@ -17,6 +17,7 @@ import { enviarEmail } from '@/lib/emailService';
 import { gerarArquivo, perdaPrevista, ROTULO_ARQUIVO, TIPOS_ARQUIVO, type Arquivo, type TipoArquivo } from './relatorios';
 import { calcularParte, cancelarCalculoEmPartes, concluirCalculoEmPartes, iniciarCalculoEmPartes } from './posicao';
 import { FILIAL_POSICAO } from './tela';
+import { FREQUENCIAS, hojeManaus, periodoDaFrequencia, relatorioDiscrepancia, type Frequencia } from './discrepancia';
 
 export const envioLigado = () => String(process.env.REPOSICAO_EMAIL_ENVIO || '').trim().toUpperCase() === 'S';
 
@@ -33,6 +34,8 @@ export type Agenda = {
   copia: string[];
   arquivos: TipoArquivo[];
   recalcular: boolean;
+  /** SEMANAL = nos dias da semana escolhidos; QUINZENAL = dias 1 e 16; MENSAL = dia 1 */
+  frequencia: Frequencia;
   assunto: string | null;
   criado_em: string;
   alterado_em: string | null;
@@ -60,10 +63,12 @@ function listaEmails(v: unknown, campo: string): string[] {
 export function validarAgenda(b: any) {
   const nome = String(b?.nome ?? '').trim().slice(0, 80);
   if (!nome) throw new ErroEnvio('Dê um nome ao agendamento.');
-  const dias = [...new Set<number>((Array.isArray(b?.dias) ? b.dias : []).map((x: any) => Number(x)))]
+  const frequencia = (FREQUENCIAS as string[]).includes(String(b?.frequencia)) ? (String(b.frequencia) as Frequencia) : 'SEMANAL';
+  let dias = [...new Set<number>((Array.isArray(b?.dias) ? b.dias : []).map((x: any) => Number(x)))]
     .filter((x) => Number.isInteger(x) && x >= 0 && x <= 6)
     .sort() as number[];
-  if (!dias.length) throw new ErroEnvio('Escolha ao menos um dia da semana.');
+  if (frequencia === 'SEMANAL' && !dias.length) throw new ErroEnvio('Escolha ao menos um dia da semana.');
+  if (!dias.length) dias = [0]; // quinzenal/mensal não usam os dias da semana
   const horarios = [...new Set<string>((Array.isArray(b?.horarios) ? b.horarios : []).map((x: any) => String(x).trim()))]
     .filter((x) => HORA.test(x))
     .sort() as string[];
@@ -79,10 +84,10 @@ export function validarAgenda(b: any) {
   const filial = String(b?.filial || FILIAL_POSICAO).trim().toUpperCase();
   if (filial !== FILIAL_POSICAO) throw new ErroEnvio(`Por enquanto a reposição é calculada só para ${FILIAL_POSICAO}.`);
   const assunto = String(b?.assunto ?? '').trim().slice(0, 200) || null;
-  return { nome, dias, horarios, arquivos, destinatarios, copia, ativo, filial, assunto, recalcular: b?.recalcular !== false };
+  return { nome, dias, horarios, arquivos, destinatarios, copia, ativo, filial, assunto, frequencia, recalcular: b?.recalcular !== false };
 }
 
-const CAMPOS_AGENDA = `id, filial, nome, ativo, dias, horarios, destinatarios, copia, arquivos, recalcular, assunto,
+const CAMPOS_AGENDA = `id, filial, nome, ativo, dias, horarios, destinatarios, copia, arquivos, recalcular, assunto, frequencia,
   to_char(criado_em AT TIME ZONE 'America/Manaus', 'DD/MM/YYYY HH24:MI') criado_em,
   to_char(alterado_em AT TIME ZONE 'America/Manaus', 'DD/MM/YYYY HH24:MI') alterado_em, alterado_por`;
 
@@ -94,19 +99,19 @@ export async function listarAgendas(pool: Pool): Promise<Agenda[]> {
 export async function salvarAgenda(pool: Pool, login: string, b: any): Promise<Agenda> {
   const v = validarAgenda(b);
   const id = Number(b?.id) || 0;
-  const vals = [v.filial, v.nome, v.ativo, v.dias, v.horarios, v.destinatarios, v.copia, v.arquivos, v.recalcular, v.assunto, login];
+  const vals = [v.filial, v.nome, v.ativo, v.dias, v.horarios, v.destinatarios, v.copia, v.arquivos, v.recalcular, v.assunto, login, v.frequencia];
   const r = id
     ? await pool.query(
         `UPDATE db_manaus.cmp_reposicao_agenda
             SET filial = $1, nome = $2, ativo = $3, dias = $4, horarios = $5, destinatarios = $6, copia = $7,
-                arquivos = $8, recalcular = $9, assunto = $10, alterado_por = $11, alterado_em = now()
-          WHERE id = $12 RETURNING ${CAMPOS_AGENDA}`,
+                arquivos = $8, recalcular = $9, assunto = $10, alterado_por = $11, alterado_em = now(), frequencia = $12
+          WHERE id = $13 RETURNING ${CAMPOS_AGENDA}`,
         [...vals, id],
       )
     : await pool.query(
         `INSERT INTO db_manaus.cmp_reposicao_agenda
-           (filial, nome, ativo, dias, horarios, destinatarios, copia, arquivos, recalcular, assunto, criado_por)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${CAMPOS_AGENDA}`,
+           (filial, nome, ativo, dias, horarios, destinatarios, copia, arquivos, recalcular, assunto, criado_por, frequencia)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${CAMPOS_AGENDA}`,
         vals,
       );
   if (!r.rows[0]) throw new ErroEnvio('Agendamento não encontrado.');
@@ -165,7 +170,23 @@ async function resumoPosicao(pool: Pool, filial: string) {
 const moeda = (n: number) => `R$ ${Math.round(n || 0).toLocaleString('pt-BR')}`;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-function corpoEmail(filial: string, resumo: Awaited<ReturnType<typeof resumoPosicao>>, perdaTotal: number, arqs: Arquivo[]) {
+type ResumoDisc = { de: string; ate: string; a_mais: number; a_menos: number; nao_comprou: number; valor: number } | null;
+const br = (d: string) => d.split('-').reverse().join('/');
+
+function corpoEmail(
+  filial: string,
+  resumo: Awaited<ReturnType<typeof resumoPosicao>>,
+  perdaTotal: number,
+  arqs: Arquivo[],
+  disc: ResumoDisc = null,
+) {
+  const discHtml = disc
+    ? `<p><b>Discrepância de ${br(disc.de)} a ${br(disc.ate)}:</b> ${disc.a_mais} comprado(s) a mais, ${disc.a_menos} a menos e ` +
+      `${disc.nao_comprou} não comprado(s), somando ${moeda(disc.valor)} de diferença pelo custo.</p>`
+    : '';
+  const discTxt = disc
+    ? `\n\nDiscrepância de ${br(disc.de)} a ${br(disc.ate)}: ${disc.a_mais} a mais, ${disc.a_menos} a menos, ${disc.nao_comprou} não comprados (${moeda(disc.valor)}).`
+    : '';
   const ordem = ['Produto faltando', 'Reposição iminente', 'Comprar em breve', 'Produto sobrando'];
   const linhas = ordem
     .map((s) => resumo.situacoes.find((x) => x.situacao === s))
@@ -177,12 +198,15 @@ function corpoEmail(filial: string, resumo: Awaited<ReturnType<typeof resumoPosi
     `<p><b>Reposição de Estoque — ${esc(filial)}</b><br>Cálculo de ${esc(resumo.instanteFmt || '—')}</p>` +
     `<table style="border-collapse:collapse;font-size:13px"><tr><th align="left">Situação</th><th align="right" style="padding:0 12px">Produtos</th><th align="right">Valor</th></tr>${linhas}</table>` +
     `<p>Perda prevista por falta de estoque nos próximos 30 dias: <b>${moeda(perdaTotal)}</b></p>` +
+    discHtml +
     `<p><b>No anexo:</b><br>${arqs.map((a) => `${esc(a.nome)}${a.linhas ? ` (${a.linhas.toLocaleString('pt-BR')} produtos)` : ''}`).join('<br>')}</p>` +
     `<p style="color:#666">Os mesmos arquivos estão em Compras › Reposição de Estoque › Envio por e-mail.</p></div>`;
   const text =
     `Reposição de Estoque — ${filial}\nCálculo de ${resumo.instanteFmt || '—'}\n\n` +
     resumo.situacoes.map((x) => `${x.situacao}: ${x.itens} produtos, ${moeda(x.valor)}`).join('\n') +
-    `\n\nPerda prevista nos próximos 30 dias: ${moeda(perdaTotal)}\n\nNo anexo: ${arqs.map((a) => a.nome).join(', ')}`;
+    `\n\nPerda prevista nos próximos 30 dias: ${moeda(perdaTotal)}` +
+    discTxt +
+    `\n\nNo anexo: ${arqs.map((a) => a.nome).join(', ')}`;
   return { html, text };
 }
 
@@ -196,9 +220,11 @@ async function gerarEEnviar(
   copia: string[],
   assunto: string,
   mandar: boolean,
+  frequencia: Frequencia = 'SEMANAL',
 ) {
+  const periodo = periodoDaFrequencia(frequencia, hojeManaus());
   const geradas: Arquivo[] = [];
-  for (const t of TIPOS_ARQUIVO) if (arquivos.includes(t)) geradas.push(await gerarArquivo(pool, t, { filial }));
+  for (const t of TIPOS_ARQUIVO) if (arquivos.includes(t)) geradas.push(await gerarArquivo(pool, t, { filial, periodo }));
   for (const a of geradas) {
     await pool.query(
       `INSERT INTO db_manaus.cmp_reposicao_envio_arquivo (envio_id, tipo, nome, content_type, linhas, tamanho, conteudo)
@@ -208,10 +234,19 @@ async function gerarEEnviar(
   }
   const [resumo, perda] = await Promise.all([resumoPosicao(pool, filial), perdaPrevista(pool, { filial })]);
   const perdaTotal = perda.reduce((s, g) => s + Number(g.perdas || 0), 0);
+  let disc: ResumoDisc = null;
+  if (arquivos.includes('discrepancia')) {
+    const rel = await relatorioDiscrepancia(pool, { filial, de: periodo.de, ate: periodo.ate });
+    const r = rel.resumo;
+    disc = {
+      de: periodo.de, ate: periodo.ate, a_mais: r.A_MAIS.itens, a_menos: r.A_MENOS.itens, nao_comprou: r.NAO_COMPROU.itens,
+      valor: r.A_MAIS.valor + r.A_MENOS.valor + r.NAO_COMPROU.valor,
+    };
+  }
   await pool.query(`UPDATE db_manaus.cmp_reposicao_envio SET instante_calculo = $2 WHERE id = $1`, [envioId, resumo.instante]);
   if (!mandar) return { status: 'SIMULADO', mensagem: 'Envio desligado neste ambiente (REPOSICAO_EMAIL_ENVIO): arquivos gerados, e-mail não enviado.' };
   if (!para.length) return { status: 'ERRO', mensagem: 'Sem destinatários.' };
-  const corpo = corpoEmail(filial, resumo, perdaTotal, geradas);
+  const corpo = corpoEmail(filial, resumo, perdaTotal, geradas, disc);
   await enviarEmail({
     to: para,
     cc: copia,
@@ -248,7 +283,7 @@ export async function enviarTeste(pool: Pool, agendaId: number, email: string, u
   );
   const id = Number(ins.rows[0].id);
   try {
-    const r = await gerarEEnviar(pool, id, a.filial, a.arquivos, para, [], assunto, true);
+    const r = await gerarEEnviar(pool, id, a.filial, a.arquivos, para, [], assunto, true, a.frequencia);
     await finalizar(pool, id, r.status, r.mensagem);
     return { id, ...r };
   } catch (e: any) {
@@ -260,13 +295,20 @@ export async function enviarTeste(pool: Pool, agendaId: number, email: string, u
 // ───────────────────────────────────────────── agendados
 
 /** Horários devidos (Manaus, ingênuo) de uma agenda: passaram há até 6 h e depois de a agenda ser salva. */
-export function horariosDevidos(a: Pick<Agenda, 'dias' | 'horarios'>, agoraUtc: Date, salvaEmUtc: Date): Date[] {
+export function horariosDevidos(
+  a: Pick<Agenda, 'dias' | 'horarios'> & { frequencia?: Frequencia | null },
+  agoraUtc: Date,
+  salvaEmUtc: Date,
+): Date[] {
   const agora = agoraUtc.getTime() - MANAUS_MS; // campos UTC = hora de Manaus
   const hoje = Math.floor(agora / DIA_MS) * DIA_MS;
   const out: Date[] = [];
   for (const base of [hoje - DIA_MS, hoje]) {
-    const dia = new Date(base).getUTCDay();
-    if (!a.dias.map(Number).includes(dia)) continue;
+    const dt = new Date(base);
+    const freq = a.frequencia || 'SEMANAL';
+    if (freq === 'SEMANAL' && !a.dias.map(Number).includes(dt.getUTCDay())) continue;
+    if (freq === 'QUINZENAL' && ![1, 16].includes(dt.getUTCDate())) continue;
+    if (freq === 'MENSAL' && dt.getUTCDate() !== 1) continue;
     for (const h of a.horarios) {
       const [hh, mm] = h.split(':').map(Number);
       const slot = base + (hh * 60 + mm) * 60000;
@@ -295,7 +337,7 @@ export async function executarAgendados(pool: Pool, orcamentoMs = 240000) {
 
   // 1) cria os envios devidos
   const agendas = await pool.query(
-    `SELECT id, filial, dias, horarios, destinatarios, copia, arquivos, assunto, COALESCE(alterado_em, criado_em) salva_em
+    `SELECT id, filial, dias, horarios, frequencia, destinatarios, copia, arquivos, assunto, COALESCE(alterado_em, criado_em) salva_em
        FROM db_manaus.cmp_reposicao_agenda WHERE ativo`,
   );
   for (const a of agendas.rows) {
@@ -312,7 +354,7 @@ export async function executarAgendados(pool: Pool, orcamentoMs = 240000) {
 
   // 2) anda com os envios pendentes, do mais antigo para o mais novo
   const pend = await pool.query(
-    `SELECT e.*, a.recalcular FROM db_manaus.cmp_reposicao_envio e
+    `SELECT e.*, a.recalcular, a.frequencia FROM db_manaus.cmp_reposicao_envio e
        LEFT JOIN db_manaus.cmp_reposicao_agenda a ON a.id = e.agenda_id
       WHERE e.status = 'GERANDO' AND e.tipo = 'AGENDADO' ORDER BY e.id`,
   );
@@ -324,7 +366,7 @@ export async function executarAgendados(pool: Pool, orcamentoMs = 240000) {
         log.push(`envio ${e.id}: recálculo continua na próxima chamada`);
         break;
       }
-      const r = await gerarEEnviar(pool, e.id, e.filial, e.arquivos, e.destinatarios, e.copia, e.assunto, envioLigado());
+      const r = await gerarEEnviar(pool, e.id, e.filial, e.arquivos, e.destinatarios, e.copia, e.assunto, envioLigado(), e.frequencia || 'SEMANAL');
       await finalizar(pool, e.id, r.status, r.mensagem);
       log.push(`envio ${e.id}: ${r.status}`);
     } catch (x: any) {

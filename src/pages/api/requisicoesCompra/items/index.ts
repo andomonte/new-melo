@@ -10,6 +10,7 @@ import {
   type ProdutoInfo
 } from '@/lib/compras/historicoHelper';
 import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
+import { AGORA_MANAUS, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
 
 interface RawRequisitionItem {
   id?: number;
@@ -233,8 +234,10 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
   const sql = `
     INSERT INTO cmp_it_requisicao (
       itr_req_id, itr_req_versao, itr_codprod, itr_quantidade, 
-      itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida
-    ) VALUES ($1, $2, $3, $4, $5, $6, 0)
+      itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida,
+      itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao
+    ) VALUES ($1, $2, $3, $4, $5, $6, 0, $7::numeric,
+              CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END, $8::text, $9::text)
     RETURNING *
   `;
 
@@ -245,6 +248,9 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
   try {
     await client.query('BEGIN');
 
+    // sugestão da Reposição de Estoque no dia (relatório de discrepância); fora da posição = sem sugestão
+    const sug = (await sugestoesReposicao(client, [codprod])).get(String(codprod).trim());
+
     // Insert the item
     const { rows } = await client.query(sql, [
       req_id_num,
@@ -252,7 +258,10 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
       codprod,
       quantidade_num,
       preco_unitario_num,
-      observacao || ''
+      observacao || '',
+      sug ? sug.sugerida : null,
+      sug ? 'REQUISICAO' : null,
+      sug ? sug.situacao : null,
     ]);
     console.log('POST - Successfully inserted item:', rows[0]);
 

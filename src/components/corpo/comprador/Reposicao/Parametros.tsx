@@ -14,6 +14,16 @@ const CAMPOS: { k: string; nome: string; ajuda: string }[] = [
   { k: 'dias_iminente', nome: 'Iminente até (dias)', ajuda: 'Comprar em até N dias = reposição iminente' },
   { k: 'dias_breve', nome: 'Comprar em breve até (dias)', ajuda: 'Comprar em até N dias = comprar em breve' },
   { k: 'meses_preco', nome: 'Meses para o preço médio', ajuda: 'Janela de vendas para o preço médio' },
+  {
+    k: 'pct_discrepancia',
+    nome: 'Discrepância acima/abaixo de (%)',
+    ajuda: 'Comprar mais ou menos que este % do sugerido conta como discrepância (não muda o cálculo)',
+  },
+  {
+    k: 'valor_discrepancia',
+    nome: 'Discrepância mínima (R$)',
+    ajuda: 'A diferença pelo custo precisa passar deste valor (não muda o cálculo)',
+  },
 ];
 
 export default function Parametros({

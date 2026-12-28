@@ -12,6 +12,7 @@
 // meses_preco, padrão 16) e se o SAV usa exatamente as mesmas ordens em aberto.
 import type { Pool, PoolClient } from 'pg';
 import * as m from './motor';
+import { gravarFotoSemFalhar } from './foto';
 
 export type OpcoesCalculo = {
   filial?: string;
@@ -277,6 +278,8 @@ export async function calcularPosicao(pool: Pool, op: OpcoesCalculo = {}) {
         erros ? `${erros} produtos com erro; 1º: ${primeiroErro}` : null,
       ],
     );
+    // foto diária da discrepância: só no cálculo da filial inteira, depois de gravar (não muda o cálculo)
+    if (!op.codprod) await gravarFotoSemFalhar(pool, filial, execucaoId);
     return { execucaoId, produtos: linhas.length, erros, duracaoMs, resumo, resultados };
   } catch (e: any) {
     await pool.query(
@@ -362,10 +365,12 @@ export async function calcularParte(pool: Pool, execucaoId: number, de: string, 
 export async function concluirCalculoEmPartes(pool: Pool, execucaoId: number) {
   const { filial } = await execucaoEmAndamento(pool, execucaoId);
   const cli = await pool.connect();
+  let produtos = 0;
+  const r: Record<string, unknown> = {};
   try {
     await cli.query('BEGIN');
     const n = await cli.query(`SELECT count(*)::int n FROM db_manaus.cmp_reposicao_posicao_lote WHERE execucao_id = $1`, [execucaoId]);
-    const produtos: number = n.rows[0].n;
+    produtos = n.rows[0].n;
     if (!produtos) throw new Error('Nenhum produto calculado.');
     await cli.query(`DELETE FROM db_manaus.cmp_reposicao_posicao WHERE filial = $1`, [filial]);
     await cli.query(
@@ -378,7 +383,6 @@ export async function concluirCalculoEmPartes(pool: Pool, execucaoId: number) {
          FROM db_manaus.cmp_reposicao_posicao_lote WHERE execucao_id = $1 GROUP BY 1`,
       [execucaoId],
     );
-    const r: Record<string, unknown> = {};
     for (const x of resumo.rows) r[x.situacao] = { itens: x.itens, estoque: Number(x.estoque), compra: Number(x.compra), exposicao: x.exposicao };
     await cli.query(`DELETE FROM db_manaus.cmp_reposicao_posicao_lote WHERE execucao_id = $1`, [execucaoId]);
     await cli.query(
@@ -389,13 +393,15 @@ export async function concluirCalculoEmPartes(pool: Pool, execucaoId: number) {
       [execucaoId, produtos, JSON.stringify(r)],
     );
     await cli.query('COMMIT');
-    return { produtos, resumo: r };
   } catch (e) {
     await cli.query('ROLLBACK');
     throw e;
   } finally {
     cli.release();
   }
+  // foto diária da discrepância, depois da troca da posição (não muda o cálculo)
+  await gravarFotoSemFalhar(pool, filial, execucaoId);
+  return { produtos, resumo: r };
 }
 
 /** Marca o cálculo em partes como ERRO e descarta o lote (a posição anterior continua). */

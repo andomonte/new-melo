@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { gerarDetalhesAdicaoItensEmLote, type ProdutoInfo } from '@/lib/compras/historicoHelper';
 import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
+import { AGORA_MANAUS, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
 
 interface BatchItemRequest {
   req_id: number | string;
@@ -79,6 +80,8 @@ export default async function handler(
     `;
     const produtosResult = await client.query(produtosQuery, [codprods]);
     const produtosMap = new Map(produtosResult.rows.map(p => [p.codprod, p]));
+    // sugestão da Reposição de Estoque no dia (relatório de discrepância); fora da posição = sem sugestão
+    const sugestoes = await sugestoesReposicao(client, codprods);
 
     // Inserir todos os itens
     const insertedItems: any[] = [];
@@ -90,8 +93,10 @@ export default async function handler(
       const insertSql = `
         INSERT INTO cmp_it_requisicao (
           itr_req_id, itr_req_versao, itr_codprod, itr_quantidade,
-          itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida
-        ) VALUES ($1, $2, $3, $4, $5, $6, 0)
+          itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida,
+          itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao
+        ) VALUES ($1, $2, $3, $4, $5, $6, 0, $7::numeric,
+                  CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END, $8::text, $9::text)
         ON CONFLICT (itr_req_id, itr_req_versao, itr_codprod)
         DO UPDATE SET
           itr_quantidade = cmp_it_requisicao.itr_quantidade + EXCLUDED.itr_quantidade,
@@ -106,7 +111,10 @@ export default async function handler(
         item.codprod,
         item.quantidade,
         item.preco_unitario,
-        item.observacao || ''
+        item.observacao || '',
+        sugestoes.get(item.codprod)?.sugerida ?? null,
+        sugestoes.has(item.codprod) ? 'REQUISICAO' : null,
+        sugestoes.get(item.codprod)?.situacao ?? null,
       ]);
 
       insertedItems.push(rows[0]);

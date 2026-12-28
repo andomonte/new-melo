@@ -10,6 +10,11 @@ export const ARQUIVOS: { tipo: string; nome: string; ajuda: string }[] = [
   { tipo: 'breve', nome: 'Comprar em breve', ajuda: 'planilha única' },
   { tipo: 'iminente', nome: 'Reposição iminente', ajuda: 'planilha única' },
   { tipo: 'perda', nome: 'Perda prevista 30 dias', ajuda: 'PDF por grupo' },
+  {
+    tipo: 'discrepancia',
+    nome: 'Discrepância',
+    ajuda: 'planilha: comprou a mais, a menos ou não comprou (aqui, últimos 7 dias; no e-mail, o período da frequência)',
+  },
 ];
 
 /** Baixa por fetch para mostrar o erro do servidor em vez de abrir uma página com JSON. */
@@ -131,11 +136,14 @@ export function QuadroPerda({
 
   return (
     <div className="min-w-0 rounded-md border border-red-200 dark:border-red-900/60">
-      <div className="border-b border-red-100 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:text-red-300">
+      <div
+        className="border-b border-red-100 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:text-red-300"
+        title="Venda prevista para os próximos 30 dias que o estoque atual mais o que chega em até 30 dias não cobre. O PDF do e-mail segue a regra do SAV, que não desconta o que chega."
+      >
         Perda prevista 30 dias: {moeda(total)}
         <span className="font-normal text-gray-400">
           {' '}
-          ({demanda > 0 ? `${Math.round((total * 100) / demanda)}% da demanda` : 'sem demanda'} · clique para filtrar)
+          ({demanda > 0 ? `${Math.round((total * 100) / demanda)}% da demanda` : 'sem demanda'} · já desconta o que chega em 30 dias · clique para filtrar)
         </span>
       </div>
       <div className="max-h-24 overflow-y-auto">
