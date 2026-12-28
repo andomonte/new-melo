@@ -39,19 +39,29 @@ const CAMPOS_EXC: { k: string; nome: string; curto: string }[] = [
   { k: 'dias_breve', nome: 'Em breve até (dias)', curto: 'Breve' },
 ];
 const TIPOS = [
-  { v: 'PRODUTO', nome: 'Produto', ajuda: 'código do produto (ex.: 400140)' },
-  { v: 'FORNECEDOR', nome: 'Fornecedor', ajuda: 'código do credor (ex.: 01074)' },
-  { v: 'GRUPO', nome: 'Grupo', ajuda: 'código do grupo de produto' },
+  { v: 'PRODUTO', nome: 'Produto', ajuda: 'código, referência ou descrição' },
+  { v: 'GRUPO_FORN', nome: 'Grupo + fornecedor', ajuda: 'código ou nome do grupo' },
+  { v: 'FORNECEDOR', nome: 'Fornecedor', ajuda: 'código ou nome do fornecedor' },
+  { v: 'GRUPO', nome: 'Grupo', ajuda: 'código ou nome do grupo' },
 ];
+const nomeTipo = (t: string) => TIPOS.find((x) => x.v === t)?.nome || t;
+/** Rótulo de origem do parâmetro ('GRUPO_FORN 02074/04102' → 'grupo 02074 + fornecedor 04102'). */
+export const nomeOrigemParametro = (o: string) =>
+  o === 'GERAL'
+    ? 'geral'
+    : o.startsWith('GRUPO_FORN ')
+      ? `grupo ${o.slice(11).split('/')[0]} + fornecedor ${o.slice(11).split('/')[1] || ''}`
+      : o.replace(/^PRODUTO /, 'produto ').replace(/^FORNECEDOR /, 'fornecedor ').replace(/^GRUPO /, 'grupo ');
+type FornGrupo = { credor: string; nome: string | null; produtos: number; grupo: boolean; mediana: number | null; p80: number | null };
 
 const entrada = 'mt-1 h-8 w-full rounded border border-gray-300 px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800';
 const aba = (ativa: boolean) =>
   `px-3 py-1.5 text-sm border-b-2 ${ativa ? 'border-blue-600 font-semibold text-blue-700 dark:text-blue-300' : 'border-transparent text-gray-600 hover:text-gray-900 dark:text-gray-300'}`;
 
 type Excecao = Record<string, any> & { id?: number; tipo: string; codigo: string; ativo: boolean; nome?: string | null };
-type Prazo = { credor: string; nome: string; itens: number; ordens: number; comEntrada: number; mesmoDia: number; media: number | null; mediana: number | null; p80: number | null };
+type Prazo = { credor: string; nome: string; itens: number; ordens: number; comEntrada: number; mesmoDia: number; media: number | null; mediana: number | null; p80: number | null; internacional: boolean; grupo: boolean };
 
-const vazio = (): Record<string, string> => ({ tipo: 'FORNECEDOR', codigo: '', observacao: '', ...Object.fromEntries(CAMPOS_EXC.map((c) => [c.k, ''])) });
+const vazio = (): Record<string, string> => ({ tipo: 'FORNECEDOR', codigo: '', codigo2: '', observacao: '', ...Object.fromEntries(CAMPOS_EXC.map((c) => [c.k, ''])) });
 
 export default function Parametros({
   aberto,
@@ -75,8 +85,10 @@ export default function Parametros({
   const [carregando, setCarregando] = useState(false);
   const [form, setForm] = useState<Record<string, string>>(vazio());
   const [editando, setEditando] = useState<number | null>(null);
+  const [formKey, setFormKey] = useState(0); // recria os campos de busca ao limpar o formulário
   const [ativo, setAtivo] = useState(true);
   const [prazoForn, setPrazoForn] = useState<Prazo | null | 'carregando'>(null);
+  const [fornGrupo, setFornGrupo] = useState<{ semFornecedor: number; fornecedores: FornGrupo[] } | null | 'carregando'>(null);
   const [sim, setSim] = useState<any>(null);
   const [simulando, setSimulando] = useState<string | null>(null);
 
@@ -118,20 +130,37 @@ export default function Parametros({
     }
   }, [aberto, guia, carregarLista, ranking, carregandoRanking]);
 
-  // prazo real do fornecedor digitado no formulário
+  // prazo real do fornecedor escolhido no formulário (fornecedor, ou o fornecedor do grupo + fornecedor)
+  const credorForm = (form.tipo === 'FORNECEDOR' ? form.codigo : form.tipo === 'GRUPO_FORN' ? form.codigo2 : '').trim();
   useEffect(() => {
-    if (form.tipo !== 'FORNECEDOR' || !/^\w{2,20}$/.test(form.codigo.trim())) {
+    if (!/^\w{2,20}$/.test(credorForm)) {
       setPrazoForn(null);
       return;
     }
     const t = setTimeout(() => {
       setPrazoForn('carregando');
-      api<{ fornecedores: Prazo[] }>(`/api/compras/reposicao/prazo-real?credor=${encodeURIComponent(form.codigo.trim())}`)
+      api<{ fornecedores: Prazo[] }>(`/api/compras/reposicao/prazo-real?credor=${encodeURIComponent(credorForm)}`)
         .then((r) => setPrazoForn(r.fornecedores[0] || null))
         .catch(() => setPrazoForn(null));
-    }, 500);
+    }, 400);
     return () => clearTimeout(t);
-  }, [form.tipo, form.codigo]);
+  }, [credorForm]);
+
+  // fornecedores atuais do grupo escolhido (grupo + fornecedor ou grupo)
+  const grupoForm = form.tipo === 'GRUPO_FORN' || form.tipo === 'GRUPO' ? form.codigo.trim() : '';
+  useEffect(() => {
+    if (!/^\w{2,20}$/.test(grupoForm)) {
+      setFornGrupo(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      setFornGrupo('carregando');
+      api(`/api/compras/reposicao/excecao-apoio?grupo=${encodeURIComponent(grupoForm)}`)
+        .then(setFornGrupo)
+        .catch(() => setFornGrupo(null));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [grupoForm]);
 
   const salvar = async (recalcular: boolean) => {
     setSalvando(true);
@@ -147,7 +176,8 @@ export default function Parametros({
   };
 
   const corpoForm = () => {
-    const b: Record<string, any> = { tipo: form.tipo, codigo: form.codigo.trim(), ativo, observacao: form.observacao };
+    const codigo = form.tipo === 'GRUPO_FORN' ? `${form.codigo.trim()}/${form.codigo2.trim()}` : form.codigo.trim();
+    const b: Record<string, any> = { tipo: form.tipo, codigo, ativo, observacao: form.observacao };
     for (const c of CAMPOS_EXC) b[c.k] = form[c.k] === '' ? null : Number(String(form[c.k]).replace(',', '.'));
     if (editando) b.id = editando;
     return b;
@@ -171,6 +201,7 @@ export default function Parametros({
     setForm(vazio());
     setEditando(null);
     setAtivo(true);
+    setFormKey((k) => k + 1);
   };
 
   const editar = (x: Excecao) => {
@@ -178,7 +209,8 @@ export default function Parametros({
     setAtivo(x.ativo);
     setForm({
       tipo: x.tipo,
-      codigo: x.codigo,
+      codigo: x.tipo === 'GRUPO_FORN' ? x.codigo.split('/')[0] : x.codigo,
+      codigo2: x.tipo === 'GRUPO_FORN' ? x.codigo.split('/')[1] || '' : '',
       observacao: x.observacao || '',
       ...Object.fromEntries(CAMPOS_EXC.map((c) => [c.k, x[c.k] === null || x[c.k] === undefined ? '' : String(Number(x[c.k]))])),
     });
@@ -285,7 +317,7 @@ export default function Parametros({
               {parametros?.usar_excecoes
                 ? 'As exceções ativas entram no cálculo (chave ligada na aba Geral).'
                 : 'A chave "usar exceções" está desligada: as exceções ficam só cadastradas e podem ser simuladas, sem mudar o cálculo.'}{' '}
-              Campo vazio segue o próximo nível (produto → fornecedor → grupo → geral). O fornecedor do produto é o da
+              Campo vazio segue o próximo nível (produto → grupo + fornecedor → fornecedor → grupo → geral). O fornecedor do produto é o da
               última entrada; sem entrada, o da última requisição.
             </div>
 
@@ -300,16 +332,31 @@ export default function Parametros({
                     ))}
                   </select>
                 </label>
-                <label>
-                  <div className="text-xs font-medium">Código</div>
-                  <input
-                    className={entrada}
-                    value={form.codigo}
-                    placeholder={TIPOS.find((t) => t.v === form.tipo)?.ajuda}
-                    onChange={(e) => setForm((f) => ({ ...f, codigo: e.target.value }))}
+                <div>
+                  <div className="text-xs font-medium">
+                    {form.tipo === 'PRODUTO' ? 'Produto' : form.tipo === 'FORNECEDOR' ? 'Fornecedor' : 'Grupo'}
+                  </div>
+                  <CampoCodigo
+                    key={`c1-${form.tipo}-${editando ?? 'novo'}-${formKey}`}
+                    tipo={form.tipo === 'PRODUTO' ? 'PRODUTO' : form.tipo === 'FORNECEDOR' ? 'FORNECEDOR' : 'GRUPO'}
+                    valor={form.codigo}
+                    placeholder={TIPOS.find((t) => t.v === form.tipo)?.ajuda || ''}
+                    onChange={(c) => setForm((f) => ({ ...f, codigo: c }))}
                   />
-                </label>
-                <label className="col-span-2">
+                </div>
+                {form.tipo === 'GRUPO_FORN' && (
+                  <div>
+                    <div className="text-xs font-medium">Fornecedor</div>
+                    <CampoCodigo
+                      key={`c2-${editando ?? 'novo'}-${formKey}`}
+                      tipo="FORNECEDOR"
+                      valor={form.codigo2}
+                      placeholder="código ou nome do fornecedor"
+                      onChange={(c) => setForm((f) => ({ ...f, codigo2: c }))}
+                    />
+                  </div>
+                )}
+                <label className={form.tipo === 'GRUPO_FORN' ? '' : 'col-span-2'}>
                   <div className="text-xs font-medium">Observação</div>
                   <input
                     className={entrada}
@@ -335,16 +382,69 @@ export default function Parametros({
                   <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Ativa
                 </label>
               </div>
-              {form.tipo === 'FORNECEDOR' && prazoForn && (
+              {grupoForm && fornGrupo && (
+                <div className="mt-2 rounded border border-gray-200 p-2 text-xs dark:border-zinc-700">
+                  {fornGrupo === 'carregando' ? (
+                    <span className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Buscando os fornecedores do grupo…</span>
+                  ) : (
+                    <>
+                      <div className="mb-1 text-gray-600 dark:text-gray-300">
+                        Fornecedores atuais dos produtos do grupo ({inteiro(fornGrupo.fornecedores.length)}; {inteiro(fornGrupo.semFornecedor)} produtos sem
+                        entrada nem requisição).{' '}
+                        {form.tipo === 'GRUPO_FORN'
+                          ? 'Clique para escolher o fornecedor.'
+                          : 'Uma exceção de grupo vale para todos eles; para um só, use "Grupo + fornecedor".'}
+                      </div>
+                      <div className="max-h-40 overflow-auto">
+                        <table className="w-full">
+                          <thead className="sticky top-0 bg-white text-left text-gray-500 dark:bg-zinc-900">
+                            <tr>
+                              <th className="py-1">Fornecedor</th>
+                              <th className="text-right">Produtos</th>
+                              <th className="text-right">Mediana</th>
+                              <th className="text-right">80% até</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {fornGrupo.fornecedores.map((f) => (
+                              <tr
+                                key={f.credor}
+                                className={`cursor-pointer border-t hover:bg-blue-50 dark:border-zinc-700 dark:hover:bg-blue-950 ${form.codigo2 === f.credor && form.tipo === 'GRUPO_FORN' ? 'bg-blue-50 dark:bg-blue-950' : ''} ${f.grupo ? 'text-gray-500' : ''}`}
+                                onClick={() => setForm((x) => ({ ...x, tipo: 'GRUPO_FORN', codigo2: f.credor }))}
+                              >
+                                <td className="py-1">
+                                  <span className="font-mono">{f.credor}</span> {f.nome}
+                                  {f.grupo && (
+                                    <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">grupo · transferência</span>
+                                  )}
+                                </td>
+                                <td className="text-right">{inteiro(f.produtos)}</td>
+                                <td className="text-right">{f.mediana ?? '—'}</td>
+                                <td className="text-right">{f.p80 ?? '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+              {credorForm && prazoForn && (
                 <div className="mt-2 rounded bg-blue-50 p-2 text-xs text-blue-900 dark:bg-blue-950 dark:text-blue-100">
                   {prazoForn === 'carregando' ? (
                     <span className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Buscando o prazo real…</span>
                   ) : (
                     <>
-                      <b>{prazoForn.nome}</b> · prazo real nos últimos 12 meses: mediana <b>{prazoForn.mediana ?? '—'} dias</b>, 80% chegaram em
+                      {prazoForn.grupo && (
+                        <div className="mb-1 font-semibold text-amber-800 dark:text-amber-200">
+                          Empresa do próprio grupo (mesma raiz de CNPJ): é transferência, não compra. Não use como prazo de fornecedor.
+                        </div>
+                      )}
+                      <b>{prazoForn.nome}</b>{prazoForn.internacional ? ' (importado)' : ''} · prazo real nos últimos 12 meses: mediana <b>{prazoForn.mediana ?? '—'} dias</b>, 80% chegaram em
                       até <b>{prazoForn.p80 ?? '—'} dias</b> ({inteiro(prazoForn.comEntrada - prazoForn.mesmoDia)} itens medidos de{' '}
                       {inteiro(prazoForn.ordens)} ordens; {inteiro(prazoForn.mesmoDia)} com entrada no mesmo dia da ordem, fora da conta).
-                      {prazoForn.p80 ? (
+                      {prazoForn.p80 && !prazoForn.grupo ? (
                         <button
                           className="ml-2 underline"
                           onClick={() => setForm((f) => ({ ...f, prazo: String(prazoForn.p80) }))}
@@ -360,12 +460,16 @@ export default function Parametros({
                 {editando && <button className={secundario} onClick={novo}>Nova</button>}
                 <button
                   className={secundario}
-                  disabled={!!simulando || !form.codigo.trim()}
-                  onClick={() => simular(`${form.tipo.toLowerCase()} ${form.codigo.trim()} (sem gravar)`, { proposta: corpoForm() })}
+                  disabled={!!simulando || !form.codigo.trim() || (form.tipo === 'GRUPO_FORN' && !form.codigo2.trim())}
+                  onClick={() => simular(`${nomeTipo(form.tipo).toLowerCase()} ${corpoForm().codigo} (sem gravar)`, { proposta: corpoForm() })}
                 >
                   {simulando?.endsWith('(sem gravar)') ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Simular esta
                 </button>
-                <button className={primario} disabled={salvando || !form.codigo.trim()} onClick={gravarExcecao}>
+                <button
+                  className={primario}
+                  disabled={salvando || !form.codigo.trim() || (form.tipo === 'GRUPO_FORN' && !form.codigo2.trim())}
+                  onClick={gravarExcecao}
+                >
                   {salvando && <Loader2 className="h-4 w-4 animate-spin" />} {editando ? 'Gravar alteração' : 'Gravar exceção'}
                 </button>
               </div>
@@ -403,14 +507,14 @@ export default function Parametros({
                   )}
                   {lista.map((x) => (
                     <tr key={x.id} className={`border-t dark:border-zinc-700 ${editando === x.id ? 'bg-blue-50 dark:bg-blue-950' : ''}`}>
-                      <td className="p-2">{TIPOS.find((t) => t.v === x.tipo)?.nome}</td>
+                      <td className="p-2">{nomeTipo(x.tipo)}</td>
                       <td className="p-2 font-mono">{x.codigo}</td>
                       <td className="p-2" title={x.observacao || ''}>{x.nome || '—'}</td>
                       <td className="p-2">{valores(x)}</td>
                       <td className="p-2">{x.ativo ? 'Ativa' : <span className="text-gray-500">Inativa</span>}</td>
                       <td className="p-2 text-gray-500">{x.alterado_por} {x.alterado_em}</td>
                       <td className="whitespace-nowrap p-2 text-right">
-                        <button title="Simular" className="p-1 hover:text-blue-600" disabled={!!simulando} onClick={() => simular(`${x.tipo.toLowerCase()} ${x.codigo}`, { ids: [x.id] })}>
+                        <button title="Simular" className="p-1 hover:text-blue-600" disabled={!!simulando} onClick={() => simular(`${nomeTipo(x.tipo).toLowerCase()} ${x.codigo}`, { ids: [x.id] })}>
                           <Play className="h-4 w-4" />
                         </button>
                         <button title="Alterar" className="p-1 hover:text-blue-600" onClick={() => editar(x)}>
@@ -441,11 +545,13 @@ export default function Parametros({
               Dias da ordem de compra até a primeira entrada do mesmo fornecedor com o produto, nos 12 meses até a posição
               atual{ranking ? ` (${ranking.ate.split('-').reverse().join('/')})` : ''}. Entradas no mesmo dia da ordem (ordem
               lançada junto com a nota) ficam fora da conta. Hoje o cálculo usa {parametros?.prazo_nacional} dias para
-              nacional e {parametros?.prazo_internacional} para importado. É uma sugestão: nada muda sem cadastrar a exceção.
+              nacional e {parametros?.prazo_internacional} para importado; a coluna “× geral” compara com o prazo que o cálculo
+              usa para a maioria dos produtos do fornecedor. Empresas do próprio grupo (mesma raiz de CNPJ) são transferência e
+              aparecem marcadas. É uma sugestão: nada muda sem cadastrar a exceção.
             </div>
             {carregandoRanking && (
               <div className="flex items-center gap-2 text-gray-600">
-                <Loader2 className="h-4 w-4 animate-spin" /> Medindo os prazos… (cerca de 10 segundos)
+                <Loader2 className="h-4 w-4 animate-spin" /> Medindo os prazos… (cerca de 15 segundos)
               </div>
             )}
             {ranking && (
@@ -460,26 +566,38 @@ export default function Parametros({
                       <th className="p-2 text-right">Média</th>
                       <th className="p-2 text-right">Mediana</th>
                       <th className="p-2 text-right">80% até</th>
+                      <th className="p-2 text-right">Geral</th>
                       <th className="p-2 text-right">× geral</th>
                       <th className="p-2" />
                     </tr>
                   </thead>
                   <tbody>
                     {ranking.fornecedores.map((p) => {
-                      const dif = p.mediana === null ? null : p.mediana - Number(parametros?.prazo_nacional || 0);
+                      const prazoGeral = Number((p.internacional ? parametros?.prazo_internacional : parametros?.prazo_nacional) || 0);
+                      const dif = p.mediana === null || p.grupo ? null : p.mediana - prazoGeral;
                       return (
-                        <tr key={p.credor} className="border-t dark:border-zinc-700">
-                          <td className="p-2"><span className="font-mono">{p.credor}</span> {p.nome}</td>
+                        <tr key={p.credor} className={`border-t dark:border-zinc-700 ${p.grupo ? 'bg-gray-50 text-gray-500 dark:bg-zinc-800/50' : ''}`}>
+                          <td className="p-2">
+                            <span className="font-mono">{p.credor}</span> {p.nome}
+                            {p.internacional && <span className="ml-1 rounded bg-purple-100 px-1 text-[10px] text-purple-800 dark:bg-purple-950 dark:text-purple-200">importado</span>}
+                            {p.grupo && (
+                              <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-200" title="Mesma raiz de CNPJ de uma empresa do sistema">
+                                grupo · transferência
+                              </span>
+                            )}
+                          </td>
                           <td className="p-2 text-right">{inteiro(p.ordens)}</td>
                           <td className="p-2 text-right">{inteiro(p.comEntrada - p.mesmoDia)}</td>
                           <td className="p-2 text-right">{inteiro(p.mesmoDia)}</td>
                           <td className="p-2 text-right">{p.media ?? '—'}</td>
                           <td className="p-2 text-right font-semibold">{p.mediana ?? '—'}</td>
                           <td className="p-2 text-right">{p.p80 ?? '—'}</td>
+                          <td className="p-2 text-right text-gray-500">{prazoGeral}</td>
                           <td className={`p-2 text-right ${dif === null ? '' : dif < 0 ? 'text-green-700' : dif > 0 ? 'text-red-700' : ''}`}>
                             {dif === null ? '—' : `${dif > 0 ? '+' : ''}${dif} d`}
                           </td>
                           <td className="p-2 text-right">
+                            {!p.grupo && (
                             <button
                               className="underline hover:text-blue-600"
                               onClick={() => {
@@ -490,6 +608,7 @@ export default function Parametros({
                             >
                               criar exceção
                             </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -503,6 +622,84 @@ export default function Parametros({
         {ConfirmacaoSalvarModal}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Campo de código com busca por nome (produto, fornecedor ou grupo). Digitar o código direto também vale. */
+function CampoCodigo({ tipo, valor, placeholder, onChange }: { tipo: 'PRODUTO' | 'FORNECEDOR' | 'GRUPO'; valor: string; placeholder: string; onChange: (c: string) => void }) {
+  const [texto, setTexto] = useState(valor);
+  const [itens, setItens] = useState<{ codigo: string; nome: string; extra: string | null }[]>([]);
+  const [aberta, setAberta] = useState(false);
+  const [escolhido, setEscolhido] = useState<string | null>(null);
+  useEffect(() => {
+    setTexto((t) => (valor === '' && !/^\d+$/.test(t.trim()) ? t : valor));
+  }, [valor]);
+  useEffect(() => {
+    const t = texto.trim();
+    if (t.length < 2 || t === valor) {
+      setItens([]);
+      return;
+    }
+    const h = setTimeout(() => {
+      api<{ itens: typeof itens }>(`/api/compras/reposicao/excecao-apoio?buscar=${tipo}&q=${encodeURIComponent(t)}`)
+        .then((r) => {
+          setItens(r.itens);
+          setAberta(true);
+        })
+        .catch(() => setItens([]));
+    }, 300);
+    return () => clearTimeout(h);
+  }, [texto, tipo, valor]);
+  // nome do código já preenchido (edição ou clique na lista)
+  useEffect(() => {
+    if (!valor) {
+      setEscolhido(null);
+      return;
+    }
+    let vivo = true;
+    api<{ itens: typeof itens }>(`/api/compras/reposicao/excecao-apoio?buscar=${tipo}&q=${encodeURIComponent(valor)}`)
+      .then((r) => vivo && setEscolhido(r.itens.find((i) => i.codigo === valor)?.nome ?? null))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [valor, tipo]);
+  return (
+    <div className="relative">
+      <input
+        className={entrada}
+        value={texto}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setTexto(e.target.value);
+          if (/^\d{1,20}$/.test(e.target.value.trim())) onChange(e.target.value.trim());
+          else onChange('');
+        }}
+        onFocus={() => itens.length && setAberta(true)}
+        onBlur={() => setTimeout(() => setAberta(false), 150)}
+      />
+      {escolhido && <div className="truncate text-[11px] text-gray-500" title={escolhido}>{escolhido}</div>}
+      {aberta && itens.length > 0 && (
+        <div className="absolute z-50 mt-1 max-h-60 w-[28rem] max-w-[80vw] overflow-auto rounded border border-gray-200 bg-white shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+          {itens.map((i) => (
+            <button
+              key={i.codigo}
+              type="button"
+              className="block w-full px-2 py-1 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-950"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange(i.codigo);
+                setTexto(i.codigo);
+                setAberta(false);
+              }}
+            >
+              <span className="font-mono">{i.codigo}</span> {i.nome}
+              {i.extra ? <span className="text-gray-500"> · {i.extra}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

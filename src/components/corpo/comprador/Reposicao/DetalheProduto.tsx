@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import {
   api, data, dataHora, impedimento, inteiro, moeda, primario, rotuloMes, secundario, SeloSituacao, type Linha,
 } from './comum';
+import { nomeOrigemParametro } from './Parametros';
 
 type Detalhe = {
   produto: Linha & {
@@ -97,8 +98,7 @@ export default function DetalheProduto({
   // param_origem: só vem quando alguma exceção atingiu o produto (migration 151); senão tudo é do geral
   const po: Record<string, { v: number; o: string }> | null = (p as any)?.param_origem || null;
   const par: Record<string, any> = po ? { ...geral, ...Object.fromEntries(Object.entries(po).map(([k, x]) => [k, x.v])) } : geral;
-  const nomeOrigem = (o: string) =>
-    o === 'GERAL' ? 'geral' : o.replace(/^PRODUTO /, 'produto ').replace(/^FORNECEDOR /, 'fornecedor ').replace(/^GRUPO /, 'grupo ');
+  const nomeOrigem = nomeOrigemParametro;
 
   return (
     <Dialog open={!!codprod} onOpenChange={(o) => !o && onFechar()}>

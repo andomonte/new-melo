@@ -147,8 +147,8 @@ async function calcularLinhas(
     ]);
   }
 
-  // fornecedor do produto: só quando há exceção por fornecedor
-  const fornecedores = cx && cx.fornecedor.size
+  // fornecedor do produto: só quando há exceção por fornecedor ou por grupo + fornecedor
+  const fornecedores = cx && (cx.fornecedor.size || cx.grupoForn.size)
     ? await fornecedorDosProdutos(pool, produtos.rows.map((p) => String(p.codprod).trim()))
     : new Map<string, string>();
 

@@ -5,7 +5,7 @@
  */
 import type { Pool } from 'pg';
 import { calcularProdutosSemGravar, lerInstante } from './posicao';
-import { ErroExcecao, fornecedorDosProdutos, montarConjunto, type Excecao } from './excecoes';
+import { ErroExcecao, fornecedorDosProdutos, montarConjunto, partesGrupoForn, type Excecao } from './excecoes';
 
 const LIMITE_PRODUTOS = 25000;
 
@@ -55,6 +55,17 @@ async function produtosAtingidos(pool: Pool, lista: Excecao[]): Promise<string[]
       [grupos],
     );
     r.rows.forEach((x) => cods.add(x.c));
+  }
+  // grupo + fornecedor: produtos do grupo cujo fornecedor atual é o credor
+  const gf = lista.filter((e) => e.tipo === 'GRUPO_FORN').map((e) => partesGrupoForn(e.codigo));
+  if (gf.length) {
+    const r = await pool.query(
+      `SELECT trim(codprod) c, trim(codgpp) g FROM db_manaus.dbprod WHERE trim(codgpp) = ANY($1)`,
+      [[...new Set(gf.map((x) => x.codgpp))]],
+    );
+    const atual = await fornecedorDosProdutos(pool, r.rows.map((x) => x.c));
+    const alvo = new Set(gf.map((x) => `${x.codgpp}/${x.credor}`));
+    r.rows.forEach((x) => alvo.has(`${x.g}/${atual.get(x.c) || ''}`) && cods.add(x.c));
   }
   const forn = lista.filter((e) => e.tipo === 'FORNECEDOR').map((e) => e.codigo);
   if (forn.length) {

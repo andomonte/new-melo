@@ -1,9 +1,10 @@
 /**
  * Exceções de parâmetros da Reposição de Estoque (migration 151).
  *
- * O parâmetro geral é a base. Cada exceção (PRODUTO, FORNECEDOR, GRUPO) preenche só os campos que mudam.
- * Para cada produto e cada campo, vale o primeiro preenchido nesta ordem:
- *   produto → fornecedor do produto → grupo do produto → geral.
+ * O parâmetro geral é a base. Cada exceção (PRODUTO, GRUPO_FORN, FORNECEDOR, GRUPO) preenche só os campos
+ * que mudam. Para cada produto e cada campo, vale o primeiro preenchido nesta ordem:
+ *   produto → grupo + fornecedor do produto → fornecedor do produto → grupo do produto → geral.
+ * GRUPO_FORN (migration 153): codigo = 'codgpp/cod_credor'.
  * Fornecedor do produto = o da última entrada (dbent não cancelada); sem entrada, o da última requisição
  * não cancelada/reprovada (mesma regra do fornecedor sugerido da tela).
  *
@@ -15,8 +16,14 @@ import * as m from './motor';
 
 type Q = Pool | PoolClient;
 
-export type TipoExcecao = 'PRODUTO' | 'FORNECEDOR' | 'GRUPO';
-export const TIPOS_EXCECAO: TipoExcecao[] = ['PRODUTO', 'FORNECEDOR', 'GRUPO'];
+export type TipoExcecao = 'PRODUTO' | 'GRUPO_FORN' | 'FORNECEDOR' | 'GRUPO';
+export const TIPOS_EXCECAO: TipoExcecao[] = ['PRODUTO', 'GRUPO_FORN', 'FORNECEDOR', 'GRUPO'];
+
+/** 'codgpp/cod_credor' → partes (GRUPO_FORN). */
+export function partesGrupoForn(codigo: string): { codgpp: string; credor: string } {
+  const [g, c] = String(codigo || '').split('/');
+  return { codgpp: (g || '').trim(), credor: (c || '').trim() };
+}
 export const CAMPOS_EXCECAO = ['prazo', 'pct_sobra', 'pct_falta', 'valor_minimo', 'dias_iminente', 'dias_breve'] as const;
 export type CampoExcecao = (typeof CAMPOS_EXCECAO)[number];
 
@@ -38,6 +45,7 @@ export type ConjuntoExcecoes = {
   produto: Map<string, Excecao>;
   fornecedor: Map<string, Excecao>;
   grupo: Map<string, Excecao>;
+  grupoForn: Map<string, Excecao>; // chave 'codgpp/cod_credor'
   total: number;
 };
 
@@ -50,7 +58,7 @@ export function normalizarExcecao(x: any): Excecao {
   return {
     id: x.id ? Number(x.id) : undefined,
     tipo: String(x.tipo).toUpperCase() as TipoExcecao,
-    codigo: String(x.codigo ?? '').trim(),
+    codigo: String(x.codigo ?? '').trim().replace(/\s*\/\s*/, '/'),
     prazo: num(x.prazo),
     pct_sobra: num(x.pct_sobra),
     pct_falta: num(x.pct_falta),
@@ -72,10 +80,11 @@ export async function carregarExcecoes(q: Q, filial: string, soAtivas = true): P
 }
 
 export function montarConjunto(lista: Excecao[]): ConjuntoExcecoes {
-  const cx: ConjuntoExcecoes = { produto: new Map(), fornecedor: new Map(), grupo: new Map(), total: 0 };
+  const cx: ConjuntoExcecoes = { produto: new Map(), fornecedor: new Map(), grupo: new Map(), grupoForn: new Map(), total: 0 };
   for (const e of lista) {
     if (!e.ativo || !e.codigo) continue;
-    const alvo = e.tipo === 'PRODUTO' ? cx.produto : e.tipo === 'FORNECEDOR' ? cx.fornecedor : cx.grupo;
+    const alvo =
+      e.tipo === 'PRODUTO' ? cx.produto : e.tipo === 'FORNECEDOR' ? cx.fornecedor : e.tipo === 'GRUPO_FORN' ? cx.grupoForn : cx.grupo;
     alvo.set(e.codigo.trim(), e);
     cx.total++;
   }
@@ -123,6 +132,10 @@ export function resolver(base: m.Parametros, cx: ConjuntoExcecoes | null, ctx: C
   if (!cx || !cx.total) return { par: base, origem: null };
   const camadas: [string, Excecao | undefined][] = [
     [`PRODUTO ${ctx.codprod}`, cx.produto.get(ctx.codprod)],
+    [
+      `GRUPO_FORN ${String(ctx.codgpp ?? '').trim()}/${ctx.fornecedor ?? ''}`,
+      ctx.codgpp && ctx.fornecedor ? cx.grupoForn.get(`${String(ctx.codgpp).trim()}/${ctx.fornecedor}`) : undefined,
+    ],
     [`FORNECEDOR ${ctx.fornecedor ?? ''}`, ctx.fornecedor ? cx.fornecedor.get(ctx.fornecedor) : undefined],
     [`GRUPO ${ctx.codgpp ?? ''}`, ctx.codgpp ? cx.grupo.get(String(ctx.codgpp).trim()) : undefined],
   ];
@@ -173,6 +186,8 @@ export type PrazoReal = {
   media: number | null;
   mediana: number | null;
   p80: number | null; // 80% das entregas chegaram em até N dias
+  internacional: boolean; // a maioria dos itens é de produto importado na posição: compara com o prazo importado
+  grupo: boolean; // mesma raiz de CNPJ de uma empresa do sistema (dadosempresa): transferência, não compra
 };
 
 /**
@@ -183,15 +198,16 @@ export type PrazoReal = {
 export async function prazoReal(q: Q, opcoes: { credor?: string | null; ate: string; limite?: number }): Promise<PrazoReal[]> {
   const r = await q.query(
     `WITH it AS (
-       SELECT o.orc_id, o.orc_data::date d0, trim(r.req_cod_credor) credor, it.itr_codprod codprod
+       SELECT o.orc_id, o.orc_data::date d0, trim(r.req_cod_credor) credor, it.itr_codprod codprod, rp.internacional importado
          FROM db_manaus.cmp_ordem_compra o
          JOIN db_manaus.cmp_requisicao r ON r.req_id = o.orc_req_id AND r.req_versao = o.orc_req_versao
          JOIN db_manaus.cmp_it_requisicao it ON it.itr_req_id = o.orc_req_id AND it.itr_req_versao = o.orc_req_versao
+         LEFT JOIN db_manaus.cmp_reposicao_posicao rp ON rp.filial = 'MANAUS' AND rp.codprod = it.itr_codprod
         WHERE COALESCE(o.orc_status, '') <> 'C' AND o.orc_data >= $2::date - 365 AND o.orc_data < $2::date + 1
           AND NULLIF(trim(r.req_cod_credor), '') IS NOT NULL
           AND ($1::text IS NULL OR trim(r.req_cod_credor) = $1)
      ), x AS (
-       SELECT it.credor, it.orc_id,
+       SELECT it.credor, it.orc_id, it.importado,
               (SELECT min(e.dtent::date) FROM db_manaus.dbitent i JOIN db_manaus.dbent e ON e.codent = i.codent
                 WHERE i.codprod = it.codprod AND trim(e.cod_credor) = it.credor AND COALESCE(e.status, '') <> 'C'
                   AND e.dtent::date >= it.d0 AND e.dtent::date <= it.d0 + 365) - it.d0 dias
@@ -201,14 +217,16 @@ export async function prazoReal(q: Q, opcoes: { credor?: string | null; ate: str
             count(x.dias)::int com_entrada, count(*) FILTER (WHERE x.dias = 0)::int mesmo_dia,
             round(avg(x.dias) FILTER (WHERE x.dias > 0))::int media,
             (percentile_cont(0.5) WITHIN GROUP (ORDER BY x.dias) FILTER (WHERE x.dias > 0))::int mediana,
-            (percentile_cont(0.8) WITHIN GROUP (ORDER BY x.dias) FILTER (WHERE x.dias > 0))::int p80
+            (percentile_cont(0.8) WITHIN GROUP (ORDER BY x.dias) FILTER (WHERE x.dias > 0))::int p80,
+            count(*) FILTER (WHERE x.importado) * 2 > count(*) internacional,
+            bool_or(left(regexp_replace(COALESCE(c.cpf_cgc, ''), '\\D', '', 'g'), 8) IN (SELECT left(regexp_replace(d.cgc, '\\D', '', 'g'), 8) FROM db_manaus.dadosempresa d WHERE COALESCE(d.cgc, '') <> '')) grupo
        FROM x LEFT JOIN db_manaus.dbcredor c ON c.cod_credor = x.credor
       GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT $3`,
     [opcoes.credor ? String(opcoes.credor).trim() : null, opcoes.ate, Math.min(Math.max(opcoes.limite ?? 50, 1), 500)],
   );
   return r.rows.map((x) => ({
     credor: x.credor, nome: x.nome, itens: x.itens, ordens: x.ordens, comEntrada: x.com_entrada, mesmoDia: x.mesmo_dia,
-    media: x.media, mediana: x.mediana, p80: x.p80,
+    media: x.media, mediana: x.mediana, p80: x.p80, internacional: x.internacional === true, grupo: x.grupo === true,
   }));
 }
 
@@ -225,11 +243,14 @@ export async function listarExcecoes(q: Q, filial: string): Promise<ExcecaoComNo
             CASE x.tipo
               WHEN 'PRODUTO' THEN (SELECT trim(p.ref) || ' · ' || trim(p.descr) FROM db_manaus.dbprod p WHERE p.codprod = x.codigo)
               WHEN 'FORNECEDOR' THEN (SELECT trim(c.nome) FROM db_manaus.dbcredor c WHERE c.cod_credor = x.codigo)
+              WHEN 'GRUPO_FORN' THEN
+                (SELECT trim(g.descr) FROM db_manaus.dbgpprod g WHERE trim(g.codgpp) = split_part(x.codigo, '/', 1)) || ' · ' ||
+                (SELECT trim(c.nome) FROM db_manaus.dbcredor c WHERE c.cod_credor = split_part(x.codigo, '/', 2))
               ELSE (SELECT trim(g.descr) FROM db_manaus.dbgpprod g WHERE g.codgpp = x.codigo)
             END nome
        FROM db_manaus.cmp_reposicao_parametro_excecao x
       WHERE x.filial = $1
-      ORDER BY CASE x.tipo WHEN 'PRODUTO' THEN 1 WHEN 'FORNECEDOR' THEN 2 ELSE 3 END, x.codigo`,
+      ORDER BY CASE x.tipo WHEN 'PRODUTO' THEN 1 WHEN 'GRUPO_FORN' THEN 2 WHEN 'FORNECEDOR' THEN 3 ELSE 4 END, x.codigo`,
     [filial.toUpperCase()],
   );
   return r.rows.map((x) => ({ ...normalizarExcecao(x), nome: x.nome, alterado_por: x.quem, alterado_em: x.quando }));
@@ -247,17 +268,24 @@ const LIMITES: Record<CampoExcecao, [number, number]> = {
 /** Confere uma exceção vinda da tela (tipo, código existente, ao menos um campo, faixas). */
 export async function validarExcecao(q: Q, b: any): Promise<Excecao> {
   const e = normalizarExcecao(b);
-  if (!TIPOS_EXCECAO.includes(e.tipo)) throw new ErroExcecao('Tipo inválido: use produto, fornecedor ou grupo.');
+  if (!TIPOS_EXCECAO.includes(e.tipo)) throw new ErroExcecao('Tipo inválido: use produto, grupo + fornecedor, fornecedor ou grupo.');
   if (!e.codigo) throw new ErroExcecao('Informe o código.');
-  const existe = await q.query(
-    e.tipo === 'PRODUTO'
-      ? `SELECT 1 FROM db_manaus.dbprod WHERE codprod = $1`
-      : e.tipo === 'FORNECEDOR'
-        ? `SELECT 1 FROM db_manaus.dbcredor WHERE cod_credor = $1`
-        : `SELECT 1 FROM db_manaus.dbgpprod WHERE codgpp = $1`,
-    [e.codigo],
-  );
-  if (!existe.rows.length) throw new ErroExcecao(`${e.tipo === 'PRODUTO' ? 'Produto' : e.tipo === 'FORNECEDOR' ? 'Fornecedor' : 'Grupo'} ${e.codigo} não encontrado.`);
+  const confere = async (sql: string, cod: string, nome: string) => {
+    if (!cod || !(await q.query(sql, [cod])).rows.length) throw new ErroExcecao(`${nome} ${cod || '(vazio)'} não encontrado.`);
+  };
+  const SQL_PROD = `SELECT 1 FROM db_manaus.dbprod WHERE codprod = $1`;
+  const SQL_FORN = `SELECT 1 FROM db_manaus.dbcredor WHERE cod_credor = $1`;
+  const SQL_GRUPO = `SELECT 1 FROM db_manaus.dbgpprod WHERE trim(codgpp) = $1`;
+  if (e.tipo === 'PRODUTO') await confere(SQL_PROD, e.codigo, 'Produto');
+  else if (e.tipo === 'FORNECEDOR') await confere(SQL_FORN, e.codigo, 'Fornecedor');
+  else if (e.tipo === 'GRUPO') await confere(SQL_GRUPO, e.codigo, 'Grupo');
+  else {
+    const { codgpp, credor } = partesGrupoForn(e.codigo);
+    if (!codgpp || !credor) throw new ErroExcecao('Informe o grupo e o fornecedor.');
+    await confere(SQL_GRUPO, codgpp, 'Grupo');
+    await confere(SQL_FORN, credor, 'Fornecedor');
+    e.codigo = `${codgpp}/${credor}`;
+  }
   let algum = false;
   for (const c of CAMPOS_EXCECAO) {
     const v = e[c];
@@ -298,7 +326,9 @@ export async function salvarExcecao(q: Q, filial: string, login: string, b: any)
     );
     return Number(r.rows[0].id);
   } catch (x: any) {
-    if (x?.code === '23505') throw new ErroExcecao(`Já existe exceção para ${e.tipo.toLowerCase()} ${e.codigo}. Edite a existente.`);
+    if (x?.code === '23505') {
+      throw new ErroExcecao(`Já existe exceção para ${e.tipo === 'GRUPO_FORN' ? 'grupo + fornecedor' : e.tipo.toLowerCase()} ${e.codigo}. Edite a existente.`);
+    }
     throw x;
   }
 }
@@ -306,4 +336,72 @@ export async function salvarExcecao(q: Q, filial: string, login: string, b: any)
 export async function excluirExcecao(q: Q, filial: string, id: number) {
   const r = await q.query(`DELETE FROM db_manaus.cmp_reposicao_parametro_excecao WHERE id = $1 AND filial = $2`, [id, filial.toUpperCase()]);
   if (!r.rowCount) throw new ErroExcecao('Exceção não encontrada.');
+}
+
+// ───────────────────────────────────────────── apoio ao formulário
+
+export type ItemBusca = { codigo: string; nome: string; extra: string | null };
+
+/** Busca por código ou nome para o formulário de exceção (até 20). */
+export async function buscarCodigo(q: Q, tipo: string, texto: string): Promise<ItemBusca[]> {
+  const t = String(texto || '').trim();
+  if (t.length < 2) return [];
+  const like = `%${t.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const sql =
+    tipo === 'PRODUTO'
+      ? `SELECT trim(p.codprod) codigo, trim(p.descr) nome, NULLIF(concat_ws(' · ', trim(p.ref), trim(ma.descr)), '') extra
+           FROM db_manaus.dbprod p LEFT JOIN db_manaus.dbmarcas ma ON ma.codmarca = p.codmarca
+          WHERE trim(p.codprod) = $1 OR p.ref ILIKE $2 OR p.descr ILIKE $2
+          ORDER BY (trim(p.codprod) = $1) DESC, p.descr LIMIT 20`
+      : tipo === 'FORNECEDOR'
+        ? `SELECT trim(c.cod_credor) codigo, trim(c.nome) nome, NULLIF(trim(c.nome_fant), '') extra
+             FROM db_manaus.dbcredor c
+            WHERE trim(c.cod_credor) = $1 OR c.nome ILIKE $2 OR c.nome_fant ILIKE $2
+            ORDER BY (trim(c.cod_credor) = $1) DESC, c.nome LIMIT 20`
+        : `SELECT trim(g.codgpp) codigo, trim(g.descr) nome, NULL extra
+             FROM db_manaus.dbgpprod g
+            WHERE trim(g.codgpp) = $1 OR g.descr ILIKE $2
+            ORDER BY (trim(g.codgpp) = $1) DESC, g.descr LIMIT 20`;
+  return (await q.query(sql, [t, like])).rows;
+}
+
+export type FornecedorDoGrupo = { credor: string; nome: string | null; produtos: number; grupo: boolean; mediana: number | null; p80: number | null };
+
+/**
+ * Fornecedores atuais dos produtos do grupo (mesma regra da cascata: última entrada, senão última requisição),
+ * com quantos produtos e o prazo real dos 15 maiores.
+ */
+export async function fornecedoresDoGrupo(q: Q, codgpp: string, ate: string): Promise<{ semFornecedor: number; fornecedores: FornecedorDoGrupo[] }> {
+  const prods = await q.query(`SELECT trim(codprod) c FROM db_manaus.dbprod WHERE trim(codgpp) = $1`, [String(codgpp).trim()]);
+  const cods = prods.rows.map((x) => x.c as string);
+  if (!cods.length) return { semFornecedor: 0, fornecedores: [] };
+  const atual = await fornecedorDosProdutos(q, cods);
+  const conta = new Map<string, number>();
+  for (const c of cods) {
+    const f = atual.get(c);
+    if (f) conta.set(f, (conta.get(f) || 0) + 1);
+  }
+  const credores = [...conta.keys()];
+  const info = credores.length
+    ? await q.query(
+        `SELECT trim(c.cod_credor) credor, trim(c.nome) nome,
+                left(regexp_replace(COALESCE(c.cpf_cgc, ''), '\\D', '', 'g'), 8) IN
+                  (SELECT left(regexp_replace(d.cgc, '\\D', '', 'g'), 8) FROM db_manaus.dadosempresa d WHERE COALESCE(d.cgc, '') <> '') grupo
+           FROM db_manaus.dbcredor c WHERE trim(c.cod_credor) = ANY($1)`,
+        [credores],
+      )
+    : { rows: [] as any[] };
+  const porCredor = new Map(info.rows.map((x: any) => [x.credor, x]));
+  const lista: FornecedorDoGrupo[] = credores
+    .map((credor) => ({
+      credor, nome: porCredor.get(credor)?.nome ?? null, produtos: conta.get(credor) || 0,
+      grupo: porCredor.get(credor)?.grupo === true, mediana: null as number | null, p80: null as number | null,
+    }))
+    .sort((a, b) => b.produtos - a.produtos);
+  for (const f of lista.slice(0, 15)) {
+    if (f.grupo) continue;
+    const [p] = await prazoReal(q, { credor: f.credor, ate, limite: 1 });
+    if (p) Object.assign(f, { mediana: p.mediana, p80: p.p80 });
+  }
+  return { semFornecedor: cods.length - [...conta.values()].reduce((a, b) => a + b, 0), fornecedores: lista };
 }

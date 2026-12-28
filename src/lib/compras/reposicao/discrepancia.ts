@@ -13,7 +13,7 @@
  *    (cmp_reposicao_foto), sem ordem no período e sem requisição em andamento no período (requisição
  *    cancelada ou reprovada não conta como compra).
  *
- * Limites (cmp_reposicao_parametro): pct_discrepancia (padrão 20%) e valor_discrepancia (R$ 400).
+ * Limites (cmp_reposicao_parametro): pct_discrepancia (padrão 10%) e valor_discrepancia (R$ 400).
  *  - a mais: sugestão 0 ou quantidade acima de sugestão × (1 + pct), e excesso × custo > valor;
  *  - a menos: quantidade abaixo de sugestão × (1 − pct), e falta × custo > valor;
  *  - não comprou: sugestão × custo > valor.
@@ -137,7 +137,7 @@ async function limites(q: Q, filial: string) {
     `SELECT pct_discrepancia, valor_discrepancia FROM db_manaus.cmp_reposicao_parametro WHERE filial = $1`,
     [filial],
   );
-  return { pct: Number(r.rows[0]?.pct_discrepancia ?? 20), valor: Number(r.rows[0]?.valor_discrepancia ?? 400) };
+  return { pct: Number(r.rows[0]?.pct_discrepancia ?? 10), valor: Number(r.rows[0]?.valor_discrepancia ?? 400) };
 }
 
 /** Classifica um item de requisição com sugestão. */
