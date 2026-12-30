@@ -1019,6 +1019,10 @@ export default async function handler(
           ),
           // Texto do campo FATURA / DUPLICATA (parcelas reais por forma de pgto).
           dupTexto: dupTextoFatura,
+          // Totais oficiais do XML (ICMSTot): ST e total da nota, como o Delphi imprime.
+          baseicms_subst: Number((dadosNormalizados as any)?.totalBaseST ?? 0),
+          valor_icms_st: Number((dadosNormalizados as any)?.totalST ?? 0),
+          vNF: Number((dadosNormalizados as any)?.totalNF ?? 0) || undefined,
         };
 
         console.log('� Impostos calculados:', impostosCalculados);

@@ -25,7 +25,8 @@ export function calcularDV(chave: string): number {
 export function montarGrupoICMS(icms: any, vProdStr: string): Record<string, any> {
   const orig = String(icms?.origem ?? '0');
   const cst = String(icms?.cstICMS ?? '00').padStart(2, '0').slice(-2);
-  const modBC = String(icms?.modBC ?? '3');
+  // modBC 0 como o Delphi (todas as notas autorizadas dele, inclusive CST 00).
+  const modBC = String(icms?.modBC ?? '0');
   const vBC = (icms?.baseICMS != null ? Number(icms.baseICMS) : Number(vProdStr)).toFixed(2);
   const pICMS = Number(icms?.pICMS ?? 0).toFixed(2);
   const vICMS = Number(icms?.vICMS ?? 0).toFixed(2);
@@ -34,13 +35,15 @@ export function montarGrupoICMS(icms: any, vProdStr: string): Record<string, any
   const vBCST = Number(icms?.vBCST ?? 0).toFixed(2);
   const pICMSST = Number(icms?.pICMSST ?? 0).toFixed(2);
   const vICMSST = Number(icms?.vICMSST ?? 0).toFixed(2);
+  // pMVAST (opcional no schema, entre modBCST e vBCST): o Delphi sempre manda quando há MVA.
+  const mvaST = Number(icms?.pMVAST ?? 0) > 0 ? { pMVAST: Number(icms.pMVAST).toFixed(2) } : {};
 
   switch (cst) {
     case '00':
       return { ICMS00: { orig, CST: cst, modBC, vBC, pICMS, vICMS } };
 
     case '10':
-      return { ICMS10: { orig, CST: cst, modBC, vBC, pICMS, vICMS, modBCST, vBCST, pICMSST, vICMSST } };
+      return { ICMS10: { orig, CST: cst, modBC, vBC, pICMS, vICMS, modBCST, ...mvaST, vBCST, pICMSST, vICMSST } };
 
     case '20':
       return { ICMS20: { orig, CST: cst, modBC, pRedBC: Number(icms?.pRedBC ?? 0).toFixed(2), vBC, pICMS, vICMS } };
@@ -48,7 +51,7 @@ export function montarGrupoICMS(icms: any, vProdStr: string): Record<string, any
     case '30': {
       // Isenta/não tributada com cobrança de ST. ICMS desonerado só quando vier no item
       // (devolução de compra em modo espelho), deduzido do total como no ICMS40.
-      const grupo: Record<string, any> = { orig, CST: cst, modBCST, vBCST, pICMSST, vICMSST };
+      const grupo: Record<string, any> = { orig, CST: cst, modBCST, ...mvaST, vBCST, pICMSST, vICMSST };
       if (Number(icms?.vICMSDeson ?? 0) > 0) {
         grupo.vICMSDeson = Number(icms.vICMSDeson).toFixed(2);
         grupo.motDesICMS = String(icms?.motDesICMS || '7');
@@ -93,11 +96,11 @@ export function montarGrupoICMS(icms: any, vProdStr: string): Record<string, any
     }
 
     case '70':
-      return { ICMS70: { orig, CST: cst, modBC, pRedBC: Number(icms?.pRedBC ?? 0).toFixed(2), vBC, pICMS, vICMS, modBCST, vBCST, pICMSST, vICMSST } };
+      return { ICMS70: { orig, CST: cst, modBC, pRedBC: Number(icms?.pRedBC ?? 0).toFixed(2), vBC, pICMS, vICMS, modBCST, ...mvaST, vBCST, pICMSST, vICMSST } };
 
     default:
       // Catch-all schema-válido: <ICMS90> exige CST 90; o bloco de ST começa por modBCST.
-      return { ICMS90: { orig, CST: '90', modBC, vBC, pICMS, vICMS, modBCST, vBCST, pICMSST, vICMSST } };
+      return { ICMS90: { orig, CST: '90', modBC, vBC, pICMS, vICMS, modBCST, ...mvaST, vBCST, pICMSST, vICMSST } };
   }
 }
 
@@ -261,7 +264,7 @@ export function gerarXMLNFe(dados: any): string {
   // dos vBC/vICMS que cada item escreve no XML. Itens com CST sem base (40/41/50/60)
   // não emitem vBC → não podem entrar no total. Somar o que o item realmente grava
   // elimina tanto esse caso quanto divergências de arredondamento (round(Σ) ≠ Σ(round)).
-  const totItens = produtos.reduce((acc: { vbc: number; vicms: number }, item: any) => {
+  const totItens = produtos.reduce((acc: { vbc: number; vicms: number; vbcst: number; vst: number }, item: any) => {
     const preco = Number(item.preco ?? 0);
     const qtde = Number(item.qtde ?? 1);
     const vProd = Math.round(preco * qtde * 100) / 100;
@@ -269,10 +272,15 @@ export function gerarXMLNFe(dados: any): string {
     const sub: any = Object.values(grupo)[0] || {};
     acc.vbc += sub.vBC != null ? Number(sub.vBC) : 0;
     acc.vicms += sub.vICMS != null ? Number(sub.vICMS) : 0;
+    // Mesmo princípio para a ST: o total é a soma do que os itens escrevem.
+    acc.vbcst += sub.vBCST != null ? Number(sub.vBCST) : 0;
+    acc.vst += sub.vICMSST != null ? Number(sub.vICMSST) : 0;
     return acc;
-  }, { vbc: 0, vicms: 0 });
+  }, { vbc: 0, vicms: 0, vbcst: 0, vst: 0 });
   const totalVbcXml = totItens.vbc.toFixed(2);
   const totalVicmsXml = totItens.vicms.toFixed(2);
+  const totalVbcstXml = totItens.vbcst.toFixed(2);
+  const totalVstXml = totItens.vst.toFixed(2);
 
   const cUF = '13';
   // dhEmi = INSTANTE REAL da emissão (com hora), igual à NFC-e. Antes usava `data`
@@ -531,8 +539,8 @@ export function gerarXMLNFe(dados: any): string {
             vICMS: totalVicmsXml,
             vICMSDeson: Number(dados?.totalICMSDeson ?? 0).toFixed(2),
             vFCP: '0.00', // Somar FCP se houver
-            vBCST: '0.00',
-            vST: '0.00',
+            vBCST: totalVbcstXml,
+            vST: totalVstXml,
             vFCPST: '0.00',
             vFCPSTRet: '0.00',
             vProd: Number(totalProdutos).toFixed(2),

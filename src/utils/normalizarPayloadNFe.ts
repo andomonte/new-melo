@@ -152,6 +152,32 @@ export async function normalizarPayloadNFe(payload: any) {
     // (dbprodfat/preview.totalicmsdesconto). Vai no grupo ICMS40 e é deduzido do vNF,
     // como o Delphi (vProd cheio − vICMSDeson = total da nota).
     const vDesonVenda = Math.round(Number(item.totalicmsdesconto ?? 0) * 100) / 100;
+
+    // Grupo ICMS no formato do Delphi (FATURAMENTOS_NF_ELETRONICA_2), conferido em notas
+    // autorizadas em produção:
+    //  - origem = 1º dígito do CST de 3 dígitos (antes saía sempre 0, até para importado);
+    //  - pICMS = alíquota da operação (vICMS ÷ base). Antes era vICMS ÷ vProd, que dá a
+    //    alíquota efetiva e não fecha com a base quando ela é reduzida (CST 20/70);
+    //  - pRedBC = percentual da base MANTIDA (Delphi manda 35,00 quando a base é 35% do produto);
+    //  - ST (CST 10/30/70): modBCST 4, pMVAST = MVA, vBCST/vICMSST do cálculo e
+    //    pICMSST = alíquota do ICMS próprio (o Delphi repete a interestadual). Antes a ST
+    //    saía zerada e fora do total da nota.
+    const cst3Venda = String(item.csticms ?? '').replace(/\D/g, '');
+    const cst2Venda = (cst3Venda || '00').padStart(2, '0').slice(-2);
+    const baseIcmsVenda = Math.round(Number(item.baseicms ?? vProd) * 100) / 100;
+    const pICMSOperacao = (() => {
+      const aliq = Number(item.aliquota_icms);
+      if (aliq > 0 && Math.abs(Math.round(baseIcmsVenda * aliq) / 100 - vICMS) <= 0.02) return aliq;
+      return baseIcmsVenda > 0 && vICMS > 0 ? Math.round((vICMS / baseIcmsVenda) * 10000) / 100 : pICMS;
+    })();
+    const pRedBCVenda =
+      ['20', '70'].includes(cst2Venda) && vProd > 0 && baseIcmsVenda > 0 && baseIcmsVenda < vProd
+        ? Math.round((baseIcmsVenda / vProd) * 10000) / 100
+        : undefined;
+    const vBCSTVenda = Math.round(Number(item.basesubst_trib ?? 0) * 100) / 100;
+    const vICMSSTVenda = Math.round(Number(item.totalsubst_trib ?? 0) * 100) / 100;
+    const mvaVenda = Number(item.mva ?? 0);
+    const pMVASTVenda = mvaVenda > 0 ? Math.round((mvaVenda <= 10 ? mvaVenda * 100 : mvaVenda) * 100) / 100 : undefined;
     return {
       codprod: item.codprod ?? `P${index + 1}`,
       nome: prod.descr?.trim() || `Produto ${index + 1}`,
@@ -162,10 +188,15 @@ export async function normalizarPayloadNFe(payload: any) {
       vICMSDeson: vDesonVenda,
       // IMPOSTOS REAIS DO BANCO
       icms: {
-        pICMS,
+        origem: cst3Venda.length === 3 ? cst3Venda.charAt(0) : String(item.prod_strib ?? '0').charAt(0) || '0',
+        pICMS: pICMSOperacao,
         vICMS,
-        baseICMS: Math.round(Number(item.baseicms ?? vProd) * 100) / 100,
-        cstICMS: (item.csticms ?? '00').toString().padStart(2, '0').slice(-2),
+        baseICMS: baseIcmsVenda,
+        cstICMS: cst2Venda,
+        ...(pRedBCVenda != null ? { pRedBC: pRedBCVenda } : {}),
+        ...(vBCSTVenda > 0 || vICMSSTVenda > 0
+          ? { modBCST: '4', pMVAST: pMVASTVenda, vBCST: vBCSTVenda, pICMSST: pICMSOperacao, vICMSST: vICMSSTVenda }
+          : {}),
         ...(vDesonVenda > 0 ? { vICMSDeson: vDesonVenda, motDesICMS: String(item.motdesicms ?? '7') } : {}),
       },
       ipi: {
@@ -313,7 +344,11 @@ export async function normalizarPayloadNFe(payload: any) {
   // declarados lá, antes dos totais de imposto, p/ compor a base de IBS/CBS).
 
   // Para Regime Normal com IPI por fora: vNF = vProd + vFrete + vSeg + vOutro - vDesc + vIPI
-  const totalNF = Math.round((totalProdutos + freteNum + seguroNum + acrescimoNum - descontoNum + totalIPI - totalICMSDeson) * 100) / 100;
+  // ST retida (CST 10/30/70) também é "por fora": entra no vNF, como no Delphi
+  // (dbfatura.totalnf = produtos + IPI + ST em todas as faturas com ST).
+  const totalBaseST = somaItens((p) => Number(p.icms?.vBCST ?? 0));
+  const totalST = somaItens((p) => Number(p.icms?.vICMSST ?? 0));
+  const totalNF = Math.round((totalProdutos + freteNum + seguroNum + acrescimoNum - descontoNum + totalIPI + totalST - totalICMSDeson) * 100) / 100;
 
   console.log(`🔍 [normalizarPayloadNFe] Totais calculados:`, {
     totalProdutos,
@@ -387,6 +422,8 @@ export async function normalizarPayloadNFe(payload: any) {
     totalIBS,
     totalCBS,
     totalNF,
+    totalBaseST,
+    totalST,
     totalICMSDeson,
     desconto: descontoNum.toFixed(2),
     acrescimo: acrescimoNum.toFixed(2),

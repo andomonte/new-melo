@@ -119,6 +119,8 @@ export function gerarDanfeHtmlNFe(
   const aliqCBSExib = num(fatura.aliquota_cbs ?? (itens[0] as Any)?.aliquota_cbs ?? 0.9);
 
   const valorTotalNota = (() => {
+    // Total oficial da NF-e (ICMSTot.vNF) quando o chamador tem o XML — já inclui IPI e ST.
+    if (num(fatura.vNF) > 0) return num(fatura.vNF);
     const calc =
       num(fatura.totalprod) + num(fatura.valor_icms) + num(fatura.valor_ipi) +
       num(fatura.vlrfrete) + num(fatura.vlrseg) + num(fatura.vlrdesp) -

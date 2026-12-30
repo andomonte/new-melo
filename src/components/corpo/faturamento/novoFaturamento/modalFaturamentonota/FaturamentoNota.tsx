@@ -943,7 +943,15 @@ export default function FaturamentoNota({
     const ipiVenda = Number(dadosResumoFinanceiro?.totalIPI ?? 0) || 0;
     return Math.round((soma('totalipi') - ipiVenda - soma('totalicmsdesconto')) * 100) / 100;
   })();
-  const baseTotalNF = (Number(dadosResumoFinanceiro?.totalGeral ?? totalProdutos) || 0) + ajusteFiscalNF;
+  // ST retida (CST 10/30/70) é cobrada do destinatário "por fora", como o IPI: entra no
+  // total da nota e da cobrança (Delphi: dbfatura.totalnf = produtos + IPI + ST). O resumo
+  // da venda (totalGeral) não soma a ST, então ela é somada aqui a partir dos itens.
+  const stTotalNF = agrupandoFaturas
+    ? 0
+    : Math.round(
+        (itensVenda || []).reduce((s: number, it: any) => s + (Number(it?.totalsubst_trib) || 0), 0) * 100,
+      ) / 100;
+  const baseTotalNF = (Number(dadosResumoFinanceiro?.totalGeral ?? totalProdutos) || 0) + ajusteFiscalNF + stTotalNF;
   const totalNF = agrupandoFaturas
     ? totalFaturasAgrupadas
     : Math.round((baseTotalNF - descAplicadoNF + acreAplicadoNF + (Number(frete) || 0)) * 100) / 100;
@@ -3683,7 +3691,8 @@ Este é o retorno literal da SEFAZ. Confira a associação série ↔ Inscriçã
   const valorDesconto = Number(dadosResumoFinanceiro?.desconto ?? (Number(desconto) || 0)).toFixed(2);
   const valorAcrescimo = Number(dadosResumoFinanceiro?.acrescimo ?? (Number(acrescimo) || 0)).toFixed(2);
   const valorTotalProdutos = Number(dadosResumoFinanceiro?.totalProdutos ?? totalProdutos ?? 0).toFixed(2);
-  const valorTotalNF = Number(dadosResumoFinanceiro?.totalGeral ?? totalNF ?? 0).toFixed(2);
+  // Mesmo total que vai para a fatura, a cobrança e o XML (com ajustes fiscais e ST).
+  const valorTotalNF = Number(totalNF ?? dadosResumoFinanceiro?.totalGeral ?? 0).toFixed(2);
   const valorTotalFatura = valorTotalNF;
 
   // Usar alíquotas calculadas pelo backend (já arredondadas)
