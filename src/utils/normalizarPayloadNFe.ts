@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { ALIQUOTA_IBS_2026, ALIQUOTA_CBS_2026 } from '@/constants/tributacao2026';
+import { ibscbsTemValores } from '@/components/services/sefazNfe/gerarXml';
 
 export async function normalizarPayloadNFe(payload: any) {
   // A 'payload' já contém 'emitente', então não precisamos buscar de novo.
@@ -332,7 +333,11 @@ export async function normalizarPayloadNFe(payload: any) {
   }, 0);
 
   // Totais IBS/CBS (Reforma Tributária 2026)
-  const totalBaseIBSCBS = produtos.reduce((acc: number, p: any) => Math.round((acc + p.ibscbs.vBC) * 100) / 100, 0);
+  // Item com CST sem valores (410, não incidência) não soma na base: sai sem gIBSCBS (gerarXml.ts).
+  const totalBaseIBSCBS = produtos.reduce(
+    (acc: number, p: any) => (ibscbsTemValores(p.ibscbs?.cst) ? Math.round((acc + p.ibscbs.vBC) * 100) / 100 : acc),
+    0,
+  );
   const totalIBSUF = produtos.reduce((acc: number, p: any) => Math.round((acc + p.ibscbs.vIBSUF) * 100) / 100, 0);
   const totalIBSMun = produtos.reduce((acc: number, p: any) => Math.round((acc + p.ibscbs.vIBSMun) * 100) / 100, 0);
   const totalIBS = Math.round((totalIBSUF + totalIBSMun) * 100) / 100;

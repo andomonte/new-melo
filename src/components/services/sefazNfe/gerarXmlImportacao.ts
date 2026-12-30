@@ -24,6 +24,7 @@ import {
   montarGrupoPIS,
   montarGrupoCOFINS,
   montarGrupoIBSCBS,
+  ibscbsTemValores,
 } from './gerarXml';
 
 export type ModoEmissaoImportacao = 'POR_DI' | 'POR_EXPORTADOR';
@@ -302,7 +303,7 @@ function montarUmaNota(
     const ii = montarGrupoII(item.adicao);
     tot.vProd += vProd;
     tot.vOutro += vOutroItem;
-    tot.vBCIBS += Number(item.ibscbs?.vBC ?? vProd);
+    if (ibscbsTemValores(item.ibscbs?.cst)) tot.vBCIBS += Number(item.ibscbs?.vBC ?? vProd);
     tot.vIBSUF += Number(item.ibscbs?.vIBSUF ?? 0);
     tot.vIBSMun += Number(item.ibscbs?.vIBSMun ?? 0);
     tot.vIBS += Number(item.ibscbs?.vIBS ?? 0);

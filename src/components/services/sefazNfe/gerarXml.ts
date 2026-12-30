@@ -147,9 +147,27 @@ export function montarGrupoCOFINS(cofins: any, vProdStr: string): Record<string,
   return { COFINSOutr: { CST: cst, vBC, pCOFINS, vCOFINS } };
 }
 
+/**
+ * CST do IBS/CBS que NÃO leva o subgrupo de valores gIBSCBS: só CST + cClassTrib.
+ * 410 = imunidade e não incidência (transferência entre filiais, 410002…). Com gIBSCBS a SEFAZ rejeita
+ * ("1021 Grupo IBS/CBS informado indevidamente"). Igual ao Delphi em produção: 773 itens 410 em 60 dias,
+ * todos sem gIBSCBS, e vBCIBSCBS do total sem a base deles.
+ */
+export const CST_IBSCBS_SEM_VALORES = ['410'];
+
+export function ibscbsTemValores(cst: unknown): boolean {
+  return !CST_IBSCBS_SEM_VALORES.includes(String(cst ?? '000').padStart(3, '0'));
+}
+
 // Monta o grupo IBS/CBS por item (Reforma Tributária 2026 — NT 2025.002).
 // O IBS é dividido em estadual (gIBSUF) e municipal (gIBSMun); vIBS = vIBSUF + vIBSMun.
 export function montarGrupoIBSCBS(ibs: any, vProdStr: string): Record<string, any> {
+  if (!ibscbsTemValores(ibs?.cst)) {
+    return {
+      CST: String(ibs?.cst ?? '000').padStart(3, '0'),
+      cClassTrib: String(ibs?.cClassTrib ?? '000001').padStart(6, '0'),
+    };
+  }
   const vBC = Number(ibs?.vBC ?? vProdStr).toFixed(2);
   const pIBSUF = Number(ibs?.pIBSUF ?? 0).toFixed(4);
   const vIBSUF = Number(ibs?.vIBSUF ?? 0).toFixed(2);
