@@ -18,7 +18,10 @@ type UsuarioLista = {
 type Ficha = {
   login: string; nome: string; no_modelo_novo: boolean; usa_acesso_novo: boolean; codusr_delphi: string | null;
   ativado_em: string | null; ativado_por: string | null;
-  filiais: { codigo_filial: number; nome_filial: string | null; perfil_id: number | null; perfil_atual: string | null; codusr_delphi: string | null }[];
+  filiais: {
+    codigo_filial: number; nome_filial: string | null; perfil_id: number | null; perfil_atual: string | null; codusr_delphi: string | null;
+    codvend: string | null; codcomprador: string | null; cod_conta: string | null;
+  }[];
   excecoes: {
     id: number; acao_id: number; codigo_filial: number | null; efeito: 'PERMITIR' | 'NEGAR'; motivo: string;
     valido_ate: string | null; criado_por: string | null; modulo: string; tela_nome: string; acao_nome: string; vencida: boolean;
@@ -186,6 +189,7 @@ function FichaUsuario({
   const [confirmarChave, setConfirmarChave] = useState(false);
   const [confirmarSalvar, setConfirmarSalvar] = useState(false);
   const [delphi, setDelphi] = useState<Record<number, string>>({});
+  const [vinc, setVinc] = useState<Record<number, VinculoFicha>>({});
 
   const carregar = async () => {
     try {
@@ -195,6 +199,7 @@ function FichaUsuario({
       setFiliaisSel(d.no_modelo_novo ? d.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : d.filiais.map((x) => x.codigo_filial));
       setExc(excecoesIniciais(d));
       setDelphi(delphiDaFicha(d));
+      setVinc(vinculosDaFicha(d));
     } catch (e) {
       toast({ title: 'Não foi possível abrir o usuário', description: erroMsg(e), variant: 'destructive' });
     }
@@ -274,7 +279,11 @@ function FichaUsuario({
     };
   }, [f, base, perfis, perfilSalvo, perfilId, filiaisSel, grupos, valorSalvo, valor, perdidas, exc, excIniciais, porId, acoesPerfil]);
 
-  const alterado = !!resumo && (resumo.linhas.length > 0 || (!!f && f.filiais.some((x) => (delphi[x.codigo_filial] || '') !== (x.codusr_delphi || ''))));
+  const vincAlterado = !!f && f.filiais.some((x) => {
+    const v = vinc[x.codigo_filial] || VINCULO_VAZIO;
+    return v.codvend !== (x.codvend || '') || v.codcomprador !== (x.codcomprador || '') || v.cod_conta !== (x.cod_conta || '');
+  });
+  const alterado = !!resumo && (resumo.linhas.length > 0 || vincAlterado || (!!f && f.filiais.some((x) => (delphi[x.codigo_filial] || '') !== (x.codusr_delphi || ''))));
 
   const salvar = async (motivo: string, validoAte: string | null) => {
     if (!perfilId) return;
@@ -292,6 +301,7 @@ function FichaUsuario({
       const r = await api.post('/api/acessos/usuarios', {
         acao: 'salvar', login, perfil_id: perfilId, filiais: filiaisSel, motivos, excecoes,
         delphi_filial: Object.fromEntries((f?.filiais || []).map((x) => [x.codigo_filial, delphi[x.codigo_filial] || null])),
+        vinculos_filial: Object.fromEntries((f?.filiais || []).map((x) => [x.codigo_filial, vinc[x.codigo_filial] || VINCULO_VAZIO])),
       });
       setConfirmarSalvar(false);
       toast({ title: 'Acesso salvo', description: `${r.data.data.incluidas} exceção(ões) nova(s), ${r.data.data.removidas} removida(s).` });
@@ -327,6 +337,7 @@ function FichaUsuario({
     setFiliaisSel(f.no_modelo_novo ? f.filiais.filter((x) => x.perfil_id).map((x) => x.codigo_filial) : f.filiais.map((x) => x.codigo_filial));
     setExc(excecoesIniciais(f));
     setDelphi(delphiDaFicha(f));
+    setVinc(vinculosDaFicha(f));
   };
 
   const fechar = () => {
@@ -398,6 +409,12 @@ function FichaUsuario({
             valor={delphi[x.codigo_filial] || ''}
             onChange={(v) => setDelphi((m) => ({ ...m, [x.codigo_filial]: v }))} />
         ))}
+        {f.filiais.filter((x) => filiaisSel.includes(x.codigo_filial) && x.nome_filial).map((x) => (
+          <VinculosFicha key={`v-${x.codigo_filial}`} nomeFilial={x.nome_filial!} disabled={!podeEditar}
+            sufixo={f.filiais.length > 1 ? ` (${x.nome_filial})` : ''}
+            valor={vinc[x.codigo_filial] || VINCULO_VAZIO}
+            onChange={(v) => setVinc((m) => ({ ...m, [x.codigo_filial]: v }))} />
+        ))}
       </div>
       {perfisDiferentes && (
         <div className="text-xs rounded px-2 py-1 bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
@@ -461,7 +478,7 @@ function FichaUsuario({
       <ModalSalvarAcesso
         aberto={confirmarSalvar}
         titulo={`Salvar acesso de ${f.login}`}
-        linhas={resumo?.linhas.length ? resumo.linhas : ['Código Delphi alterado.']}
+        linhas={resumo?.linhas.length ? resumo.linhas : ['Código Delphi ou vínculos (vendedor, comprador, conta de caixa) alterados.']}
         aviso={resumo?.aviso}
         motivoObrigatorio={!!resumo?.mexeExc}
         pedeValidade={(resumo?.novas || 0) > 0}
@@ -725,6 +742,38 @@ function CampoDelphi({ id, rotulo, nomeFilial, valor, onChange, disabled, largur
         </button>
       )}
     </div>
+  );
+}
+
+type VinculoFicha = { codvend: string; codcomprador: string; cod_conta: string };
+const VINCULO_VAZIO: VinculoFicha = { codvend: '', codcomprador: '', cod_conta: '' };
+
+function vinculosDaFicha(f: Ficha): Record<number, VinculoFicha> {
+  return Object.fromEntries(f.filiais.map((x) => [x.codigo_filial, {
+    codvend: x.codvend || '', codcomprador: x.codcomprador || '', cod_conta: x.cod_conta || '',
+  }]));
+}
+
+/**
+ * Vendedor, comprador e conta de caixa da pessoa numa filial (tb_user_perfil). O vendedor é o código
+ * que a Central de Vendas grava como usuário da venda/orçamento; o comprador é o da Reposição.
+ */
+function VinculosFicha({ nomeFilial, valor, onChange, disabled, sufixo }: {
+  nomeFilial: string; valor: VinculoFicha; onChange: (v: VinculoFicha) => void; disabled?: boolean; sufixo: string;
+}) {
+  const vendedores = useOpcoes('/api/vendedores/get', nomeFilial, (v) => ({ value: String(v.codvend), label: `${v.codvend} - ${v.nome}` }));
+  const compradores = useOpcoes('/api/compradores/get', nomeFilial, (c) => ({ value: String(c.codcomprador), label: `${c.codcomprador} - ${c.nome}` }));
+  const contas = useOpcoes('/api/contas-caixa/get', nomeFilial, (c) => ({ value: String(c.cod_conta), label: `${c.cod_conta} - ${c.nro_conta}` }));
+  const chave = nomeFilial.replace(/\W/g, '');
+  return (
+    <>
+      <CampoBusca id={`fvend-${chave}`} rotulo={`Vendedor${sufixo}`} opcoes={vendedores} valor={valor.codvend} disabled={disabled}
+        largura="w-64" onChange={(x) => onChange({ ...valor, codvend: x })} />
+      <CampoBusca id={`fcomp-${chave}`} rotulo={`Comprador${sufixo}`} opcoes={compradores} valor={valor.codcomprador} disabled={disabled}
+        largura="w-64" onChange={(x) => onChange({ ...valor, codcomprador: x })} />
+      <CampoBusca id={`fconta-${chave}`} rotulo={`Operador (conta de caixa)${sufixo}`} opcoes={contas} valor={valor.cod_conta} disabled={disabled}
+        largura="w-64" onChange={(x) => onChange({ ...valor, cod_conta: x })} />
+    </>
   );
 }
 

@@ -270,7 +270,8 @@ export async function detalheUsuario(login: string) {
     `SELECT up.codigo_filial, up.perfil_id, p.nome AS perfil FROM db_manaus.acs_usuario_perfil up
        JOIN db_manaus.acs_perfil p ON p.id = up.perfil_id WHERE up.login = $1`, [login])).rows;
   const perfisAtuais = (await pool.query(
-    `SELECT codigo_filial, perfil_name, codusr_delphi FROM db_manaus.tb_user_perfil WHERE user_login_id = $1`, [login])).rows;
+    `SELECT codigo_filial, perfil_name, codusr_delphi, codvend, codcomprador, cod_conta
+       FROM db_manaus.tb_user_perfil WHERE user_login_id = $1`, [login])).rows;
   const excecoes = (await pool.query(
     `SELECT e.id, e.acao_id, e.codigo_filial, e.efeito, e.motivo, e.valido_ate, e.criado_por, e.criado_em,
             a.modulo, a.tela_nome, a.nome AS acao_nome,
@@ -284,6 +285,10 @@ export async function detalheUsuario(login: string) {
       perfil_id: perfis.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_id ?? null,
       perfil_atual: perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.perfil_name ?? null,
       codusr_delphi: perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.codusr_delphi?.trim() || null,
+      // vínculos da filial (tb_user_perfil): vendedor (codusr da venda), comprador e conta de caixa
+      codvend: String(perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.codvend ?? '').trim() || null,
+      codcomprador: String(perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.codcomprador ?? '').trim() || null,
+      cod_conta: String(perfisAtuais.find((p) => Number(p.codigo_filial) === f.codigo_filial)?.cod_conta ?? '').trim() || null,
     })),
     excecoes,
   };
@@ -444,6 +449,8 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
   perfil_id: number; filiais: number[]; motivos: string[]; excecoes: ExcecaoCompacta[]; codusr_delphi?: string | null;
   /** Código Delphi por filial → tb_user_perfil.codusr_delphi (o que faturamento e caixa usam). */
   delphi_filial?: Record<string, string | null>;
+  /** Vendedor, comprador e conta de caixa por filial → tb_user_perfil (como no cadastro de usuário novo). */
+  vinculos_filial?: Record<string, { codvend?: string | null; codcomprador?: string | null; cod_conta?: string | null }>;
 }) {
   const perfilId = Number(d.perfil_id);
   if (!perfilId) throw new ErroAcesso('Escolha o perfil.');
@@ -499,6 +506,39 @@ export async function salvarAcessoUsuario(usuario: string, login: string, d: {
             SELECT NULLIF(trim(codusr_delphi), '') FROM db_manaus.tb_user_perfil
              WHERE user_login_id = $1 AND NULLIF(trim(codusr_delphi), '') IS NOT NULL ORDER BY codigo_filial LIMIT 1)
           WHERE login = $1`, [login]);
+    }
+
+    // Vínculos por filial: vendedor (vira o codusr da venda/orçamento), comprador e conta de caixa.
+    if (d.vinculos_filial && typeof d.vinculos_filial === 'object') {
+      const txt = (v: unknown) => {
+        const t = String(v ?? '').trim();
+        return t ? t.slice(0, 10) : null;
+      };
+      const nomes = new Map((await filiaisDoUsuario(login)).map((f) => [f.codigo_filial, f.nome_filial]));
+      for (const [k, v] of Object.entries(d.vinculos_filial)) {
+        const cf = Number(k);
+        if (!filiaisPermitidas.has(cf) || !v || typeof v !== 'object') continue;
+        const novo = { codvend: txt(v.codvend), codcomprador: txt(v.codcomprador), cod_conta: txt(v.cod_conta) };
+        const atual = (await c.query(
+          `SELECT codvend, codcomprador, cod_conta FROM db_manaus.tb_user_perfil
+            WHERE user_login_id = $1 AND codigo_filial = $2 FOR UPDATE`, [login, cf])).rows;
+        const antes = {
+          codvend: txt(atual[0]?.codvend), codcomprador: txt(atual[0]?.codcomprador), cod_conta: txt(atual[0]?.cod_conta),
+        };
+        if (JSON.stringify(antes) === JSON.stringify(novo)) continue;
+        if (atual.length) {
+          await c.query(
+            `UPDATE db_manaus.tb_user_perfil SET codvend = $3, codcomprador = $4, cod_conta = $5
+              WHERE user_login_id = $1 AND codigo_filial = $2`, [login, cf, novo.codvend, novo.codcomprador, novo.cod_conta]);
+        } else {
+          const nome = nomes.get(cf) ?? (await c.query(
+            `SELECT nome_filial FROM db_manaus.tb_filial WHERE codigo_filial = $1`, [cf])).rows[0]?.nome_filial ?? null;
+          await c.query(
+            `INSERT INTO db_manaus.tb_user_perfil (user_login_id, perfil_name, codigo_filial, nome_filial, codvend, codcomprador, cod_conta)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)`, [login, PERFIL_RESERVA, cf, nome, novo.codvend, novo.codcomprador, novo.cod_conta]);
+        }
+        await auditar(c, usuario, 'USUARIO', login, 'ALTERAR', { filial: cf, ...antes }, { filial: cf, ...novo });
+      }
     }
 
     // perfil

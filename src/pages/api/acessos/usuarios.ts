@@ -71,6 +71,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               motivos: Array.isArray(b.motivos) ? b.motivos : [], excecoes: Array.isArray(b.excecoes) ? b.excecoes : [],
               codusr_delphi: b.codusr_delphi,
               delphi_filial: b.delphi_filial && typeof b.delphi_filial === 'object' ? b.delphi_filial : undefined,
+              vinculos_filial: b.vinculos_filial && typeof b.vinculos_filial === 'object' ? b.vinculos_filial : undefined,
             }),
           });
         }
