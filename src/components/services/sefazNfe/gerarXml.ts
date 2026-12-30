@@ -374,6 +374,9 @@ export function gerarXMLNFe(dados: any): string {
   console.log(`✅ Chave de acesso gerada: ${chaveAcesso}`);
 
   // --- Lógica dinâmica para o Destinatário ---
+  const ufDestNota = String(cliente?.uf ?? '').trim().toUpperCase();
+  const ufEmitNota = String(emitente?.enderEmit?.UF ?? 'AM').trim().toUpperCase() || 'AM';
+  const idDestPelaUF = ufDestNota === 'EX' ? '3' : ufDestNota && ufDestNota !== ufEmitNota ? '2' : '1';
   const ieDestLimpa = cliente?.iest?.replace(/\D/g, '') ?? '';
   const destBlock: any = {
     CNPJ: cliente?.cnpj?.replace(/\D/g, '') ?? '',
@@ -382,9 +385,14 @@ export function gerarXMLNFe(dados: any): string {
       xLgr: cliente?.ender ?? '',
       nro: cliente?.numero ?? 'S/N',
       xBairro: cliente?.bairro ?? '',
-      // Município do destinatário: o chamador pode informar (devolução de compra a
-      // fornecedor de outra cidade); senão Manaus, como sempre foi na venda.
-      cMun: /^\d{7}$/.test(String(dados?.cMunDest ?? '')) ? String(dados.cMunDest) : '1302603',
+      // Município do destinatário: o chamador pode informar (local de entrega, devolução
+      // de compra); senão o código IBGE do cadastro do cliente. Manaus só como último
+      // recurso — antes era sempre Manaus, e a nota para outra cidade/UF saía errada.
+      cMun: /^\d{7}$/.test(String(dados?.cMunDest ?? ''))
+        ? String(dados.cMunDest)
+        : /^\d{7}$/.test(String(cliente?.codmunicipio ?? ''))
+          ? String(cliente.codmunicipio)
+          : '1302603',
       xMun: cliente?.cidade ?? '',
       UF: cliente?.uf ?? '',
       CEP: cliente?.cep?.replace(/\D/g, '') ?? '',
@@ -424,8 +432,10 @@ export function gerarXMLNFe(dados: any): string {
           dhEmi: formatarDataSefaz(dhEmi),
           // tpNF: 0=entrada (devolução), 1=saída (venda, padrão)
           tpNF: String(dados?.tpNF ?? '1'),
-          // 1 = interna, 2 = interestadual (informado pela devolução de compra; venda = 1).
-          idDest: ['1', '2', '3'].includes(String(dados?.idDest ?? '')) ? String(dados.idDest) : '1',
+          // 1 = interna, 2 = interestadual, 3 = exterior. O chamador pode informar; senão
+          // sai da UF do destinatário × UF do emitente (antes era sempre 1 e a NF-e para
+          // outro estado era rejeitada: 732 "CFOP de operacao interestadual e idDest diferente de 2").
+          idDest: ['1', '2', '3'].includes(String(dados?.idDest ?? '')) ? String(dados.idDest) : idDestPelaUF,
           cMunFG: '1302603',
           tpImp: '1',
           tpEmis,
