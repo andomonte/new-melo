@@ -15,7 +15,7 @@
   (migration `028`, 3 movimentações + 29 operações); CRUD web em
   `src/components/corpo/admin/cadastro/tipoOperacaoFiscal/` + API `src/pages/api/tipoOperacaoFiscal/`
   (usa `@/lib/pg`). Menu Cadastro → “Tipos de Operação Fiscal”.
-- **Pendente de validação formal (A4)**: harness Oracle×PG por operação (o client Oracle não
+- **A4 feito em 30/12/2026** (ver FASE 4 em divergencias-traducao.md). Texto original: harness Oracle×PG por operação (o client Oracle não
   carregava no ambiente atual — thick mode). Até aqui: transcrição fiel + CFOPs conferidos + VENDA sem regressão.
 
 ## Documentos de referência (LEIA)

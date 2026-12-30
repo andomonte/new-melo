@@ -46,7 +46,7 @@
 - **Bloco 2b** (`produto_icms` + `legislacao_icms` + `validar_icms`): 32/32 IGUAL (4 produtos × 4 clientes × 2 inscrições 04/07).
 - **Bloco 3** (`validar_cfop_saida`): 24/24 IGUAL (4 produtos × 3 clientes × 2 cenários ST). `validar_cfop_entrada` fica p/ FASE 4.
 - **Bloco 4a** (`derivado_petroleo` + `calcular_icms`): 16/16 IGUAL (base/valor ICMS). Ramos ENTRADA_COMPRAS de base reduzida omitidos (escopo ENTRADA/FASE 4).
-- **Bloco 4b** (`_legislacao_icms_leiid` + `mva_produto_legislacao` + `calcular_icms_subst`): 14/14 IGUAL (ST: base/valor/MVA + Zerar_SUBST N×S). `mva_derivado_petroleo` = stub (produtos de petróleo → FASE 4). Fórmula `LEI_MVA_AJUSTADA` avaliada por SQL dinâmico (placeholders nomeados substituídos por valores). **Ajuste 3 fechado:** Zerar_SUBST='S' zera ICMS_Int/Ext/MVA (não muda CST/CFOP).
+- **Bloco 4b** (`_legislacao_icms_leiid` + `mva_produto_legislacao` + `calcular_icms_subst`): 14/14 IGUAL (ST: base/valor/MVA + Zerar_SUBST N×S). `mva_derivado_petroleo` = stub (produtos de petróleo → FASE 4); **portada na migration 154 (30/12/2026)**: 400 itens de óleo (NCM 2710193) faturados pelo Delphi desde 06/2025 recalculados — MVA, base e valor da ST iguais em todos (transferência p/ RR 96,72% com CFOP 6409; vendas no AM sem ST). Fórmula `LEI_MVA_AJUSTADA` avaliada por SQL dinâmico (placeholders nomeados substituídos por valores). **Ajuste 3 fechado:** Zerar_SUBST='S' zera ICMS_Int/Ext/MVA (não muda CST/CFOP).
 
 - **Bloco 5** (`ncm_monofasico` + `calcular_pis_cofins_saida`): 16/16 IGUAL. `Calcular_PIS_COFINS_Compra`/`PIS_COFINS_VENDA` = FASE 4.
 - **Bloco 6** (`tipo_operacao_saida` + `validar_cstipi` + `calcular_impostos_saida`): **8 casos × 17 campos IGUAL** (ponta-a-ponta Oracle `Calcular_Impostos` × PG). Equivalência do núcleo clássico provada. `Tipo_Operacao_Saida` só o caso comum (VENDA/transf/devolução: UF_Iguais + Pode_ST=true); nuances de Pode_ST por operação especial e o ramo ENTRADA = FASE 4.
@@ -60,3 +60,30 @@ Ao portar PIS/COFINS descobrimos que `db_manaus.dbmunicipio` no PG estava **trun
 
 ### Adaptação: SQL dinâmico da fórmula de MVA
 `MVA_PRODUTO_LEGISLACAO` no Oracle usa `EXECUTE IMMEDIATE` sobre `LEI_MVA_AJUSTADA` com binds posicionais. No PG: substituo os placeholders nomeados (`:MVA_ST_ORIGINAL`→mva_orig/100, `:ALQ_INTER`→icms_ext/100, `:ALQ_INTRA`→icms_int_dest/100) pelos valores e executo a expressão aritmética resultante. Se surgir fórmula com placeholder de nome novo, revisitar.
+
+## FASE 4 — comparação por operação (30/12/2026)
+
+Harness Oracle × PG ponta-a-ponta: um bloco PL/SQL replica o wrapper `calcular_imposto_item` (INICIALIZACAO → Validar_ICMS/Validar_IPI → Calcular_Impostos → ICMS_CST) e compara CFOP, CST ICMS/IPI, alíquota e valor de ICMS, base/valor/MVA da ST, IPI, PIS e COFINS. Duas rodadas:
+
+1. **Itens reais**: 120 itens por CFOP faturado pelo Delphi em 12 meses (23 grupos operação/CFOP: vendas, transferências, devoluções de compra e de venda, remessas de garantia/conserto/bonificação, simples remessa).
+2. **Matriz**: 21 produtos escolhidos (PST exceção/base reduzida, óleo, com ST, importado, IPI C/Z/P, comum) × 6 clientes (AM contribuinte, AM pessoa física, RR filial, PA, AC, SP) × 16 operações de SAIDA e 4 de ENTRADA, mais os ajustes da fatura na venda (insc 07, SUFRAMA, zerar IPI/ICMS/ST, FAG, MVA antecipado) — ~4.800 casos.
+
+Gaps de port encontrados e corrigidos:
+
+| Migration | Gap |
+|---|---|
+| 154 | `mva_derivado_petroleo` era stub (fatura com óleo travava) |
+| 155 | `validar_cstipi` sem os ramos ENTRADA/ENTRADA_COMPRAS (devolução de venda/transferência dava 99) |
+| 156 | `PRODUTO_EXCECAO_ST` e o bloco "Verifica Excecao" de `produto_icms` (lei com LIN_STATUS='EXCECAO'; PST 01094 nos NCMs 85437099, 83026000, 85389010, 85399010) |
+| 157 | `BaseReduzida` nunca era ligada no contexto (PST 85437099/85319000 + produtos 397302 e 438962) |
+| 158 | FAG: o motor devolve ICMS/ST NULL e o Oracle 0; `icms_cst` pulava o ramo x60 e dava x40 (histórico confirma 060) |
+
+Resultado após 158: **todas as operações de SAIDA e ENTRADA e todos os ajustes da fatura 100% iguais ao Oracle.**
+
+O histórico gravado pelo Delphi diverge do Oracle em devoluções e remessas porque nessas notas o CFOP/flags são escolhidos à mão na tela; a referência é o cálculo do Oracle.
+
+Fora da equivalência (conhecido):
+- **ENTRADA_COMPRAS** (ICMS com base reduzida por `RowRegraCredor`, `mva_produto_legislacao` regime 0, `BaseReduzida_ST`, PIS/COFINS de compra): diverge; nenhuma tela usa — a entrada de compras do web tem motor próprio (`motorCustoCompra.ts`).
+- **EXTRAVIO_AVARIA_***: o próprio Oracle dá `no data found`; o PG calcula.
+- **CFOP 6119** (ramo manual): não coberto.
+- Produtos criados só no web (ex.: 900001) não existem no Oracle.
