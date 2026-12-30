@@ -5,6 +5,8 @@ import { Produto } from '@/data/produtos/produtos';
 import { serializeBigInt } from '@/utils/serializeBigInt';
 import { recalcularPrecosProduto } from '@/lib/calcularPrecos';
 import { SQL_PROXIMO_COD_REF } from '@/lib/compras/refFabrica';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
+import { mensagemDuplicado, normMarca, normRef, produtoMesmaRefMarca } from '@/lib/produtos/duplicidade';
 
 export default async function handle(
   req: NextApiRequest,
@@ -25,6 +27,23 @@ export default async function handle(
 
     // Iniciar transação
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Cadastro de produto (alterar)');
+
+    // Mudou a referência ou a marca: não pode cair numa combinação de outro produto ativo.
+    // (Produto antigo já duplicado continua editável enquanto ref/marca não mudarem.)
+    if (produto.ref !== undefined || produto.codmarca !== undefined) {
+      const atual = (await client.query('SELECT ref, codmarca FROM dbprod WHERE codprod = $1', [produto.codprod])).rows[0];
+      const novaRef = produto.ref !== undefined ? produto.ref : atual?.ref;
+      const novaMarca = produto.codmarca !== undefined ? produto.codmarca : atual?.codmarca;
+      if (atual && (normRef(novaRef) !== normRef(atual.ref) || normMarca(novaMarca) !== normMarca(atual.codmarca))) {
+        const duplicado = await produtoMesmaRefMarca(client, novaRef, novaMarca, produto.codprod);
+        if (duplicado) {
+          await client.query('ROLLBACK');
+          res.status(409).json({ error: mensagemDuplicado(duplicado), codprod: duplicado.codprod, produto: duplicado });
+          return;
+        }
+      }
+    }
 
     // Validação (Delphi): Compra Direta = SIM exige >= 1 referência de fábrica.
     // Feita no backend para NÃO depender do usuário abrir a aba no front:

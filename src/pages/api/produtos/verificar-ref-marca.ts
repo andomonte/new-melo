@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { serializeBigInt } from '@/utils/serializeBigInt';
+import { refMarcaIsenta } from '@/lib/produtos/duplicidade';
 
 /**
  * Verifica se já existe um produto com a mesma REFERÊNCIA e MARCA (o sistema
@@ -20,7 +21,8 @@ export default async function handle(
   // codprod a ignorar (na edição, para não achar o próprio produto)
   const ignorarCodprod = String(req.query.ignorarCodprod ?? '').trim();
 
-  if (!ref || !codmarca) {
+  // mesma regra da gravação (lib/produtos/duplicidade): marca 00000 e ref "*…" podem repetir
+  if (!ref || !codmarca || refMarcaIsenta(ref, codmarca)) {
     return res.status(200).json({ existe: false });
   }
 
@@ -28,7 +30,7 @@ export default async function handle(
   const client = await pool.connect();
   try {
     const params: any[] = [ref, codmarca];
-    let where = 'UPPER(ref) = $1 AND codmarca = $2';
+    let where = 'UPPER(TRIM(ref)) = $1 AND TRIM(codmarca) = $2 AND COALESCE(excluido, 0) <> 1 AND COALESCE(inf, \'\') <> \'D\'';
     if (ignorarCodprod) {
       params.push(ignorarCodprod);
       where += ' AND codprod <> $3';

@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * Salva a tela "Alterar Campos Lista" (frmAlteraCampoProduto do Delphi):
@@ -67,6 +68,7 @@ export default async function handle(
   const client = await (await getPgPoolFilial(req)).connect();
   try {
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Produtos: alteração pela lista');
     let alterados = 0;
 
     if (isFiscal) {

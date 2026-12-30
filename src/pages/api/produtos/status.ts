@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * Desativa / Ativa produtos (individual ou em massa).
@@ -43,6 +44,7 @@ export default async function handle(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Cadastro de produto (ativar/inativar)');
     const r = await client.query(
       `UPDATE dbprod
           SET inf = $1

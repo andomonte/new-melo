@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * Salva o resultado de "Atualizar Custo da Mercadoria" (migração da procedure
@@ -45,6 +46,7 @@ export default async function handle(
   const client = await (await getPgPoolFilial(req)).connect();
   try {
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Produto: dados de custo');
     let atualizados = 0;
 
     for (const row of rows as any[]) {

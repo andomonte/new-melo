@@ -7,6 +7,7 @@ import DadosFiscais from './_forms/DadosFiscais';
 import DadosCustos from './_forms/DadosCustos';
 import ReferenciaFabrica from './_forms/ReferenciaFabrica';
 import ImagensProduto from './_forms/ImagensProduto';
+import HistoricoProduto from './_forms/HistoricoProduto';
 import TabNavigation from '@/components/common/TabNavigation';
 import FormFooter from '@/components/common/FormFooter';
 import Carregamento from '@/utils/carregamento';
@@ -30,6 +31,7 @@ const tabs = [
   { name: 'Dados de Custos', key: 'dadosCustos' },
   { name: 'Referência de Fábrica', key: 'referenciaFabrica' },
   { name: 'Imagens', key: 'imagens' },
+  { name: 'Histórico', key: 'historico' },
 ];
 interface ModalProps {
   isOpen: boolean;
@@ -632,6 +634,8 @@ export default function CustomModal({
         );
       case 'imagens':
         return <ImagensProduto codprod={produto?.codprod || codprodNav} />;
+      case 'historico':
+        return <HistoricoProduto codprod={produto?.codprod || codprodNav} />;
       default:
         return null;
     }

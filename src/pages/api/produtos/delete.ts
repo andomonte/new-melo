@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * API para excluir produto (SOFT DELETE)
@@ -31,6 +32,7 @@ export default async function handle(
 
   try {
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Cadastro de produto (excluir)');
 
     // 1. Verificar se produto existe
     const produtoResult = await client.query(

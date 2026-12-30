@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { PoolClient } from 'pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * Desfaz a substituição (espelha spSUBSTITUIR_PRODUTO_DESFAZER do Delphi):
@@ -91,6 +92,7 @@ export default async function handle(
     const ps = await client.query(SEL_PROD, [substituto]);
 
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Produto: desfazer substituição');
     const del = await client.query(
       `DELETE FROM dbprod_substituir
         WHERE codprod_orig = $1 AND codprod_subs = $2`,

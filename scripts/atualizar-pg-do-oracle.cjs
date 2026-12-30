@@ -358,6 +358,8 @@ async function grupo(g) {
   pg = new Client({ connectionString: process.env.DATABASE_URL });
   await pg.connect();
   await pg.query(`SET search_path TO ${SCHEMA}, public`);
+  // carga em massa não entra no histórico do produto (migration 161)
+  await pg.query(`SET sysmelo.sem_historico = 'S'`);
   await pg.query(`SET statement_timeout = 0`);
 
   console.log(`Oracle ${u.hostname}${u.pathname} → ${SCHEMA} | movimento desde ${DESDE} | ${ENSAIO ? 'ENSAIO (desfaz no fim)' : `GRAVANDO (backup em ${BKP})`}`);

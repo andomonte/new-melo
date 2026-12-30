@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * API para alteração em massa de produtos
@@ -127,6 +128,7 @@ export default async function handle(
 
   try {
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Produtos: alteração em massa');
 
     // Construir query de UPDATE
     // Usar ANY($2::text[]) para fazer update em múltiplos produtos

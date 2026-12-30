@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getPgPoolFilial } from '@/lib/pg';
 import { PoolClient } from 'pg';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 /**
  * Substitui um produto por outro (espelha spSUBSTITUIR_PRODUTO do Delphi).
@@ -143,6 +144,7 @@ export default async function handle(
     }
 
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Produto: substituição');
     // se o original já tinha substituto, atualiza (remove o antigo)
     await client.query(
       `DELETE FROM dbprod_substituir WHERE codprod_orig = $1`,

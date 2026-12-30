@@ -369,6 +369,14 @@ export default function CustomModal({
       // Mensagem específica do backend (ex.: Compra Direta exige Ref. Fábrica)
       const msgBackend = (error as any)?.response?.data?.error;
 
+      // Referência + marca já cadastradas em produto ativo: o servidor recusa (409) e a tela
+      // oferece de novo editar o existente.
+      const dupBackend = (error as any)?.response?.status === 409 ? (error as any)?.response?.data?.produto : null;
+      if (dupBackend?.codprod) {
+        setProdutoDuplicado({ ...dupBackend, codmarca: produto.codmarca || '' });
+        return;
+      }
+
       // "Compra Direta = SIM exige Referência de Fábrica": mostra no modal
       // estilizado (igual à confirmação) com OK que leva à aba correspondente.
       if (msgBackend && /refer[êe]ncia de f[áa]brica/i.test(msgBackend)) {
@@ -584,10 +592,10 @@ export default function CustomModal({
             }
           }}
           title="Produto já cadastrado"
-          message={`Já existe o produto ${produtoDuplicado?.codprod} - ${produtoDuplicado?.descr} com a referência "${produtoDuplicado?.ref}" nessa marca.\nDeseja editar esse produto?`}
+          message={`Já existe o produto ${produtoDuplicado?.codprod} - ${produtoDuplicado?.descr} com a referência "${produtoDuplicado?.ref}" nessa marca.\nNão é permitido cadastrar a mesma referência na mesma marca. Deseja editar esse produto?`}
           type="warning"
           confirmText="Sim, editar"
-          cancelText="Não, continuar novo"
+          cancelText="Corrigir a referência"
         />
       </div>
     </div>

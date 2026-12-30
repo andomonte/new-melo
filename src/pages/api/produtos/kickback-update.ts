@@ -4,6 +4,7 @@ import { parseCookies } from 'nookies';
 import formidable from 'formidable';
 import * as XLSX from 'xlsx';
 import fs from 'fs/promises';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
 
 // Tipagem para dados do Excel
 interface ExcelRow {
@@ -79,6 +80,7 @@ export default async function handler(
       try {
         // 7.1. Iniciar transação individual para cada produto
         await client.query('BEGIN');
+        await marcarAutorHistorico(client, req, 'Preços Kickback');
 
         // 7.2. Buscar produto na dbprod (apenas marca Bosch)
         const productQuery = `

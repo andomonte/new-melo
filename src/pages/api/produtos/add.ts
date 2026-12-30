@@ -3,6 +3,8 @@ import { getPgPoolFilial } from '@/lib/pg';
 import { Produto } from '@/data/produtos/produtos';
 import { recalcularPrecosProduto } from '@/lib/calcularPrecos';
 import { SQL_PROXIMO_COD_REF } from '@/lib/compras/refFabrica';
+import { marcarAutorHistorico } from '@/lib/produtos/historico';
+import { mensagemDuplicado, produtoMesmaRefMarca } from '@/lib/produtos/duplicidade';
 
 export default async function handle(
   req: NextApiRequest,
@@ -47,6 +49,15 @@ export default async function handle(
   try {
     // Iniciar transação
     await client.query('BEGIN');
+    await marcarAutorHistorico(client, req, 'Cadastro de produto (incluir)');
+
+    // Referência + marca não pode repetir entre produtos ativos (exceto marca 00000 e ref "*…")
+    const duplicado = await produtoMesmaRefMarca(client, data.ref, data.codmarca);
+    if (duplicado) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: mensagemDuplicado(duplicado), codprod: duplicado.codprod, produto: duplicado });
+      return;
+    }
 
     // Gerar próximo código usando SEQUENCE (thread-safe, sem race condition)
     const sequenceResult = await client.query(`
