@@ -174,6 +174,13 @@ export default function ReposicaoEstoque() {
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
 
   const escopo = painel?.escopo;
+  // Nome do comprador pelo código (selo "grupo de …" e aviso de compra cruzada).
+  const nomeComprador = useMemo(
+    () => new Map((painel?.compradores || []).map((c) => [String(c.codcomprador).trim(), c.nome])),
+    [painel?.compradores],
+  );
+  // Filtro efetivo: vazio = meus grupos (ou todos, se o login não tem comprador).
+  const compradorEfetivo = comprador || escopo?.meuComprador || 'todos';
 
   // filtros comuns a painel e lista (a situação só na lista)
   const qs = useCallback(
@@ -371,7 +378,19 @@ export default function ReposicaoEstoque() {
             </div>
           ),
           marca: <div className="max-w-[120px] truncate" title={r.marca || ''}>{r.marca}</div>,
-          grupo: <div className="max-w-[140px] truncate" title={r.grupo || ''}>{r.grupo}</div>,
+          grupo: (
+            <div className="flex max-w-[200px] items-center gap-1">
+              <span className="truncate" title={r.grupo || ''}>{r.grupo}</span>
+              {r.grupo_comprador && escopo?.meuComprador && r.grupo_comprador !== escopo.meuComprador && (
+                <span
+                  className="shrink-0 rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                  title="Grupo de outro comprador: pode comprar, mas o grupo é dele (e-mail e “não comprou” seguem com ele)"
+                >
+                  de {nomeComprador.get(r.grupo_comprador) || r.grupo_comprador}
+                </span>
+              )}
+            </div>
+          ),
           estoque: <div className={direita}>{inteiro(r.estoque)}</div>,
           pendente: <div className={direita}>{r.pendente ? inteiro(r.pendente) : '-'}</div>,
           media3: <div className={direita}>{inteiro(r.media3)}</div>,
@@ -515,28 +534,32 @@ export default function ReposicaoEstoque() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {escopo?.verTodos ? (
-              <select
-                className="h-8 rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
-                value={comprador}
-                onChange={(e) => {
-                  setComprador(e.target.value);
-                  setPagina(1);
-                }}
-                title="Comprador (grupos de produto do comprador)"
-              >
+            {/* Todo comprador escolhe: abre nos grupos dele, mas pode ver e comprar de qualquer grupo. */}
+            <select
+              className="h-8 rounded-md border border-gray-300 bg-white px-2 text-sm dark:border-zinc-600 dark:bg-zinc-800"
+              value={comprador}
+              onChange={(e) => {
+                setComprador(e.target.value);
+                setPagina(1);
+              }}
+              title="Grupos de produto de qual comprador"
+            >
+              {escopo?.meuComprador ? (
+                <>
+                  <option value="">Meus grupos ({nomeComprador.get(escopo.meuComprador) || escopo.meuComprador})</option>
+                  <option value="todos">Todos os compradores</option>
+                </>
+              ) : (
                 <option value="">Todos os compradores</option>
-                {(painel?.compradores || []).map((c) => (
+              )}
+              {(painel?.compradores || [])
+                .filter((c) => String(c.codcomprador).trim() !== escopo?.meuComprador)
+                .map((c) => (
                   <option key={c.codcomprador} value={c.codcomprador}>
                     {c.nome}
                   </option>
                 ))}
-              </select>
-            ) : escopo?.meuComprador ? (
-              <span className="text-sm text-gray-600 dark:text-gray-300">
-                Comprador: <b>{painel?.compradores?.[0]?.nome || escopo.meuComprador}</b>
-              </span>
-            ) : null}
+            </select>
             <button className={secundario} onClick={recarregar} disabled={carregando || carregandoPainel} title="Atualizar">
               <RefreshCw className={`h-4 w-4 ${carregandoPainel ? 'animate-spin' : ''}`} />
             </button>
@@ -700,7 +723,12 @@ export default function ReposicaoEstoque() {
         aberto={gerarAberto}
         itens={itensSel}
         compradores={painel?.compradores || []}
-        compradorPadrao={comprador || escopo?.meuComprador || null}
+        // A requisição fica no nome de quem está logado; só quem tem RPTD gera para outro comprador.
+        compradorPadrao={
+          escopo?.verTodos && comprador && comprador !== 'todos' ? comprador : escopo?.meuComprador || null
+        }
+        nomeComprador={nomeComprador}
+        pctFaixa={Number(painel?.parametros?.pct_discrepancia ?? 10)}
         podeEscolherComprador={!!escopo?.verTodos}
         onFechar={() => setGerarAberto(false)}
         onAlterar={alterar}
@@ -708,7 +736,7 @@ export default function ReposicaoEstoque() {
         onConcluido={recarregar}
       />
       <EnvioEmail aberto={envioAberto} verTodos={!!escopo?.verTodos} onFechar={() => setEnvioAberto(false)} />
-      <Discrepancias aberto={discAberto} comprador={comprador} onFechar={() => setDiscAberto(false)} />
+      <Discrepancias aberto={discAberto} comprador={compradorEfetivo} onFechar={() => setDiscAberto(false)} />
       {escopo?.podeParametros && (
         <Parametros
           aberto={paramAberto}

@@ -12,7 +12,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Método não permitido' });
   }
   try {
-    const e = await t.escopo(req, String(req.query.comprador || ''));
+    const e = await t.escopo(req, String(req.query.comprador || ''), { livre: true });
     if (!e) return res.status(403).json({ error: 'Sem acesso à Reposição de Estoque.' });
     const pool = getPgPool();
     const escopo = {
@@ -30,9 +30,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       t.parametros(pool),
       pool.query(
         `SELECT c.codcomprador, trim(c.nome) nome FROM db_manaus.dbcompradores c
-          WHERE ${e.verTodos ? 'EXISTS (SELECT 1 FROM db_manaus.dbgpprod g WHERE g.codcomprador = c.codcomprador)' : 'c.codcomprador = $1'}
+          WHERE EXISTS (SELECT 1 FROM db_manaus.dbgpprod g WHERE g.codcomprador = c.codcomprador)
           ORDER BY 2`,
-        e.verTodos ? [] : [e.meuComprador],
+        [],
       ),
     ]);
     return res.status(200).json({ escopo, compradores: compradores.rows, execucao, parametros, ...painel });

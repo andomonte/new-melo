@@ -75,6 +75,8 @@ export type Linha = {
   dias_falta: number;
   falta_chegada: number;
   perda_chegada: string;
+  /** comprador dono do grupo do produto (dbgpprod.codcomprador) */
+  grupo_comprador: string | null;
   /** soma dos equivalentes (mesmo grupo de equivalência); só informa, não entra no cálculo */
   equiv: {
     n: number; estoque: number; media3: number; parados: number; estoque_parado: number; top: string | null; top_media3: number;
@@ -103,6 +105,10 @@ export type ItemSel = {
   fornecedor: string | null;
   fornecedor_nome: string | null;
   fornecedor_origem: string | null;
+  /** comprador dono do grupo: difere do comprador da requisição na compra cruzada */
+  grupo_comprador: string | null;
+  /** quantidade fora da faixa da sugestão exige justificativa (migration 159) */
+  justificativa?: string;
 };
 
 export const paraSelecao = (r: Linha): ItemSel => ({
@@ -119,6 +125,7 @@ export const paraSelecao = (r: Linha): ItemSel => ({
   fornecedor: r.fornecedor,
   fornecedor_nome: r.fornecedor_nome,
   fornecedor_origem: r.fornecedor_origem,
+  grupo_comprador: r.grupo_comprador ?? null,
 });
 
 /** Por que a linha não pode ir para a requisição (null = pode). */

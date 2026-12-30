@@ -174,6 +174,9 @@ export default function EditRequisitionModal({
             marca: item.produto_marca || '',
             prcompra: parseFloat(item.preco_unitario) || 0,
             estoque: 0,
+            // justificativa da quantidade (migration 159); item que não mudar não pede de novo
+            justificativa: item.justificativa || null,
+            quantidade_original: parseFloat(item.quantidade),
           }));
 
           setProdutosSelecionados(itensMapeados);
@@ -395,12 +398,21 @@ export default function EditRequisitionModal({
 
       if (response.data.success) {
         // Atualizar produtos se houver mudanças
-        await api.put(
-          `/api/requisicoesCompra/${requisition.requisicao}/items`,
-          {
-            items: produtosSelecionados,
-          },
-        );
+        try {
+          await api.put(
+            `/api/requisicoesCompra/${requisition.requisicao}/items`,
+            {
+              items: produtosSelecionados,
+            },
+          );
+        } catch (erroItens: any) {
+          alertaCentral(
+            'Itens não atualizados',
+            `${erroItens?.response?.data?.message || 'Não foi possível gravar os itens.'}. Os dados da requisição foram salvos; ajuste os itens e salve de novo.`,
+            'warning',
+          );
+          return;
+        }
 
         alertaCentral(
           'Requisição atualizada!',
@@ -701,6 +713,7 @@ export default function EditRequisitionModal({
             setShowProdutosModal(false);
           }}
           produtosJaAdicionados={produtosSelecionados}
+          validarSugestao
         />
       )}
 
@@ -785,6 +798,11 @@ export default function EditRequisitionModal({
                         <div className="text-sm text-gray-500 dark:text-gray-400">
                           COD: {produto.codprod} | Marca: {produto.marca}
                         </div>
+                        {produto.justificativa && (
+                          <div className="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                            Justificativa: {produto.justificativa}
+                          </div>
+                        )}
                       </div>
 
                       {/* Quantidade */}

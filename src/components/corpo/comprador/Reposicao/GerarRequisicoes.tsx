@@ -1,14 +1,47 @@
 // Gerar requisições a partir dos itens marcados na Reposição de Estoque.
 // O comprador ajusta quantidade e fornecedor; a prévia mostra um grupo por fornecedor (itens,
 // valor a custo e chegada prevista). Ao confirmar, cria UMA requisição (tipo RP, rascunho) por
-// fornecedor — em lotes de até 250 itens, porque o nginx de homologação corta POST grande.
+// fornecedor — em lotes de até 250 itens e ~9 KB, porque o nginx de homologação corta POST grande.
+// Migration 159: quantidade fora da faixa da sugestão (pct da discrepância) exige justificativa por
+// item; item com equivalente em "Produto sobrando" é destacado e pede confirmação antes de gerar.
 import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { AlertTriangle, Loader2, Search, Trash2, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import { api, hojeMais, inteiro, moeda, primario, secundario, type ItemSel } from './comum';
+import {
+  CampoJustificativa,
+  buscarEquivalentesSobrando,
+  linhasEquivalentes,
+  mensagemEquivalentes,
+  type EquivalenteSobrando,
+} from '../RequisicoesCompra/components/SugestaoReposicao';
+import { foraDaSugestao, justificativaValida, limparJustificativa, textoFaixa } from '@/lib/compras/reposicao/faixaSugestao';
 
 const LOTE = 250;
+const LOTE_BYTES = 9000;
+
+type ItemEnvio = { c: string; q: number; j?: string };
+
+/** Quebra os itens em lotes de até LOTE itens e LOTE_BYTES de JSON (justificativas aumentam o corpo). */
+function lotes(itens: ItemEnvio[]): ItemEnvio[][] {
+  const saida: ItemEnvio[][] = [];
+  let atual: ItemEnvio[] = [];
+  let bytes = 0;
+  for (const it of itens) {
+    const n = JSON.stringify(it).length + 1;
+    if (atual.length && (atual.length >= LOTE || bytes + n > LOTE_BYTES)) {
+      saida.push(atual);
+      atual = [];
+      bytes = 0;
+    }
+    atual.push(it);
+    bytes += n;
+  }
+  if (atual.length) saida.push(atual);
+  return saida;
+}
 
 type Resultado = { credor: string; nome: string; reqs: string[]; inseridos: number; recusados: { codprod: string; motivo: string }[]; erro?: string };
 
@@ -75,6 +108,8 @@ export default function GerarRequisicoes({
   compradores,
   compradorPadrao,
   podeEscolherComprador,
+  nomeComprador,
+  pctFaixa = 10,
   onFechar,
   onAlterar,
   onRemover,
@@ -85,6 +120,9 @@ export default function GerarRequisicoes({
   compradores: { codcomprador: string; nome: string }[];
   compradorPadrao: string | null;
   podeEscolherComprador: boolean;
+  nomeComprador?: Map<string, string>;
+  /** faixa da sugestão sem justificativa (cmp_reposicao_parametro.pct_discrepancia) */
+  pctFaixa?: number;
   onFechar: () => void;
   onAlterar: (codprod: string, mud: Partial<ItemSel>) => void;
   onRemover: (codprods: string[]) => void;
@@ -94,6 +132,8 @@ export default function GerarRequisicoes({
   const [trocando, setTrocando] = useState<string | null>(null); // codprod ou 'grupo:<credor>'
   const [gerando, setGerando] = useState(false);
   const [resultado, setResultado] = useState<Resultado[] | null>(null);
+  const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar();
+  const [equivs, setEquivs] = useState<Record<string, EquivalenteSobrando[]>>({});
 
   useEffect(() => {
     if (aberto) {
@@ -101,6 +141,22 @@ export default function GerarRequisicoes({
       setComprador((c) => c || compradorPadrao || '');
     }
   }, [aberto, compradorPadrao]);
+
+  // Equivalentes em "Produto sobrando" dos itens selecionados (só informa; o comprador pode seguir)
+  const chaveCods = useMemo(() => itens.map((i) => i.codprod).sort().join(','), [itens]);
+  useEffect(() => {
+    if (!aberto || !chaveCods) return;
+    let vivo = true;
+    buscarEquivalentesSobrando(chaveCods.split(',')).then((m) => vivo && setEquivs(m));
+    return () => {
+      vivo = false;
+    };
+  }, [aberto, chaveCods]);
+
+  const sugeridaBase = (i: ItemSel) => Math.max(0, Math.trunc(Number(i.compra) || 0));
+  const fora = (i: ItemSel) => foraDaSugestao(Number(i.qtd) || 0, sugeridaBase(i), i.multiplo, pctFaixa);
+  const semJustificativa = itens.filter((i) => fora(i) && !justificativaValida(i.justificativa));
+  const comEquivalente = itens.filter((i) => equivs[i.codprod]?.length);
 
   const grupos = useMemo(() => {
     const m = new Map<string, { credor: string; nome: string; itens: ItemSel[]; custo: number; prazo: number }>();
@@ -118,11 +174,50 @@ export default function GerarRequisicoes({
   const semFornecedor = itens.filter((i) => !i.fornecedor).length;
   const qtdInvalida = itens.filter((i) => !(Number(i.qtd) > 0)).length;
   const total = grupos.reduce((s, g) => s + g.custo, 0);
+  // Compra cruzada: itens de grupo de outro comprador. Liberado; só avisa antes de gravar.
+  const cruzados = comprador ? itens.filter((i) => i.grupo_comprador && i.grupo_comprador !== comprador) : [];
+  const donosCruzados = [...new Set(cruzados.map((i) => nomeComprador?.get(String(i.grupo_comprador)) || String(i.grupo_comprador)))];
 
-  const gerar = async () => {
+  const gerar = () => {
     if (!comprador) return toast.error('Escolha o comprador.');
     if (semFornecedor) return toast.error(`${semFornecedor} item(ns) sem fornecedor.`);
     if (qtdInvalida) return toast.error(`${qtdInvalida} item(ns) com quantidade zerada.`);
+    if (semJustificativa.length) {
+      return toast.error(
+        `${semJustificativa.length} item(ns) com quantidade fora da faixa de ${pctFaixa}% da sugestão: escreva a justificativa de cada um.`,
+      );
+    }
+    const avisarEquivalentes = () => {
+      if (!comEquivalente.length) return executarGerar();
+      const porProduto: Record<string, EquivalenteSobrando[]> = {};
+      comEquivalente.forEach((i) => (porProduto[i.codprod] = equivs[i.codprod]));
+      pedirConfirmacao(executarGerar, {
+        title: 'Equivalentes com sobra',
+        message:
+          `${comEquivalente.length} item(ns) têm equivalente em "Produto sobrando":\n\n` +
+          mensagemEquivalentes(porProduto, (c) => {
+            const i = itens.find((x) => x.codprod === c);
+            return i ? `${i.ref || c} — ${i.descr}` : c;
+          }, 5) +
+          '\n\nAnalise se dá para vender o equivalente antes de comprar. Gerar mesmo assim?',
+        type: 'warning',
+        confirmText: 'Sim, gerar',
+        cancelText: 'Voltar',
+      });
+    };
+    if (!cruzados.length) return avisarEquivalentes();
+    pedirConfirmacao(avisarEquivalentes, {
+      title: 'Itens de grupos de outros compradores',
+      message:
+        `${cruzados.length} item(ns) são de grupos de outros compradores (${donosCruzados.join(', ')}). ` +
+        'A requisição fica no seu nome; o grupo continua com o comprador dele. Gerar mesmo assim?',
+      type: 'warning',
+      confirmText: 'Sim, gerar',
+      cancelText: 'Voltar',
+    });
+  };
+
+  const executarGerar = async () => {
     setGerando(true);
     const res: Resultado[] = [];
     const concluidos: string[] = [];
@@ -130,13 +225,18 @@ export default function GerarRequisicoes({
       const r: Resultado = { credor: g.credor, nome: g.nome, reqs: [], inseridos: 0, recusados: [] };
       let reqId: string | null = null;
       try {
-        for (let i = 0; i < g.itens.length; i += LOTE) {
-          const lote = g.itens.slice(i, i + LOTE);
+        const envio: ItemEnvio[] = g.itens.map((it) => {
+          const j = fora(it) ? limparJustificativa(it.justificativa) : null;
+          return j ? { c: it.codprod, q: Math.trunc(Number(it.qtd)), j } : { c: it.codprod, q: Math.trunc(Number(it.qtd)) };
+        });
+        for (const parte of lotes(envio)) {
+          const naParte = new Set(parte.map((x) => x.c));
+          const lote = g.itens.filter((it) => naParte.has(it.codprod));
           const x: { reqId: string | null; composto: string | null; inseridos: number; recusados: any[] } = await api<{ reqId: string | null; composto: string | null; inseridos: number; recusados: any[] }>(
             '/api/compras/reposicao/gerar',
             {
               method: 'POST',
-              body: JSON.stringify({ credor: g.credor, comprador, reqId, itens: lote.map((it) => ({ c: it.codprod, q: Math.trunc(Number(it.qtd)) })) }),
+              body: JSON.stringify({ credor: g.credor, comprador, reqId, itens: parte }),
             },
           );
           if (x.reqId) reqId = x.reqId;
@@ -235,6 +335,21 @@ export default function GerarRequisicoes({
                   <AlertTriangle className="h-4 w-4" /> {semFornecedor} sem fornecedor
                 </span>
               )}
+              {cruzados.length > 0 && (
+                <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400" title={donosCruzados.join(', ')}>
+                  <AlertTriangle className="h-4 w-4" /> {cruzados.length} de grupo(s) de outro comprador
+                </span>
+              )}
+              {comEquivalente.length > 0 && (
+                <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-4 w-4" /> {comEquivalente.length} com equivalente sobrando
+                </span>
+              )}
+              {semJustificativa.length > 0 && (
+                <span className="flex items-center gap-1 text-red-600 dark:text-red-400">
+                  <AlertTriangle className="h-4 w-4" /> {semJustificativa.length} fora da faixa de {pctFaixa}% sem justificativa
+                </span>
+              )}
             </div>
 
             {grupos.map((g) => (
@@ -285,24 +400,43 @@ export default function GerarRequisicoes({
                     {g.itens.map((i) => {
                       const q = Number(i.qtd) || 0;
                       const foraMultiplo = i.multiplo > 1 && q % i.multiplo !== 0;
+                      const foraFaixa = fora(i);
+                      const eqs = equivs[i.codprod];
                       return (
-                        <tr key={i.codprod} className="border-b dark:border-zinc-800">
+                        <React.Fragment key={i.codprod}>
+                        <tr className={foraFaixa ? '' : 'border-b dark:border-zinc-800'}>
                           <td className="max-w-[320px] truncate px-3 py-1" title={i.descr}>
                             <b>{i.codprod}</b> {i.descr}
+                            {eqs?.length ? (
+                              <span
+                                className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                                title={`Equivalentes em "Produto sobrando":\n${linhasEquivalentes(eqs).join('\n')}`}
+                              >
+                                {eqs.length} equiv. sobrando
+                              </span>
+                            ) : null}
                           </td>
                           <td className="whitespace-nowrap">{i.situacao.replace('Produto ', '').replace('Reposição ', '')}</td>
-                          <td className="text-right tabular-nums">{inteiro(i.sugerido)}</td>
+                          <td
+                            className="text-right tabular-nums"
+                            title={`Faixa sem justificativa: ${textoFaixa(sugeridaBase(i), i.multiplo, pctFaixa)} (±${pctFaixa}%)`}
+                          >
+                            {inteiro(i.sugerido)}
+                          </td>
                           <td className="text-right">
                             <input
                               type="number"
                               min={0}
                               step={i.multiplo > 1 ? i.multiplo : 1}
-                              className={`h-7 w-24 rounded border px-1 text-right text-xs dark:bg-zinc-800 ${foraMultiplo ? 'border-amber-500' : 'border-gray-300 dark:border-zinc-600'}`}
+                              className={`h-7 w-24 rounded border px-1 text-right text-xs dark:bg-zinc-800 ${foraMultiplo || foraFaixa ? 'border-amber-500' : 'border-gray-300 dark:border-zinc-600'}`}
                               // 0 aparece vazio: ao apagar e digitar de novo não fica "050"
                               value={i.qtd || ''}
                               placeholder="0"
                               onFocus={(e) => e.target.select()}
-                              title={foraMultiplo ? `Fora do múltiplo de compra (${i.multiplo})` : ''}
+                              title={[
+                                foraMultiplo ? `Fora do múltiplo de compra (${i.multiplo})` : '',
+                                foraFaixa ? `Fora da faixa da sugestão (${textoFaixa(sugeridaBase(i), i.multiplo, pctFaixa)}): justifique` : '',
+                              ].filter(Boolean).join(' · ')}
                               onChange={(e) => onAlterar(i.codprod, { qtd: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })}
                             />
                           </td>
@@ -329,6 +463,17 @@ export default function GerarRequisicoes({
                             </button>
                           </td>
                         </tr>
+                        {foraFaixa && (
+                          <tr className="border-b dark:border-zinc-800">
+                            <td colSpan={8} className="px-3 pb-1">
+                              <CampoJustificativa
+                                valor={i.justificativa}
+                                onChange={(v) => onAlterar(i.codprod, { justificativa: v })}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>
@@ -346,6 +491,7 @@ export default function GerarRequisicoes({
             </div>
           </div>
         )}
+        {ConfirmacaoSalvarModal}
       </DialogContent>
     </Dialog>
   );

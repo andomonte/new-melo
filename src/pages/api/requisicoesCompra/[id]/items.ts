@@ -1,7 +1,8 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
-import { AGORA_MANAUS, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
+import { AGORA_MANAUS, pctDiscrepancia, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
+import { foraDaSugestao, justificativaValida, limparJustificativa } from '@/lib/compras/reposicao/faixaSugestao';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Modelo novo de acessos: quem está no acesso novo precisa da ação (os demais: como hoje).
@@ -39,6 +40,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           ri.itr_quantidade_sugerida as quantidade_sugerida,
           ri.itr_data_sugestao as data_sugestao,
           ri.itr_quantidade_fechada as quantidade_fechada,
+          ri.itr_sugestao_situacao as sugestao_situacao,
+          ri.itr_justificativa as justificativa,
           (ri.itr_quantidade * ri.itr_pr_unitario) as preco_total,
           ROW_NUMBER() OVER (ORDER BY ri.itr_codprod) as item_seq,
           ri.itr_base_indicacao as observacao,
@@ -123,8 +126,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       try {
         // sugestão já gravada nos itens (relatório de discrepância): sobrevive à regravação
         const antes = await client.query(
-          `SELECT trim(itr_codprod) c, itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao
-             FROM cmp_it_requisicao WHERE itr_req_id = $1 AND itr_req_versao = 1`,
+          `SELECT trim(i.itr_codprod) c, i.itr_quantidade, i.itr_quantidade_sugerida, i.itr_data_sugestao, i.itr_sugestao_origem,
+                  i.itr_sugestao_situacao, i.itr_justificativa,
+                  COALESCE(NULLIF(p.multiplocompra, 0), NULLIF(p.multiplo, 0), 1)::float8 multiplo
+             FROM cmp_it_requisicao i LEFT JOIN dbprod p ON p.codprod = i.itr_codprod
+            WHERE i.itr_req_id = $1 AND i.itr_req_versao = 1`,
           [requisitionId]
         );
         const sugAntes = new Map(antes.rows.map((r: any) => [r.c, r]));
@@ -132,6 +138,35 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           .map((it: any) => String(it.produtoCodigo || it.codprod || '').trim())
           .filter((c: string) => c && !sugAntes.has(c));
         const sugNovas = await sugestoesReposicao(client, codsNovos);
+
+        // Justificativa (migration 159): item novo ou com quantidade alterada que sai da faixa da sugestão
+        // precisa dela. Item que não mudou fica como está (requisições antigas continuam editáveis).
+        const pct = await pctDiscrepancia(client);
+        const justificativaDe = (item: any, velho: any) =>
+          limparJustificativa(item.justificativa) ?? (velho ? velho.itr_justificativa : null);
+        const semJustificativa: string[] = [];
+        for (const item of items) {
+          const cod = String(item.produtoCodigo || item.codprod || '').trim();
+          const velho: any = sugAntes.get(cod);
+          const q = Number(item.quantidade || 1);
+          if (velho && Number(velho.itr_quantidade) === q) continue;
+          const sug = velho
+            ? velho.itr_sugestao_origem ? { sugerida: Number(velho.itr_quantidade_sugerida || 0), multiplo: Number(velho.multiplo) } : null
+            : sugNovas.get(cod) || null;
+          if (sug && foraDaSugestao(q, sug.sugerida, sug.multiplo, pct) && !justificativaValida(justificativaDe(item, velho))) {
+            semJustificativa.push(cod);
+          }
+        }
+        if (semJustificativa.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message:
+              `Quantidade fora da faixa de ${pct}% da sugestão da reposição sem justificativa: ` +
+              semJustificativa.slice(0, 10).join(', '),
+            semJustificativa,
+          });
+        }
 
         // Delete existing items
         await client.query(
@@ -144,9 +179,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           const insertQuery = `
             INSERT INTO cmp_it_requisicao 
             (itr_req_id, itr_req_versao, itr_codprod, itr_quantidade, itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida,
-             itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao)
+             itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao, itr_justificativa)
             VALUES ($1, 1, $2, $3, $4, $5, 0, $6::numeric,
-                    COALESCE($7::timestamp, CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END), $8::text, $9::text)
+                    COALESCE($7::timestamp, CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END), $8::text, $9::text, $10::text)
           `;
 
           for (let i = 0; i < items.length; i++) {
@@ -164,6 +199,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               velho ? velho.itr_data_sugestao : null,
               velho ? velho.itr_sugestao_origem : nova ? 'REQUISICAO' : null,
               velho ? velho.itr_sugestao_situacao : nova ? nova.situacao : null,
+              justificativaDe(item, velho),
             ]);
           }
         }

@@ -27,7 +27,7 @@ type Q = Pool | PoolClient;
 
 // ───────────────────────────────────────────── sugestão no item da requisição
 
-export type SugestaoItem = { sugerida: number; situacao: string };
+export type SugestaoItem = { sugerida: number; situacao: string; multiplo: number };
 
 /**
  * Sugestão da posição atual por produto. Faltando/Iminente/Breve = quantidade a comprar; demais
@@ -38,13 +38,58 @@ export async function sugestoesReposicao(q: Q, cods: string[]): Promise<Map<stri
   const mapa = new Map<string, SugestaoItem>();
   if (!lista.length) return mapa;
   const r = await q.query(
-    `SELECT trim(codprod) codprod, situacao, compra FROM db_manaus.cmp_reposicao_posicao
-      WHERE filial = $1 AND codprod = ANY($2)`,
+    `SELECT trim(rp.codprod) codprod, rp.situacao, rp.compra,
+            COALESCE(NULLIF(p.multiplocompra, 0), NULLIF(p.multiplo, 0), 1)::float8 multiplo
+       FROM db_manaus.cmp_reposicao_posicao rp
+       LEFT JOIN db_manaus.dbprod p ON p.codprod = rp.codprod
+      WHERE rp.filial = $1 AND rp.codprod = ANY($2)`,
     [FILIAL_POSICAO, lista],
   );
   for (const x of r.rows) {
     const compra = SITUACOES_COMPRA.includes(x.situacao) ? Math.max(0, Math.trunc(Number(x.compra || 0))) : 0;
-    mapa.set(String(x.codprod), { sugerida: compra, situacao: String(x.situacao) });
+    mapa.set(String(x.codprod), { sugerida: compra, situacao: String(x.situacao), multiplo: Number(x.multiplo) || 1 });
+  }
+  return mapa;
+}
+
+/** Percentual da faixa da sugestão (o mesmo da discrepância) — justificativa por item, migration 159. */
+export async function pctDiscrepancia(q: Q): Promise<number> {
+  return (await limites(q, FILIAL_POSICAO)).pct;
+}
+
+export type EquivalenteSobrando = {
+  codprod: string; ref: string | null; descr: string | null; marca: string | null; estoque: number; sobra: number;
+};
+
+/**
+ * Equivalentes (mesmo dbprod.codgpe, o grupo do F9) em situação "Produto sobrando" na posição da
+ * reposição, por produto: até 5, os de maior sobra primeiro. Para o alerta ao incluir o item na
+ * requisição; o comprador pode seguir.
+ */
+export async function equivalentesSobrando(q: Q, cods: string[]): Promise<Map<string, EquivalenteSobrando[]>> {
+  const lista = [...new Set(cods.map((c) => String(c || '').trim()).filter(Boolean))];
+  const mapa = new Map<string, EquivalenteSobrando[]>();
+  if (!lista.length) return mapa;
+  const r = await q.query(
+    `WITH alvo AS (SELECT codprod, codgpe FROM db_manaus.dbprod
+                    WHERE codprod = ANY($2) AND codgpe IS NOT NULL AND trim(codgpe) <> ''),
+          eq AS (SELECT trim(a.codprod) alvo, trim(o.codprod) codprod, trim(o.ref) ref, trim(o.descr) descr,
+                        trim(ma.descr) marca, GREATEST(COALESCE(rp.estoque, 0), 0)::int estoque,
+                        GREATEST(COALESCE(rp.posicao, 0) - COALESCE(rp.necessidade, 0), 0)::int sobra,
+                        row_number() OVER (PARTITION BY a.codprod
+                                           ORDER BY COALESCE(rp.posicao, 0) - COALESCE(rp.necessidade, 0) DESC) n
+                   FROM alvo a
+                   JOIN db_manaus.dbprod o ON o.codgpe = a.codgpe AND o.codprod <> a.codprod AND COALESCE(o.excluido, 0) <> 1
+                   JOIN db_manaus.cmp_reposicao_posicao rp ON rp.codprod = o.codprod AND rp.filial = $1
+                                                          AND rp.situacao = 'Produto sobrando'
+                   LEFT JOIN db_manaus.dbmarcas ma ON ma.codmarca = o.codmarca)
+     SELECT * FROM eq WHERE n <= 5 ORDER BY alvo, n`,
+    [FILIAL_POSICAO, lista],
+  );
+  for (const x of r.rows) {
+    const k = String(x.alvo);
+    if (!mapa.has(k)) mapa.set(k, []);
+    mapa.get(k)!.push({ codprod: x.codprod, ref: x.ref, descr: x.descr, marca: x.marca, estoque: x.estoque, sobra: x.sobra });
   }
   return mapa;
 }
@@ -101,6 +146,9 @@ export type LinhaDiscrepancia = {
   grupo: string | null;
   codcomprador: string | null;
   comprador: string | null;
+  /** dono do grupo do produto (dbgpprod.codcomprador): difere de quem comprou na compra cruzada */
+  codresponsavel: string | null;
+  responsavel: string | null;
   data: string | null; // DD/MM/YYYY: dia da ordem; aguardando = dia da sugestão; não comprou = última foto
   data_sugestao: string | null; // dia em que o item entrou na requisição
   ordem: string | null; // número(s) da ordem de compra
@@ -115,6 +163,7 @@ export type LinhaDiscrepancia = {
   fornecedor: string | null;
   origem: string | null;
   dias_sugerido: number | null; // não comprou: em quantas fotos do período esteve sugerido
+  justificativa: string | null; // do comprador, quando a quantidade saiu da faixa (migration 159)
 };
 
 export type ResumoCaso = { itens: number; valor: number };
@@ -176,12 +225,14 @@ export async function relatorioDiscrepancia(q: Q, f: FiltroDiscrepancia): Promis
      )
      SELECT trim(it.itr_codprod) codprod, trim(p.ref) ref, trim(p.descr) descr, trim(ma.descr) marca, trim(g.descr) grupo,
             trim(r.req_codcomprador) codcomprador, trim(cp.nome) comprador,
+            NULLIF(trim(g.codcomprador), '') codresponsavel, trim(cg.nome) responsavel,
             to_char(it.itr_data_sugestao, 'DD/MM/YYYY') data_sugestao, to_char(o.data_ordem, 'DD/MM/YYYY') data_ordem,
             o.ordens, it.itr_sugestao_situacao situacao,
             COALESCE(it.itr_quantidade_sugerida, 0)::float8 sugerida, COALESCE(it.itr_quantidade, 0)::float8 comprada,
             COALESCE(it.itr_pr_unitario, 0)::float8 custo,
             COALESCE(NULLIF(trim(r.req_id_composto), ''), 'REQ-' || lpad(r.req_id::text, 6, '0')) requisicao,
-            trim(r.req_cod_credor) || COALESCE(' - ' || trim(cr.nome), '') fornecedor, it.itr_sugestao_origem origem
+            trim(r.req_cod_credor) || COALESCE(' - ' || trim(cr.nome), '') fornecedor, it.itr_sugestao_origem origem,
+            it.itr_justificativa justificativa
        FROM its it
        JOIN ultima u ON u.req_id = it.itr_req_id AND u.v = it.itr_req_versao
        JOIN db_manaus.cmp_requisicao r ON r.req_id = it.itr_req_id AND r.req_versao = it.itr_req_versao
@@ -189,12 +240,14 @@ export async function relatorioDiscrepancia(q: Q, f: FiltroDiscrepancia): Promis
        LEFT JOIN db_manaus.dbmarcas ma ON ma.codmarca = p.codmarca
        LEFT JOIN db_manaus.dbgpprod g ON g.codgpp = p.codgpp
        LEFT JOIN db_manaus.dbcompradores cp ON cp.codcomprador = r.req_codcomprador
+       LEFT JOIN db_manaus.dbcompradores cg ON cg.codcomprador = g.codcomprador
        LEFT JOIN db_manaus.dbcredor cr ON cr.cod_credor = r.req_cod_credor
        LEFT JOIN ord o ON o.orc_req_id = it.itr_req_id AND o.orc_req_versao = it.itr_req_versao
       WHERE COALESCE(r.req_status, '') <> 'C'
         AND ((o.data_ordem >= $1::date AND o.data_ordem < $2::date + 1)
           OR (o.data_ordem IS NULL AND COALESCE(r.req_status, '') <> 'R' AND it.itr_data_sugestao >= $1::date))
-        AND ($3::text IS NULL OR trim(r.req_codcomprador) = $3)
+        -- o filtro de comprador pega quem comprou OU o dono do grupo (compra cruzada aparece para os dois)
+        AND ($3::text IS NULL OR trim(r.req_codcomprador) = $3 OR trim(g.codcomprador) = $3)
       ORDER BY it.itr_data_sugestao, r.req_id`,
     [f.de, f.ate, comprador],
   );
@@ -207,11 +260,13 @@ export async function relatorioDiscrepancia(q: Q, f: FiltroDiscrepancia): Promis
     linhas.push({
       caso: temOrdem ? classificar(sug, q2, custo, pct, valorMin) : 'AGUARDANDO',
       codprod: x.codprod, ref: x.ref, descr: x.descr, marca: x.marca, grupo: x.grupo,
-      codcomprador: x.codcomprador, comprador: x.comprador, data: temOrdem ? x.data_ordem : x.data_sugestao,
+      codcomprador: x.codcomprador, comprador: x.comprador, codresponsavel: x.codresponsavel, responsavel: x.responsavel,
+      data: temOrdem ? x.data_ordem : x.data_sugestao,
       data_sugestao: x.data_sugestao, ordem: x.ordens || null, situacao: x.situacao,
       sugerida: sug, comprada: q2, diferenca: dif, pct: sug > 0 ? Math.round((q2 * 100) / sug) : null,
       custo, valor: Math.round(dif * custo * 100) / 100,
       requisicao: x.requisicao, fornecedor: x.fornecedor, origem: x.origem, dias_sugerido: null,
+      justificativa: x.justificativa || null,
     });
   }
   const itensComparados = linhas.filter((l) => l.caso !== 'AGUARDANDO').length;
@@ -263,9 +318,10 @@ export async function relatorioDiscrepancia(q: Q, f: FiltroDiscrepancia): Promis
       linhas.push({
         caso: 'NAO_COMPROU',
         codprod: x.codprod, ref: x.ref, descr: x.descr, marca: x.marca, grupo: x.grupo,
-        codcomprador: x.codcomprador, comprador: x.comprador, data: x.data, data_sugestao: null, ordem: null,
+        codcomprador: x.codcomprador, comprador: x.comprador, codresponsavel: x.codcomprador, responsavel: x.comprador,
+        data: x.data, data_sugestao: null, ordem: null,
         situacao: x.situacao, sugerida: sug, comprada: 0, diferenca: -sug, pct: 0, custo, valor: Math.round(-sug * custo * 100) / 100,
-        requisicao: null, fornecedor: null, origem: null, dias_sugerido: x.dias,
+        requisicao: null, fornecedor: null, origem: null, dias_sugerido: x.dias, justificativa: null,
       });
     }
   }
@@ -296,9 +352,9 @@ export async function planilhaDiscrepancia(rel: Relatorio): Promise<Buffer> {
   ]);
   ws.addRow([]);
   const cab = ws.addRow([
-    'Caso', 'Comprador', 'Data da ordem', 'Ordem', 'Requisição', 'Data da sugestão', 'Fornecedor', 'Referência', 'Código',
+    'Caso', 'Comprador', 'Responsável do grupo', 'Data da ordem', 'Ordem', 'Requisição', 'Data da sugestão', 'Fornecedor', 'Referência', 'Código',
     'Descrição', 'Marca', 'Grupo', 'Situação no dia', 'Sugerido', 'Comprado', 'Diferença', '% do sugerido', 'Custo (R$)',
-    'Diferença (R$)', 'Dias sugerido',
+    'Diferença (R$)', 'Dias sugerido', 'Justificativa do comprador',
   ]);
   cab.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   cab.eachCell((c) => (c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4E89' } }));
@@ -306,17 +362,18 @@ export async function planilhaDiscrepancia(rel: Relatorio): Promise<Buffer> {
   const linhas = [...rel.linhas].sort((a, b) => ordem.indexOf(a.caso) - ordem.indexOf(b.caso) || Math.abs(b.valor) - Math.abs(a.valor));
   for (const l of linhas) {
     ws.addRow([
-      ROTULO_CASO[l.caso], [l.codcomprador, l.comprador].filter(Boolean).join(' - '), l.ordem ? l.data : null, l.ordem,
+      ROTULO_CASO[l.caso], [l.codcomprador, l.comprador].filter(Boolean).join(' - '),
+      [l.codresponsavel, l.responsavel].filter(Boolean).join(' - '), l.ordem ? l.data : null, l.ordem,
       l.requisicao, l.caso === 'NAO_COMPROU' ? null : l.data_sugestao, l.fornecedor, l.ref, l.codprod, l.descr, l.marca,
       l.grupo, l.situacao, l.sugerida, l.comprada, l.diferenca, l.pct === null ? null : l.pct / 100, l.custo, l.valor,
-      l.dias_sugerido,
+      l.dias_sugerido, l.justificativa,
     ]);
   }
-  ws.getColumn(17).numFmt = '0%';
-  ws.getColumn(18).numFmt = '#,##0.00';
+  ws.getColumn(18).numFmt = '0%';
   ws.getColumn(19).numFmt = '#,##0.00';
-  [16, 22, 12, 12, 16, 14, 30, 18, 9, 40, 16, 22, 18, 10, 10, 10, 12, 12, 14, 12].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  ws.getColumn(20).numFmt = '#,##0.00';
+  [16, 22, 22, 12, 12, 16, 14, 30, 18, 9, 40, 16, 22, 18, 10, 10, 10, 12, 12, 14, 12, 50].forEach((w, i) => (ws.getColumn(i + 1).width = w));
   ws.views = [{ state: 'frozen', ySplit: 4 }];
-  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 20 } };
+  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 22 } };
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

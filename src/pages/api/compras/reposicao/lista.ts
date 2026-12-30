@@ -12,7 +12,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Método não permitido' });
   }
   try {
-    const e = await t.escopo(req, String(req.query.comprador || ''));
+    const e = await t.escopo(req, String(req.query.comprador || ''), { livre: true });
     if (!e) return res.status(403).json({ error: 'Sem acesso à Reposição de Estoque.' });
     if (e.semComprador) return res.status(200).json({ total: 0, rows: [] });
     const pool = getPgPool();

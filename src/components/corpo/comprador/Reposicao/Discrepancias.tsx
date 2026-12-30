@@ -10,10 +10,12 @@ import { baixar } from './Arquivos';
 type Caso = 'A_MAIS' | 'A_MENOS' | 'NAO_COMPROU' | 'DENTRO' | 'AGUARDANDO';
 type Linha = {
   caso: Caso; codprod: string; ref: string | null; descr: string | null; marca: string | null; grupo: string | null;
-  codcomprador: string | null; comprador: string | null; data: string | null; situacao: string | null;
+  codcomprador: string | null; comprador: string | null; codresponsavel: string | null; responsavel: string | null;
+  data: string | null; situacao: string | null;
   data_sugestao: string | null; ordem: string | null;
   sugerida: number; comprada: number; diferenca: number; pct: number | null; custo: number; valor: number;
   requisicao: string | null; fornecedor: string | null; origem: string | null; dias_sugerido: number | null;
+  justificativa: string | null;
 };
 type Relatorio = {
   de: string; ate: string; pct: number; valorMinimo: number; diasFoto: number; itensComparados: number;
@@ -83,7 +85,7 @@ export default function Discrepancias({ aberto, comprador, onFechar }: { aberto:
     const b = busca.trim().toUpperCase();
     return rel.linhas
       .filter((l) => (caso ? l.caso === caso : !['DENTRO', 'AGUARDANDO'].includes(l.caso)))
-      .filter((l) => !b || [l.ref, l.codprod, l.descr, l.marca, l.comprador, l.requisicao, l.fornecedor].some((x) => String(x || '').toUpperCase().includes(b)))
+      .filter((l) => !b || [l.ref, l.codprod, l.descr, l.marca, l.comprador, l.responsavel, l.requisicao, l.fornecedor, l.justificativa].some((x) => String(x || '').toUpperCase().includes(b)))
       .sort((a, b2) => Math.abs(b2.valor) - Math.abs(a.valor));
   }, [rel, caso, busca]);
 
@@ -180,7 +182,7 @@ export default function Discrepancias({ aberto, comprador, onFechar }: { aberto:
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10 bg-gray-100 text-left dark:bg-zinc-800">
                   <tr>
-                    {['Caso', 'Referência', 'Descrição', 'Marca', 'Comprador', 'Data', 'Situação no dia', 'Sugerido', 'Comprado', 'Diferença', '% sug.', 'Dif. (R$)', 'Requisição', 'Ordem', 'Fornecedor'].map((h) => (
+                    {['Caso', 'Referência', 'Descrição', 'Marca', 'Comprador', 'Responsável do grupo', 'Data', 'Situação no dia', 'Sugerido', 'Comprado', 'Diferença', '% sug.', 'Dif. (R$)', 'Requisição', 'Ordem', 'Fornecedor', 'Justificativa'].map((h) => (
                       <th key={h} className={`whitespace-nowrap px-2 py-1.5 font-semibold ${['Sugerido', 'Comprado', 'Diferença', '% sug.', 'Dif. (R$)'].includes(h) ? 'text-right' : ''}`}>
                         {h}
                       </th>
@@ -201,6 +203,12 @@ export default function Discrepancias({ aberto, comprador, onFechar }: { aberto:
                         </td>
                         <td className="whitespace-nowrap px-2 py-1">{l.marca}</td>
                         <td className="whitespace-nowrap px-2 py-1">{[l.codcomprador, l.comprador].filter(Boolean).join(' - ')}</td>
+                        <td
+                          className={`whitespace-nowrap px-2 py-1 ${l.codresponsavel && l.codresponsavel !== l.codcomprador ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-500'}`}
+                          title={l.codresponsavel && l.codresponsavel !== l.codcomprador ? 'Compra cruzada: o grupo é de outro comprador' : ''}
+                        >
+                          {[l.codresponsavel, l.responsavel].filter(Boolean).join(' - ')}
+                        </td>
                         <td
                           className="whitespace-nowrap px-2 py-1"
                           title={
@@ -227,12 +235,15 @@ export default function Discrepancias({ aberto, comprador, onFechar }: { aberto:
                         <td className="max-w-[200px] truncate px-2 py-1" title={l.fornecedor || ''}>
                           {l.fornecedor || '-'}
                         </td>
+                        <td className="max-w-[260px] truncate px-2 py-1" title={l.justificativa || ''}>
+                          {l.justificativa || '-'}
+                        </td>
                       </tr>
                     );
                   })}
                   {!linhas.length && (
                     <tr>
-                      <td colSpan={15} className="px-2 py-8 text-center text-sm text-gray-400">
+                      <td colSpan={17} className="px-2 py-8 text-center text-sm text-gray-400">
                         {carregando ? 'carregando…' : 'Nenhuma linha neste período.'}
                       </td>
                     </tr>

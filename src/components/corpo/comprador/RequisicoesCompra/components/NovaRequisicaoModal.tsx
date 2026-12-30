@@ -22,7 +22,8 @@ import { useConfirmarSalvar } from '@/hooks/useConfirmarSalvar';
 import FormFooter2 from '@/components/common/FormFooter2';
 import ComboboxInput from '@/components/common/ComboboxInput';
 import { AdicionarProdutosModal } from './AdicionarProdutosModal';
-import { SugestaoReposicao, useSugestoesReposicao } from './SugestaoReposicao';
+import { CampoJustificativa, SugestaoReposicao, precisaJustificar, useSugestoesReposicao } from './SugestaoReposicao';
+import { justificativaValida } from '@/lib/compras/reposicao/faixaSugestao';
 import { TiShoppingCart } from 'react-icons/ti';
 import { useRouter } from 'next/router';
 import DatePicker from 'react-datepicker';
@@ -333,6 +334,19 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
       errors.push('É necessário adicionar pelo menos um produto');
     }
 
+    // Quantidade fora da faixa da sugestão da reposição: justificativa por item (migration 159)
+    const semJustificativa = produtosSelecionados.filter(
+      (p) =>
+        precisaJustificar(sugestoes[String(p.codprod).trim()], p.quantidade || 1) && !justificativaValida(p.justificativa),
+    );
+    if (semJustificativa.length > 0) {
+      errors.push(
+        `${semJustificativa.length} item(ns) com quantidade fora da faixa da sugestão sem justificativa ` +
+          `(${semJustificativa.map((p) => p.ref || p.codprod).slice(0, 6).join(', ')}${semJustificativa.length > 6 ? '…' : ''}). ` +
+          'Justifique em "Produtos Adicionados" ou no carrinho.',
+      );
+    }
+
     if (errors.length > 0) {
       pedirConfirmacao(() => {}, {
         title: 'Campos obrigatórios não preenchidos',
@@ -423,7 +437,8 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
                         codprod: produto.codprod,
                         quantidade: produto.quantidade || 1,
                         preco_unitario: produto.preco_unitario || produto.prcompra || 0,
-                        observacao: produto.observacao || ''
+                        observacao: produto.observacao || '',
+                        justificativa: produto.justificativa || null,
                       }))
                     };
 
@@ -441,11 +456,14 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
                       description: `Requisição criada com ${produtosSelecionados.length} item(ns) adicionado(s).`,
                       variant: "default",
                     });
-                  } catch (itemError) {
+                  } catch (itemError: any) {
                     console.error('Erro ao salvar itens:', itemError);
+                    const msgServidor = itemError?.response?.data?.message;
                     toast({
                       title: "Requisição criada, mas erro ao salvar itens",
-                      description: "A requisição foi criada, mas alguns itens podem não ter sido salvos. Verifique e edite se necessário.",
+                      description: msgServidor
+                        ? `${msgServidor}. Edite a requisição para incluir os itens.`
+                        : "A requisição foi criada, mas alguns itens podem não ter sido salvos. Verifique e edite se necessário.",
                       variant: "destructive",
                     });
                   }
@@ -741,6 +759,7 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
           }}
           produtosJaAdicionados={produtosSelecionados}
           codCredor={formData.fornecedor?.cod_credor}
+          validarSugestao
         />
       )}
 
@@ -825,6 +844,19 @@ export const NovaRequisicaoModal: React.FC<NovaRequisicaoModalProps> = ({
                               {produto.marca && <span className="ml-3"><span className="font-medium">Marca:</span> {produto.marca}</span>}
                             </div>
                             <SugestaoReposicao s={sugestoes[String(produto.codprod).trim()]} quantidade={produto.quantidade || 1} />
+                            {(precisaJustificar(sugestoes[String(produto.codprod).trim()], produto.quantidade || 1) ||
+                              produto.justificativa) && (
+                              <CampoJustificativa
+                                className="mt-1 max-w-xl"
+                                valor={produto.justificativa}
+                                disabled={!estaMarcado}
+                                onChange={(v) => {
+                                  const novoProdutos = [...produtosSelecionados];
+                                  novoProdutos[index] = { ...novoProdutos[index], justificativa: v };
+                                  setProdutosSelecionados(novoProdutos);
+                                }}
+                              />
+                            )}
                             {produto.observacao && (
                               <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">
                                 <span className="font-medium">Obs:</span> {produto.observacao}

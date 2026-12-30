@@ -3,7 +3,8 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { pool } from '@/lib/db';
 import { gerarDetalhesAdicaoItensEmLote, type ProdutoInfo } from '@/lib/compras/historicoHelper';
 import { semNenhumaAcao } from '@/lib/acessos/exigirAcao';
-import { AGORA_MANAUS, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
+import { AGORA_MANAUS, pctDiscrepancia, sugestoesReposicao } from '@/lib/compras/reposicao/discrepancia';
+import { foraDaSugestao, justificativaValida, limparJustificativa } from '@/lib/compras/reposicao/faixaSugestao';
 
 interface BatchItemRequest {
   req_id: number | string;
@@ -15,6 +16,8 @@ interface BatchItemRequest {
     quantidade: number;
     preco_unitario: number;
     observacao?: string;
+    /** obrigatória quando a quantidade sai da faixa da sugestão da reposição (migration 159) */
+    justificativa?: string | null;
   }>;
 }
 
@@ -82,6 +85,21 @@ export default async function handler(
     const produtosMap = new Map(produtosResult.rows.map(p => [p.codprod, p]));
     // sugestão da Reposição de Estoque no dia (relatório de discrepância); fora da posição = sem sugestão
     const sugestoes = await sugestoesReposicao(client, codprods);
+    const pct = await pctDiscrepancia(client);
+    const semJustificativa = items.filter((it) => {
+      const s = sugestoes.get(it.codprod);
+      return s && foraDaSugestao(Number(it.quantidade), s.sugerida, s.multiplo, pct) && !justificativaValida(it.justificativa);
+    });
+    if (semJustificativa.length) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        success: false,
+        message:
+          `Quantidade fora da faixa de ${pct}% da sugestão da reposição sem justificativa: ` +
+          semJustificativa.map((it) => it.codprod).slice(0, 10).join(', '),
+        semJustificativa: semJustificativa.map((it) => it.codprod),
+      });
+    }
 
     // Inserir todos os itens
     const insertedItems: any[] = [];
@@ -94,14 +112,15 @@ export default async function handler(
         INSERT INTO cmp_it_requisicao (
           itr_req_id, itr_req_versao, itr_codprod, itr_quantidade,
           itr_pr_unitario, itr_base_indicacao, itr_quantidade_atendida,
-          itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao
+          itr_quantidade_sugerida, itr_data_sugestao, itr_sugestao_origem, itr_sugestao_situacao, itr_justificativa
         ) VALUES ($1, $2, $3, $4, $5, $6, 0, $7::numeric,
-                  CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END, $8::text, $9::text)
+                  CASE WHEN $8::text IS NULL THEN NULL ELSE ${AGORA_MANAUS} END, $8::text, $9::text, $10::text)
         ON CONFLICT (itr_req_id, itr_req_versao, itr_codprod)
         DO UPDATE SET
           itr_quantidade = cmp_it_requisicao.itr_quantidade + EXCLUDED.itr_quantidade,
           itr_pr_unitario = EXCLUDED.itr_pr_unitario,
-          itr_base_indicacao = EXCLUDED.itr_base_indicacao
+          itr_base_indicacao = EXCLUDED.itr_base_indicacao,
+          itr_justificativa = COALESCE(EXCLUDED.itr_justificativa, cmp_it_requisicao.itr_justificativa)
         RETURNING *
       `;
 
@@ -115,6 +134,7 @@ export default async function handler(
         sugestoes.get(item.codprod)?.sugerida ?? null,
         sugestoes.has(item.codprod) ? 'REQUISICAO' : null,
         sugestoes.get(item.codprod)?.situacao ?? null,
+        limparJustificativa(item.justificativa),
       ]);
 
       insertedItems.push(rows[0]);

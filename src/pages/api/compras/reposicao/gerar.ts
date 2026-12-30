@@ -1,5 +1,5 @@
 // POST /api/compras/reposicao/gerar
-//   { credor, comprador, itens: [{ c: codprod, q: quantidade }], reqId? }
+//   { credor, comprador, itens: [{ c: codprod, q: quantidade, j?: justificativa }], reqId? }
 // Cria UMA requisição de reposição (tipo RP, status P) para o fornecedor. A tela envia um
 // fornecedor por vez, em lotes de até 250 itens (corpo pequeno: o nginx corta POST grande);
 // do 2º lote em diante manda o reqId devolvido pelo 1º.
@@ -23,7 +23,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const r = await t.gerarRequisicao(getPgPool(), e, {
       credor: b.credor,
       comprador: b.comprador,
-      itens: Array.isArray(b.itens) ? b.itens : [],
+      itens: Array.isArray(b.itens) ? b.itens : [], // [{ c, q, j? }] — j = justificativa
       reqId: b.reqId ?? null,
     });
     return res.status(200).json(r);

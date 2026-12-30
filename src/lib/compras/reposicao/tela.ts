@@ -5,9 +5,11 @@
  * o detalhe do produto e a geração de requisições de compra (cmp_requisicao/cmp_it_requisicao).
  *
  * Escopo (como o Dashboard de Compras):
- *  - comprador = tb_user_perfil.codcomprador do login na filial; vê os produtos dos grupos dele
- *    (dbgpprod.codcomprador);
- *  - função RPTD ("ver todos os compradores") → vê tudo e escolhe o comprador;
+ *  - comprador = tb_user_perfil.codcomprador do login na filial; a tela abre nos grupos dele
+ *    (dbgpprod.codcomprador), mas TODO comprador pode ver e comprar produto de qualquer grupo
+ *    (decisão de 30/12/2026: compra cruzada só avisa; e-mail e "não comprou" seguem do dono do grupo);
+ *  - função RPTD ("ver todos os compradores") → gera requisição em nome de outro comprador, vê a
+ *    discrepância de todos e os anexos completos do e-mail;
  *  - função RPPA → altera parâmetros e recalcula a filial;
  *  - gerar requisição = ação nova-requisicao de Requisições de Compra.
  */
@@ -18,6 +20,7 @@ import { getPgPool } from '@/lib/pg';
 import { getUserFromRequest } from '@/lib/authHelper';
 import { usuarioPossuiFuncao, usuarioPossuiTela } from '@/lib/permissoes';
 import { podeAcao } from '@/lib/acessos/exigirAcao';
+import { foraDaSugestao, justificativaValida, limparJustificativa } from './faixaSugestao';
 
 export const TELA = '/compras/reposicao';
 export const SITUACOES = ['Produto faltando', 'Reposição iminente', 'Comprar em breve', 'Produto sobrando'] as const;
@@ -38,12 +41,17 @@ export type Escopo = {
   podeParametros: boolean;
   podeGerar: boolean;
   meuComprador: string | null;
-  /** comprador do filtro: null = todos (só quem tem RPTD) */
+  /** comprador do filtro: null = todos */
   comprador: string | null;
   semComprador: boolean;
 };
 
-export async function escopo(req: NextApiRequest, pedido?: string): Promise<Escopo | null> {
+/**
+ * opcoes.livre = telas de consulta da reposição (painel, lista, perda, arquivos): qualquer comprador
+ * escolhe o filtro — vazio = os grupos dele (todos, se o login não tem comprador), 'todos' ou um código.
+ * Sem livre (discrepância, e-mail): sem RPTD fica preso ao próprio comprador, como antes.
+ */
+export async function escopo(req: NextApiRequest, pedido?: string, opcoes?: { livre?: boolean }): Promise<Escopo | null> {
   const login = getUserFromRequest(req)?.login_user_login?.trim() || '';
   if (!login) return null;
   if (!(await usuarioPossuiTela(req, TELA))) return null;
@@ -61,6 +69,10 @@ export async function escopo(req: NextApiRequest, pedido?: string): Promise<Esco
       .then((r) => (r.rows[0]?.c as string | undefined) ?? null),
   ]);
   const p = String(pedido || '').trim();
+  if (opcoes?.livre) {
+    const comprador = p === 'todos' ? null : p || meu || null;
+    return { login, verTodos, podeParametros, podeGerar, meuComprador: meu, comprador, semComprador: false };
+  }
   const comprador = verTodos ? (p && p !== 'todos' ? p : null) : meu;
   return { login, verTodos, podeParametros, podeGerar, meuComprador: meu, comprador, semComprador: !verTodos && !meu };
 }
@@ -267,7 +279,8 @@ const CAMPOS_LISTA = `rp.codprod, trim(p.ref) ref, trim(p.descr) descr, trim(ma.
   ((${UNIDADES}) * ${CUSTO})::numeric(16,2) valor_custo, rp.impacto, rp.exposicao, rp.vendas, rp.metodo, rp.variacao,
   rp.internacional, rp.instante, COALESCE(NULLIF(p.multiplocompra, 0), NULLIF(p.multiplo, 0), 1) multiplo,
   upper(trim(COALESCE(p.inf, ''))) inf, COALESCE(p.excluido, 0) excluido, trim(p.unimed) unimed,
-  ${DIAS_FALTA}::int dias_falta, (${FALTA_UN})::int falta_chegada, ${PERDA_CHEGADA}::numeric(16,2) perda_chegada`;
+  ${DIAS_FALTA}::int dias_falta, (${FALTA_UN})::int falta_chegada, ${PERDA_CHEGADA}::numeric(16,2) perda_chegada,
+  NULLIF(trim(g.codcomprador), '') grupo_comprador`;
 
 export async function lista(
   pool: Pool,
@@ -510,7 +523,7 @@ export async function detalhe(pool: Pool, e: Escopo, codprod: string) {
   );
   if (!r.rows.length) return null;
   const row = r.rows[0];
-  if (e.comprador && String(row.codcomprador || '').trim() !== e.comprador) return null;
+  // Qualquer comprador abre o detalhe de qualquer produto (compra cruzada liberada em 30/12/2026).
   const [comp] = await complementar(pool, [row]);
   const pedidos = await pool.query(
     `SELECT 'OC' tipo, o.orc_id doc, r.req_id, trim(r.req_cod_credor) credor, trim(c.nome) fornecedor,
@@ -540,7 +553,8 @@ export async function detalhe(pool: Pool, e: Escopo, codprod: string) {
 
 // ───────────────────────────────────────────── gerar requisição
 
-export type ItemGerar = { c: string; q: number };
+/** j = justificativa do comprador (obrigatória quando a quantidade sai da faixa da sugestão, migration 159) */
+export type ItemGerar = { c: string; q: number; j?: string | null };
 export type Recusado = { codprod: string; motivo: string };
 
 /**
@@ -556,7 +570,7 @@ export async function gerarRequisicao(
   const credor = String(dados.credor || '').trim();
   const comprador = String(dados.comprador || '').trim();
   const itens = (dados.itens || [])
-    .map((i) => ({ c: String(i.c || '').trim(), q: Math.trunc(Number(i.q)) }))
+    .map((i) => ({ c: String(i.c || '').trim(), q: Math.trunc(Number(i.q)), j: limparJustificativa(i.j) }))
     .filter((i) => i.c);
   if (!credor) throw new ErroTela('Informe o fornecedor.');
   if (!comprador) throw new ErroTela('Informe o comprador.');
@@ -581,6 +595,7 @@ export async function gerarRequisicao(
     const prod = await cli.query(
       `SELECT rp.codprod, rp.situacao, rp.compra, rp.prazo, g.codcomprador,
               upper(trim(COALESCE(p.inf, ''))) inf, COALESCE(p.excluido, 0) excluido,
+              COALESCE(NULLIF(p.multiplocompra, 0), NULLIF(p.multiplo, 0), 1)::float8 multiplo,
               ${CUSTO} custo
          FROM db_manaus.cmp_reposicao_posicao rp
          JOIN db_manaus.dbprod p ON p.codprod = rp.codprod
@@ -590,6 +605,8 @@ export async function gerarRequisicao(
     );
     const porCod = new Map(prod.rows.map((r) => [String(r.codprod).trim(), r]));
     const abertos = await emAberto(cli, cods);
+    const par = await cli.query(`SELECT pct_discrepancia FROM db_manaus.cmp_reposicao_parametro WHERE filial = $1`, [FILIAL_POSICAO]);
+    const pct = Number(par.rows[0]?.pct_discrepancia ?? 10);
 
     let reqId: string | null = dados.reqId ? String(dados.reqId) : null;
     let jaNaReq = new Set<string>();
@@ -611,13 +628,12 @@ export async function gerarRequisicao(
     }
 
     const recusados: Recusado[] = [];
-    const aceitos: { c: string; q: number; sugerida: number; base: string; preco: number; prazo: number; sit: string }[] = [];
+    const aceitos: { c: string; q: number; sugerida: number; base: string; preco: number; prazo: number; sit: string; j: string | null }[] = [];
     for (const i of itens) {
       const r = porCod.get(i.c);
       if (!r) { recusados.push({ codprod: i.c, motivo: 'Fora da posição de reposição' }); continue; }
-      if (!e.verTodos && String(r.codcomprador || '').trim() !== e.meuComprador) {
-        recusados.push({ codprod: i.c, motivo: 'Grupo de outro comprador' }); continue;
-      }
+      // Produto de grupo de outro comprador: liberado (a tela avisa antes de gravar); a requisição
+      // fica no comprador informado e a discrepância mostra o responsável do grupo ao lado.
       const bl = motivoBloqueio(r);
       if (bl) { recusados.push({ codprod: i.c, motivo: bl }); continue; }
       if (jaNaReq.has(i.c)) { recusados.push({ codprod: i.c, motivo: 'Já está nesta requisição' }); continue; }
@@ -626,15 +642,21 @@ export async function gerarRequisicao(
       if (!(i.q > 0)) { recusados.push({ codprod: i.c, motivo: 'Quantidade deve ser maior que zero' }); continue; }
       const preco = Number(r.custo || 0);
       if (!(preco > 0)) { recusados.push({ codprod: i.c, motivo: 'Produto sem preço de compra no cadastro' }); continue; }
+      // mesma regra da tela de Requisições (discrepancia.ts): só Faltando/Iminente/Breve têm compra sugerida
+      const sugerida = SITUACOES_COMPRA.includes(r.situacao) ? Math.max(0, Math.trunc(Number(r.compra || 0))) : 0;
+      if (foraDaSugestao(i.q, sugerida, Number(r.multiplo), pct) && !justificativaValida(i.j)) {
+        recusados.push({ codprod: i.c, motivo: 'Quantidade fora da faixa da sugestão: informe a justificativa' });
+        continue;
+      }
       aceitos.push({
         c: i.c,
         q: i.q,
-        // mesma regra da tela de Requisições (discrepancia.ts): só Faltando/Iminente/Breve têm compra sugerida
-        sugerida: SITUACOES_COMPRA.includes(r.situacao) ? Math.max(0, Math.trunc(Number(r.compra || 0))) : 0,
+        sugerida,
         base: BASE_INDICACAO[r.situacao] || 'REPOSICAO',
         preco,
         prazo: Number(r.prazo || 0),
         sit: String(r.situacao || ''),
+        j: foraDaSugestao(i.q, sugerida, Number(r.multiplo), pct) ? i.j : null,
       });
     }
 
@@ -670,10 +692,10 @@ export async function gerarRequisicao(
       `INSERT INTO db_manaus.cmp_it_requisicao
          (itr_req_id, itr_req_versao, itr_codprod, itr_pr_unitario, itr_quantidade, itr_base_indicacao,
           itr_quantidade_atendida, itr_quantidade_sugerida, itr_data_sugestao, itr_status,
-          itr_sugestao_origem, itr_sugestao_situacao)
+          itr_sugestao_origem, itr_sugestao_situacao, itr_justificativa)
        SELECT $1, $2, x.c, x.preco, x.q, x.base, 0, x.sugerida, (now() AT TIME ZONE 'America/Manaus'), 'P',
-              'REPOSICAO', x.sit
-         FROM json_to_recordset($3::json) AS x(c text, preco numeric, q numeric, base text, sugerida numeric, sit text)`,
+              'REPOSICAO', x.sit, x.j
+         FROM json_to_recordset($3::json) AS x(c text, preco numeric, q numeric, base text, sugerida numeric, sit text, j text)`,
       [reqId, versao, JSON.stringify(aceitos)],
     );
     await cli.query('COMMIT');

@@ -14,12 +14,25 @@ import SugestaoAutomatica, { ItemSugestao } from './SugestaoAutomatica';
 import CadastroProdutoModal from '@/components/corpo/admin/cadastro/produtos/modalCadastrar';
 import { Plus } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import {
+  CampoJustificativa,
+  SugestaoReposicao,
+  buscarEquivalentesSobrando,
+  mensagemEquivalentes,
+  precisaJustificar,
+  useSugestoesReposicao,
+} from './SugestaoReposicao';
+import { justificativaValida } from '@/lib/compras/reposicao/faixaSugestao';
 
 interface ProdutoSelecionado extends Produto {
   quantidade: number;
   preco_unitario: number;
   preco_total: number;
   observacao?: string;
+  /** obrigatória quando a quantidade sai da faixa da sugestão da reposição (migration 159) */
+  justificativa?: string | null;
+  /** quantidade já gravada (edição): item que não mudou não pede justificativa */
+  quantidade_original?: number | null;
 }
 
 interface AdicionarProdutosModalProps {
@@ -29,6 +42,12 @@ interface AdicionarProdutosModalProps {
   produtosJaAdicionados?: ProdutoSelecionado[];
   /** Fornecedor da requisição — filtra a busca/import pela marca do fornecedor. */
   codCredor?: string;
+  /**
+   * Requisição de compra: avisa equivalentes em "Produto sobrando" ao incluir o item e exige
+   * justificativa quando a quantidade sai da faixa da sugestão da reposição. Desligado na
+   * substituição de item da ordem.
+   */
+  validarSugestao?: boolean;
 }
 
 export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
@@ -37,6 +56,7 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
   onConfirm,
   produtosJaAdicionados = [],
   codCredor,
+  validarSugestao = false,
 }) => {
   const { toast } = useToast();
   const { pedirConfirmacao, ConfirmacaoSalvarModal } = useConfirmarSalvar({
@@ -46,6 +66,32 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [produtosSelecionados, setProdutosSelecionados] = useState<ProdutoSelecionado[]>([]);
   const [abaAdd, setAbaAdd] = useState<'buscar' | 'sugestao'>('buscar');
+  // Sugestão da reposição dos itens do carrinho (faixa da justificativa)
+  const sugestoesRep = useSugestoesReposicao(validarSugestao ? produtosSelecionados.map((p) => p.codprod) : []);
+  const exigeJustificativa = (p: ProdutoSelecionado) =>
+    validarSugestao &&
+    !(p.quantidade_original != null && Number(p.quantidade_original) === Number(p.quantidade)) &&
+    precisaJustificar(sugestoesRep[String(p.codprod).trim()], p.quantidade);
+  const nomeProduto = (cod: string, lista: { codprod: string; ref?: string; descr?: string }[]) => {
+    const x = lista.find((p) => p.codprod === cod);
+    return x ? `${x.ref || cod}${x.descr ? ` — ${x.descr}` : ''}` : cod;
+  };
+  // Itens que entraram em lote (Sugestão Automática): avisa os que têm equivalente sobrando
+  const avisarEquivalentesLote = async (cods: string[], lista: { codprod: string; ref?: string; descr?: string }[]) => {
+    if (!validarSugestao || !cods.length) return;
+    const eqs = await buscarEquivalentesSobrando(cods);
+    const n = Object.keys(eqs).length;
+    if (!n) return;
+    pedirConfirmacao(() => {}, {
+      title: 'Equivalentes com sobra',
+      message:
+        `${n} item(ns) do carrinho têm equivalente em "Produto sobrando". Analise antes de confirmar:\n\n` +
+        mensagemEquivalentes(eqs, (c) => nomeProduto(c, lista)),
+      type: 'warning',
+      confirmText: 'OK, vou analisar',
+      somenteOk: true,
+    });
+  };
   // Cadastro de produto na hora, quando a busca não encontra
   const [showCadastroProduto, setShowCadastroProduto] = useState(false);
 
@@ -94,14 +140,21 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
         `Sem preço (valor 0) — informe o preço na lista antes de adicionar: ${semValor.slice(0, 5).join(', ')}${semValor.length > 5 ? '…' : ''}`,
       );
     }
+    const jaNoCarrinho = new Set(produtosSelecionados.map((p) => p.codprod));
+    const novos = itens.filter(
+      (it) => !jaNoCarrinho.has(it.codprod) && !motivoBloqueioRequisicao((it as any).inf) && Number(it.preco) > 0,
+    );
+    const avisarEq = () => avisarEquivalentesLote(novos.map((it) => it.codprod), novos as any);
     if (avisos.length) {
-      pedirConfirmacao(() => {}, {
+      pedirConfirmacao(avisarEq, {
         title: 'Alguns itens não foram adicionados',
         message: avisos.join('\n'),
         type: 'warning',
         confirmText: 'OK',
         somenteOk: true,
       });
+    } else {
+      avisarEq();
     }
   };
   const [busca, setBusca] = useState('');
@@ -263,8 +316,30 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
     buscarProdutos(debouncedBusca, novaPagina);
   };
 
-  // Insere de fato no carrinho (sem revalidar status).
-  const inserirProduto = (produto: Produto) => {
+  // Insere no carrinho (sem revalidar status). Produto novo na requisição com equivalente em
+  // "Produto sobrando": avisa e o comprador decide se segue.
+  const inserirProduto = async (produto: Produto) => {
+    const jaAdicionado = produtosSelecionados.find(p => p.codprod === produto.codprod);
+    if (!jaAdicionado && validarSugestao) {
+      const eqs = await buscarEquivalentesSobrando([produto.codprod]);
+      if (eqs[produto.codprod]?.length) {
+        pedirConfirmacao(() => inserirNoCarrinho(produto), {
+          title: 'Equivalentes com sobra',
+          message:
+            `${produto.ref || produto.codprod} tem equivalente(s) em "Produto sobrando" na reposição:\n\n` +
+            mensagemEquivalentes(eqs, () => 'Equivalentes') +
+            '\n\nAnalise se dá para vender o equivalente antes de comprar. Adicionar mesmo assim?',
+          type: 'warning',
+          confirmText: 'Sim, adicionar',
+          cancelText: 'Não adicionar',
+        });
+        return;
+      }
+    }
+    inserirNoCarrinho(produto);
+  };
+
+  const inserirNoCarrinho = (produto: Produto) => {
     const jaAdicionado = produtosSelecionados.find(p => p.codprod === produto.codprod);
 
     if (jaAdicionado) {
@@ -361,6 +436,10 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
         return p;
       })
     );
+  };
+
+  const definirJustificativa = (codprod: string, justificativa: string) => {
+    setProdutosSelecionados((prev) => prev.map((p) => (p.codprod === codprod ? { ...p, justificativa } : p)));
   };
 
   const alterarPreco = (codprod: string, novoPreco: number) => {
@@ -463,6 +542,7 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
 
       const naoEncontrados: { ref: string; qtd: number; motivo: 'nao_encontrado' | 'bloqueado' }[] = [];
       const cart = new Map(produtosSelecionados.map((p) => [p.codprod, p]));
+      const antesDaImportacao = new Set(cart.keys());
 
       for (const it of itens) {
         const prod = mapa.get(it.ref.trim().toLowerCase());
@@ -489,10 +569,19 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
       if (naoEncontrados.length) {
         msgs.push(`${naoEncontrados.length} referência(s) não importada(s) — veja a lista destacada na tela para buscar ou cadastrar.`);
       }
+      const novosImportados = Array.from(cart.values()).filter((p) => !antesDaImportacao.has(p.codprod));
+      const eqs = validarSugestao ? await buscarEquivalentesSobrando(novosImportados.map((p) => p.codprod)) : {};
+      const nEq = Object.keys(eqs).length;
+      if (nEq) {
+        msgs.push(
+          `\n${nEq} item(ns) têm equivalente em "Produto sobrando". Analise antes de confirmar:\n` +
+            mensagemEquivalentes(eqs, (c) => nomeProduto(c, novosImportados as any)),
+        );
+      }
       pedirConfirmacao(() => {}, {
         title: 'Importação concluída',
         message: msgs.join('\n'),
-        type: naoEncontrados.length ? 'warning' : 'success',
+        type: naoEncontrados.length || nEq ? 'warning' : 'success',
         confirmText: 'OK',
         somenteOk: true,
       });
@@ -522,6 +611,22 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
           .map((p) => p.ref || p.codprod)
           .slice(0, 5)
           .join(', ')}${semValor.length > 5 ? '…' : ''}`,
+        type: 'warning',
+        confirmText: 'OK',
+        somenteOk: true,
+      });
+      return;
+    }
+    const semJustificativa = produtosSelecionados.filter((p) => exigeJustificativa(p) && !justificativaValida(p.justificativa));
+    if (semJustificativa.length > 0) {
+      pedirConfirmacao(() => {}, {
+        title: 'Justifique a quantidade',
+        message:
+          `${semJustificativa.length} item(ns) estão com quantidade fora da faixa da sugestão da reposição. ` +
+          `Escreva a justificativa de cada um no carrinho:\n${semJustificativa
+            .map((p) => p.ref || p.codprod)
+            .slice(0, 8)
+            .join(', ')}${semJustificativa.length > 8 ? '…' : ''}`,
         type: 'warning',
         confirmText: 'OK',
         somenteOk: true,
@@ -1011,6 +1116,16 @@ export const AdicionarProdutosModal: React.FC<AdicionarProdutosModalProps> = ({
                           Cód: {p.codprod}
                           {p.marca ? ` · Marca: ${p.marca}` : ''}
                         </div>
+                        {validarSugestao && (
+                          <SugestaoReposicao s={sugestoesRep[String(p.codprod).trim()]} quantidade={p.quantidade} />
+                        )}
+                        {(exigeJustificativa(p) || (validarSugestao && p.justificativa)) && (
+                          <CampoJustificativa
+                            className="mt-1"
+                            valor={p.justificativa}
+                            onChange={(v) => definirJustificativa(p.codprod, v)}
+                          />
+                        )}
                       </div>
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <span className="text-gray-600 dark:text-gray-300">{p.quantidade} ×</span>
